@@ -1,0 +1,359 @@
+"use client";
+
+import { FormEvent, useEffect, useState } from "react";
+import { Boxes, ClipboardCheck, PackageSearch } from "lucide-react";
+
+type Branch = { id: number; nombre: string };
+type InventoryProduct = {
+  id: number;
+  codigo: string | null;
+  codigoBarras: string | null;
+  nombre: string;
+  ubicacion: string | null;
+  precioVenta: number;
+  minimo: number;
+  disponible: number;
+  subcategoria: { nombre: string; categoria: { nombre: string } } | null;
+};
+type InventoryMovement = {
+  id: number;
+  tipo: string;
+  subtipo: string | null;
+  motivo: string | null;
+  cantidad: number;
+  stockAnterior: number | null;
+  stockPosterior: number | null;
+  createdAt: string;
+  producto: { nombre: string };
+};
+
+const money = new Intl.NumberFormat("es-BO", {
+  style: "currency",
+  currency: "BOB",
+});
+const dateTime = new Intl.DateTimeFormat("es-BO", {
+  dateStyle: "short",
+  timeStyle: "short",
+});
+
+export default function InventoryPage() {
+  const [branches, setBranches] = useState<Branch[]>([]);
+  const [branchId, setBranchId] = useState("");
+  const [products, setProducts] = useState<InventoryProduct[]>([]);
+  const [movements, setMovements] = useState<InventoryMovement[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [refreshVersion, setRefreshVersion] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    const url = branchId
+      ? `/api/inventario?branchId=${encodeURIComponent(branchId)}`
+      : "/api/inventario";
+
+    void fetch(url, { cache: "no-store" })
+      .then(async (response) => {
+        const result = (await response.json()) as {
+          error?: string;
+          branches?: Branch[];
+          selectedBranchId?: number | null;
+          products?: InventoryProduct[];
+          movements?: InventoryMovement[];
+        };
+        if (!response.ok) throw new Error(result.error || "No se pudo consultar el inventario.");
+        return result;
+      })
+      .then((result) => {
+        if (!active) return;
+        const availableBranches = result.branches ?? [];
+        setBranches(availableBranches);
+        setProducts(result.products ?? []);
+        setMovements(result.movements ?? []);
+        if (!branchId && result.selectedBranchId) {
+          setBranchId(String(result.selectedBranchId));
+        }
+        setError("");
+      })
+      .catch((loadError: unknown) => {
+        if (active) {
+          setError(
+            loadError instanceof Error
+              ? loadError.message
+              : "No se pudo consultar el inventario.",
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [branchId, refreshVersion]);
+
+  return (
+    <div className="space-y-7">
+      <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+        <div>
+          <p className="text-sm font-semibold uppercase tracking-[0.16em] text-emerald-700">
+            Operaciones
+          </p>
+          <h1 className="mt-2 text-3xl font-semibold tracking-tight text-slate-950">
+            Inventario
+          </h1>
+          <p className="mt-2 text-sm text-slate-500">Existencias y productos por sucursal.</p>
+        </div>
+        {branches.length > 0 && (
+          <label className="min-w-56">
+            <span className="mb-1.5 block text-xs font-medium text-slate-600">Sucursal</span>
+            <select
+              value={branchId}
+              onChange={(event) => setBranchId(event.target.value)}
+              className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800"
+            >
+              {branches.map((branch) => (
+                <option key={branch.id} value={branch.id}>{branch.nombre}</option>
+              ))}
+            </select>
+          </label>
+        )}
+      </header>
+
+      {error && (
+        <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+          {error}
+        </p>
+      )}
+      {notice && (
+        <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+          {notice}
+        </p>
+      )}
+
+      {branches.length > 0 && (
+        <InventoryAdjustmentForm
+          key={branchId}
+          branchId={branchId}
+          products={products}
+          onSaved={(message) => {
+            setNotice(message);
+            setRefreshVersion((version) => version + 1);
+          }}
+        />
+      )}
+
+      {loading ? (
+        <div className="rounded-2xl border border-slate-200 bg-white p-8 text-sm text-slate-500">
+          Cargando existencias…
+        </div>
+      ) : products.length > 0 ? (
+        <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-4">
+            <Boxes size={17} className="text-emerald-700" />
+            <p className="text-sm font-medium text-slate-700">
+              {products.length} productos con control de inventario
+            </p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[690px] text-left text-sm">
+              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                <tr>
+                  <th className="px-5 py-3 font-medium">Producto</th>
+                  <th className="px-5 py-3 font-medium">Ubicación</th>
+                  <th className="px-5 py-3 font-medium">Categoría</th>
+                  <th className="px-5 py-3 text-right font-medium">Existencia</th>
+                  <th className="px-5 py-3 text-right font-medium">Mínimo</th>
+                  <th className="px-5 py-3 text-right font-medium">Precio venta</th>
+                  <th className="px-5 py-3 text-center font-medium">Estado</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {products.map((product) => {
+                  const low = product.disponible <= product.minimo;
+                  return (
+                    <tr key={product.id}>
+                      <td className="px-5 py-3.5">
+                        <span className="block font-medium text-slate-800">{product.nombre}</span>
+                        <span className="mt-0.5 block text-xs text-slate-500">
+                          {product.codigoBarras || product.codigo || "Sin código"}
+                        </span>
+                      </td>
+                      <td className="px-5 py-3.5 text-slate-600">{product.ubicacion || "—"}</td>
+                      <td className="px-5 py-3.5 text-slate-600">
+                        {product.subcategoria
+                          ? `${product.subcategoria.categoria.nombre} / ${product.subcategoria.nombre}`
+                          : "Sin categoría"}
+                      </td>
+                      <td className="px-5 py-3.5 text-right font-semibold tabular-nums text-slate-800">
+                        {product.disponible.toLocaleString("es-BO")}
+                      </td>
+                      <td className="px-5 py-3.5 text-right tabular-nums text-slate-500">
+                        {product.minimo.toLocaleString("es-BO")}
+                      </td>
+                      <td className="px-5 py-3.5 text-right tabular-nums text-slate-700">
+                        {money.format(product.precioVenta)}
+                      </td>
+                      <td className="px-5 py-3.5 text-center">
+                        <span className={`rounded-full px-2.5 py-1 text-[10px] font-semibold ${low ? "bg-amber-50 text-amber-800" : "bg-emerald-50 text-emerald-700"}`}>
+                          {low ? "Stock bajo" : "Disponible"}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ) : (
+        <section className="rounded-2xl border border-slate-200 bg-white px-5 py-12 text-center shadow-sm">
+          <PackageSearch size={28} className="mx-auto text-slate-300" />
+          <p className="mt-3 font-semibold text-slate-800">
+            {branches.length ? "No hay productos con inventario" : "No tienes sucursales asignadas"}
+          </p>
+          <p className="mt-1 text-sm text-slate-500">
+            {branches.length
+              ? "Registra una compra para aumentar las existencias de la sucursal."
+              : "Solicita que te asignen una sucursal activa."}
+          </p>
+        </section>
+      )}
+
+      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-4">
+          <ClipboardCheck size={17} className="text-emerald-700" />
+          <h2 className="text-sm font-semibold text-slate-800">Historial de movimientos</h2>
+          <span className="ml-auto text-xs text-slate-500">Últimos {movements.length}</span>
+        </div>
+        {movements.length ? (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[760px] text-left text-sm">
+              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                <tr>
+                  <th className="px-5 py-3 font-medium">Fecha</th>
+                  <th className="px-5 py-3 font-medium">Producto</th>
+                  <th className="px-5 py-3 font-medium">Movimiento</th>
+                  <th className="px-5 py-3 font-medium">Motivo</th>
+                  <th className="px-5 py-3 text-right font-medium">Cambio de existencia</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {movements.map((movement) => (
+                  <tr key={movement.id}>
+                    <td className="whitespace-nowrap px-5 py-3 text-slate-500">{dateTime.format(new Date(movement.createdAt))}</td>
+                    <td className="px-5 py-3 font-medium text-slate-800">{movement.producto.nombre}</td>
+                    <td className="px-5 py-3 text-slate-600">{movement.subtipo || movement.tipo}</td>
+                    <td className="max-w-[280px] truncate px-5 py-3 text-slate-500" title={movement.motivo || ""}>{movement.motivo || "—"}</td>
+                    <td className="px-5 py-3 text-right tabular-nums text-slate-700">
+                      {movement.stockAnterior === null || movement.stockPosterior === null
+                        ? movement.cantidad.toLocaleString("es-BO")
+                        : `${movement.stockAnterior.toLocaleString("es-BO")} → ${movement.stockPosterior.toLocaleString("es-BO")}`}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="px-5 py-8 text-center text-sm text-slate-500">Todavía no hay movimientos registrados para esta sucursal.</p>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function InventoryAdjustmentForm({
+  branchId,
+  products,
+  onSaved,
+}: {
+  branchId: string;
+  products: InventoryProduct[];
+  onSaved: (message: string) => void;
+}) {
+  const [productId, setProductId] = useState("");
+  const [countedQuantity, setCountedQuantity] = useState("");
+  const [reason, setReason] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+  const selectedProduct = products.find((product) => product.id === Number(productId));
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    setSubmitting(true);
+    try {
+      const response = await fetch("/api/inventario", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          branchId: Number(branchId),
+          productId: Number(productId),
+          countedQuantity: Number(countedQuantity),
+          reason,
+        }),
+      });
+      const result = (await response.json()) as {
+        error?: string;
+        adjustment?: { productName: string; previous: number; counted: number };
+      };
+      if (!response.ok || !result.adjustment) {
+        throw new Error(result.error || "No se pudo registrar el ajuste.");
+      }
+      onSaved(
+        `Existencia de ${result.adjustment.productName} ajustada de ${result.adjustment.previous.toLocaleString("es-BO")} a ${result.adjustment.counted.toLocaleString("es-BO")}.`,
+      );
+      setReason("");
+    } catch (submitError) {
+      setError(submitError instanceof Error ? submitError.message : "No se pudo registrar el ajuste.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <div className="mb-4 flex items-center gap-2">
+        <ClipboardCheck size={17} className="text-emerald-700" />
+        <h2 className="text-sm font-semibold text-slate-800">Ajuste por conteo físico</h2>
+      </div>
+      {error && <p role="alert" className="mb-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</p>}
+      {products.length ? (
+        <form onSubmit={submit} className="grid gap-3 md:grid-cols-[minmax(0,1.3fr)_minmax(150px,0.65fr)_minmax(200px,1.4fr)_auto] md:items-end">
+          <label className="space-y-1 text-xs font-medium text-slate-600">
+            Producto
+            <select required value={productId} onChange={(event) => {
+              const nextProductId = event.target.value;
+              setProductId(nextProductId);
+              const nextProduct = products.find((product) => product.id === Number(nextProductId));
+              setCountedQuantity(nextProduct ? String(nextProduct.disponible) : "");
+            }} className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm">
+              <option value="">Selecciona un producto</option>
+              {products.map((product) => <option key={product.id} value={product.id}>{product.nombre}</option>)}
+            </select>
+          </label>
+          <label className="space-y-1 text-xs font-medium text-slate-600">
+            Existencia contada
+            <input required type="number" min="0" max="1000000" step="0.01" value={countedQuantity} onChange={(event) => setCountedQuantity(event.target.value)} className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm" />
+          </label>
+          <label className="space-y-1 text-xs font-medium text-slate-600">
+            Motivo del ajuste
+            <input required minLength={3} maxLength={300} value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Conteo físico, merma, corrección…" className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm" />
+          </label>
+          <button type="submit" disabled={submitting || !branchId || !productId} className="h-10 rounded-lg bg-emerald-700 px-4 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50">
+            {submitting ? "Guardando…" : "Aplicar ajuste"}
+          </button>
+          {selectedProduct && (
+            <p className="text-xs text-slate-500 md:col-span-4">
+              Existencia registrada: {selectedProduct.disponible.toLocaleString("es-BO")}
+            </p>
+          )}
+        </form>
+      ) : (
+        <p className="text-sm text-slate-500">Registra productos con control de inventario para poder ajustar sus existencias.</p>
+      )}
+    </section>
+  );
+}

@@ -1,0 +1,131 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { ArrowRight, RefreshCw } from "lucide-react";
+
+type Branch = { id: number; nombre: string };
+type Product = {
+  id: number;
+  codigo: string | null;
+  codigoBarras: string | null;
+  nombre: string;
+  minimo: number;
+  cantidadPedido: number;
+  precioCompra: number;
+  disponible: number;
+};
+type InventoryData = {
+  error?: string;
+  branches?: Branch[];
+  selectedBranchId?: number | null;
+  products?: Product[];
+};
+
+export default function ReorderSuggestionsPage() {
+  const [branches, setBranches] = useState<Branch[]>([]);
+  const [branchId, setBranchId] = useState("");
+  const [products, setProducts] = useState<Product[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    const query = branchId ? `?branchId=${encodeURIComponent(branchId)}` : "";
+    void fetch(`/api/inventario${query}`, { cache: "no-store" })
+      .then(async (response) => {
+        const result = await response.json() as InventoryData;
+        if (!response.ok) throw new Error(result.error || "No se pudieron calcular las sugerencias.");
+        return result;
+      })
+      .then((result) => {
+        if (!active) return;
+        setBranches(result.branches ?? []);
+        setProducts(result.products ?? []);
+        if (!branchId && result.selectedBranchId) setBranchId(String(result.selectedBranchId));
+        setError("");
+      })
+      .catch((loadError: unknown) => {
+        if (active) setError(loadError instanceof Error ? loadError.message : "No se pudieron calcular las sugerencias.");
+      })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [branchId]);
+
+  const suggested = products
+    .filter((product) => product.disponible < product.minimo)
+    .map((product) => {
+      const sugerido = Math.max(0, product.cantidadPedido - product.disponible);
+      return { ...product, sugerido, costoEstimado: sugerido * product.precioCompra };
+    });
+  const estimatedTotal = suggested.reduce((total, product) => total + product.costoEstimado, 0);
+
+  return (
+    <div className="space-y-7">
+      <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+        <div>
+          <p className="text-sm font-semibold uppercase tracking-[0.16em] text-emerald-700">Abastecimiento</p>
+          <h1 className="mt-2 text-3xl font-semibold tracking-tight text-slate-950">Sugerencias de reorden</h1>
+          <p className="mt-2 max-w-2xl text-sm text-slate-500">Identifica productos bajo su mínimo y calcula la cantidad necesaria para volver a ese nivel. Es una sugerencia, no crea pedidos automáticamente.</p>
+        </div>
+        {branches.length > 0 && (
+          <label className="min-w-56">
+            <span className="mb-1.5 block text-xs font-medium text-slate-600">Sucursal</span>
+            <select value={branchId} onChange={(event) => setBranchId(event.target.value)} className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800">
+              {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.nombre}</option>)}
+            </select>
+          </label>
+        )}
+      </header>
+
+      {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</p>}
+
+      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-4">
+          <RefreshCw size={17} className="text-emerald-700" />
+          <p className="text-sm font-medium text-slate-700">{suggested.length} productos sugeridos</p>
+        </div>
+        {loading ? <p className="px-5 py-10 text-center text-sm text-slate-500">Consultando existencias…</p> : branches.length === 0 ? (
+          <p className="px-5 py-10 text-center text-sm text-slate-500">No tienes sucursales asignadas.</p>
+        ) : suggested.length ? (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[680px] text-left text-sm">
+              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                <tr><th className="px-5 py-3 font-medium">Producto</th><th className="px-5 py-3 text-right font-medium">Disponible</th><th className="px-5 py-3 text-right font-medium">Mínimo</th><th className="px-5 py-3 text-right font-medium">Reponer al mínimo</th></tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {suggested.map((product) => (
+                  <tr key={product.id}>
+                    <td className="px-5 py-3.5"><span className="block font-medium text-slate-800">{product.nombre}</span><span className="text-xs text-slate-500">{product.codigoBarras || product.codigo || "Sin código"}</span></td>
+                    <td className="px-5 py-3.5 text-right tabular-nums text-slate-700">{product.disponible.toLocaleString("es-BO")}</td>
+                    <td className="px-5 py-3.5 text-right tabular-nums text-slate-700">{product.minimo.toLocaleString("es-BO")}</td>
+                    <td className="px-5 py-3.5 text-right font-semibold tabular-nums text-emerald-800">{product.sugerido.toLocaleString("es-BO")}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : <p className="px-5 py-10 text-center text-sm text-slate-500">No hay productos por debajo de su mínimo en esta sucursal.</p>}
+      </section>
+
+      <section className="grid gap-4 sm:grid-cols-2">
+        <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <p className="text-sm font-medium text-slate-500">Costo estimado para reponer</p>
+          <p className="mt-3 text-2xl font-bold text-slate-950">
+            {new Intl.NumberFormat("es-BO", { style: "currency", currency: "BOB" }).format(estimatedTotal)}
+          </p>
+          <p className="mt-1 text-xs text-slate-500">Estimación según precio de compra registrado; no genera pedidos automáticamente.</p>
+        </article>
+        <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <p className="text-sm font-medium text-slate-500">Productos que requieren reposición</p>
+          <p className="mt-3 text-2xl font-bold text-slate-950">{suggested.length}</p>
+          <p className="mt-1 text-xs text-slate-500">La cantidad sugerida respeta el mínimo de pedido cuando está configurado.</p>
+        </article>
+      </section>
+
+      <Link href="/compras/pedidos" className="inline-flex h-10 items-center gap-2 rounded-xl bg-emerald-700 px-4 text-sm font-semibold text-white hover:bg-emerald-800">
+        Crear pedido a proveedor <ArrowRight size={15} />
+      </Link>
+    </div>
+  );
+}

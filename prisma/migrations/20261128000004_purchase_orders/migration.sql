@@ -1,0 +1,6 @@
+ALTER TABLE "pedidos"
+  ADD COLUMN IF NOT EXISTS "proveedor" TEXT,
+  ADD COLUMN IF NOT EXISTS "descuento" DECIMAL(12,2) NOT NULL DEFAULT 0;
+
+ALTER TABLE "detalle_pedidos"
+  ADD COLUMN IF NOT EXISTS "fecha_vencimiento" TIMESTAMP(3);
