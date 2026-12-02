@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import Image from "next/image";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { LogoutButton } from "@/components/logout-button";
 import {
   Activity,
@@ -11,82 +11,83 @@ import {
   BarChart3,
   BookOpenCheck,
   Boxes,
-  Building2,
   ChevronDown,
   ClipboardList,
+  Copy,
   CreditCard,
   FileCheck2,
   FileText,
   LayoutDashboard,
-  Menu,
-  PanelLeftClose,
-  PanelLeftOpen,
+  Minus,
   Package,
-  Palette,
   ReceiptText,
   Settings2,
   ShoppingBag,
   ShoppingCart,
   ShieldCheck,
-  Store,
+  Square,
   Tags,
   Truck,
   Users,
   X,
 } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
-
-const defaultBrandColor = "#a3182f";
-const brandColorPresets = [
-  { name: "Rojo ORBIX", color: "#a3182f" },
-  { name: "Rojo intenso", color: "#c62828" },
-  { name: "Terracota", color: "#b54832" },
-  { name: "Vino", color: "#76243a" },
-];
+import {
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ChangeEvent,
+  type ReactNode,
+} from "react";
+import { focusGridCell, moveGridFocus } from "@/lib/grid-navigation";
+import { defaultBrandColor, isOrbixBrandColor } from "@/lib/brand-color";
 
 function applyBrandColor(color: string) {
-  document.documentElement.style.setProperty("--orbix-brand", color);
+  document.documentElement.style.setProperty(
+    "--orbix-brand",
+    isOrbixBrandColor(color) ? color : defaultBrandColor,
+  );
 }
 
 const navigation = [
   {
-    title: "General",
+    title: "Principal",
     items: [
-      { label: "Resumen", href: "/", icon: LayoutDashboard },
+      { label: "Inicio", href: "/", icon: LayoutDashboard },
+      { label: "Usuarios y Roles", href: "/usuarios", icon: Users },
       { label: "Configuraciones", href: "/configuraciones", icon: Settings2 },
-      { label: "Sucursales", href: "/sucursales", icon: Building2 },
     ],
   },
   {
     title: "Catálogo",
     items: [
       { label: "Productos", href: "/productos", icon: Package },
-      { label: "Categorías y catálogos", href: "/productos/catalogos", icon: Tags },
-      { label: "Marca", href: "/marca", icon: Tags },
-      { label: "Categoría", href: "/categoria", icon: Tags },
-      { label: "Sub Categoría", href: "/subcategoria", icon: Tags },
-      { label: "Unidad de medida", href: "/unidadmedida", icon: Boxes },
+      { label: "Marca", href: "/productos/catalogos?tab=marca", icon: Tags },
+      { label: "Categoría", href: "/productos/catalogos?tab=categoria", icon: Tags },
+      { label: "Sub Categoría", href: "/productos/catalogos?tab=subcategoria", icon: Tags },
+      { label: "Unidades de medida", href: "/productos/catalogos?tab=unidad", icon: Boxes },
     ],
   },
   {
     title: "Operaciones",
     items: [
       { label: "Compras", href: "/compras", icon: ShoppingBag },
+      { label: "Panel de compras", href: "/compras/panel", icon: BarChart3 },
       { label: "Pedidos", href: "/compras/pedidos", icon: ClipboardList },
-      { label: "Registro de compra", href: "/compras/registro", icon: ShoppingCart },
+      { label: "Compra", href: "/compras/registro", icon: ShoppingCart },
       { label: "Proveedores", href: "/proveedores", icon: Truck },
-      { label: "Informes de compras", href: "/compras/reportes", icon: BarChart3 },
+      { label: "Informes", href: "/compras/reportes", icon: BarChart3 },
       { label: "Sugerencias de reorden", href: "/compras/sugerencias-reorden", icon: Activity },
     ],
   },
   {
     title: "Ventas",
     items: [
-      { label: "Punto de venta", href: "/ventas", icon: ShoppingCart },
-      { label: "Apertura de caja", href: "/caja", icon: Banknote },
-      { label: "Facturas", href: "/facturas", icon: ReceiptText },
+      { label: "Facturación", href: "/ventas", icon: ShoppingCart },
+      { label: "Panel de ventas", href: "/ventas/panel", icon: BarChart3 },
+      { label: "Caja y Arqueo", href: "/caja", icon: Banknote },
       { label: "Historial / Anulación", href: "/facturas/historial", icon: ReceiptText },
-      { label: "Cotizaciones", href: "/cotizaciones", icon: FileText },
+      { label: "Cotización", href: "/cotizaciones", icon: FileText },
       { label: "Devoluciones", href: "/devoluciones", icon: Archive },
       { label: "Notas Crédito/Débito", href: "/ventas/notas-credito-debito", icon: ReceiptText },
       { label: "Clientes", href: "/clientes", icon: Users },
@@ -97,11 +98,12 @@ const navigation = [
     title: "Inventario",
     items: [
       { label: "Inventario", href: "/inventario", icon: Boxes },
+      { label: "Panel de inventario", href: "/inventario/panel", icon: BarChart3 },
       { label: "Alertas de Stock", href: "/inventario/alertas", icon: Activity },
       { label: "Control de Lotes", href: "/inventario/lotes", icon: Boxes },
       { label: "Ingresos", href: "/inventario/ingresos", icon: Archive },
       { label: "Salidas", href: "/inventario/salidas", icon: Package },
-      { label: "Informes / Reportes", href: "/inventario/reportes", icon: BarChart3 },
+      { label: "Informes/Reportes", href: "/inventario/reportes", icon: BarChart3 },
       { label: "Traspasos", href: "/traspasos", icon: ClipboardList },
     ],
   },
@@ -116,8 +118,15 @@ const navigation = [
   {
     title: "Contabilidad",
     items: [
-      { label: "Plan de cuentas y libro diario", href: "/finanzas/contabilidad", icon: BookOpenCheck },
+      { label: "Plan de Cuentas", href: "/finanzas/contabilidad#plan-cuentas", icon: BookOpenCheck },
+      { label: "Libro Diario", href: "/finanzas/contabilidad#libro-diario", icon: BookOpenCheck },
       { label: "Libro Mayor", href: "/contabilidad/libro-mayor", icon: ClipboardList },
+    ],
+  },
+  {
+    title: "Finanzas",
+    items: [
+      { label: "Panel de finanzas", href: "/finanzas/panel", icon: BarChart3 },
       { label: "Cobros e Ingresos", href: "/finanzas/cobros-ingresos", icon: Banknote },
       { label: "Pagos y Compras", href: "/finanzas/pagos-compras", icon: CreditCard },
       { label: "Flujo de Caja", href: "/finanzas/flujo-caja", icon: Activity },
@@ -128,7 +137,6 @@ const navigation = [
   {
     title: "Impuestos",
     items: [
-      { label: "Panel SIAT", href: "/siat", icon: FileCheck2 },
       { label: "Emisión Masiva", href: "/siat/masiva", icon: FileCheck2 },
       { label: "Numeración de Facturas", href: "/siat/numeracion", icon: ReceiptText },
       { label: "Monitor de Envíos", href: "/siat/inspector", icon: Activity },
@@ -138,13 +146,45 @@ const navigation = [
   {
     title: "Administración",
     items: [
-      { label: "Usuarios y roles", href: "/usuarios", icon: Settings2 },
-      { label: "Impresoras térmicas", href: "/configuraciones/impresoras", icon: Settings2 },
+      { label: "Panel de administración", href: "/administracion", icon: LayoutDashboard },
       { label: "Auditoría", href: "/administracion/auditoria", icon: ClipboardList },
       { label: "Seguridad", href: "/administracion/seguridad", icon: ShieldCheck },
     ],
   },
 ];
+
+function subscribeToSidebar(onChange: () => void) {
+  window.addEventListener("storage", onChange);
+  window.addEventListener("orbix:sidebar-collapsed", onChange);
+  return () => {
+    window.removeEventListener("storage", onChange);
+    window.removeEventListener("orbix:sidebar-collapsed", onChange);
+  };
+}
+
+function getSidebarSnapshot() {
+  return sessionStorage.getItem("orbix-sidebar-collapsed") === "1";
+}
+
+type OrbixWindowApi = {
+  minimize: () => void;
+  maximize: () => void;
+  close: () => void;
+};
+
+type BranchContext = {
+  branches: { id: number; nombre: string }[];
+  selectedBranchId: number | null;
+};
+
+function getWindowControlsSnapshot() {
+  return typeof window !== "undefined" &&
+    Boolean((window as Window & { electronAPI?: OrbixWindowApi }).electronAPI);
+}
+
+function subscribeToNothing() {
+  return () => {};
+}
 
 export function AppShell({
   children,
@@ -154,56 +194,125 @@ export function AppShell({
   databaseConfigured: boolean;
 }) {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const sidebarCollapsed = useSyncExternalStore(subscribeToSidebar, getSidebarSnapshot, () => false);
   const [allowedModules, setAllowedModules] = useState<string[] | null>(null);
   const [permissionLoadError, setPermissionLoadError] = useState("");
+  const [branchContext, setBranchContext] = useState<BranchContext | null>(null);
+  const [branchContextError, setBranchContextError] = useState("");
   const [themeLoaded, setThemeLoaded] = useState(false);
-  const [brandColor, setBrandColor] = useState(defaultBrandColor);
-  const [draftColor, setDraftColor] = useState(defaultBrandColor);
-  const [canCustomizeTheme, setCanCustomizeTheme] = useState(false);
-  const [themeOpen, setThemeOpen] = useState(false);
-  const [themeSaving, setThemeSaving] = useState(false);
   const [themeError, setThemeError] = useState("");
-  const [themeMessage, setThemeMessage] = useState("");
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [openGroups, setOpenGroups] = useState<string[]>(navigation.map((group) => group.title));
+  const [windowMaximized, setWindowMaximized] = useState(false);
+  const windowControlsAvailable = useSyncExternalStore(
+    subscribeToNothing,
+    getWindowControlsSnapshot,
+    () => false,
+  );
+  const activeGroups = navigation
+    .filter((group) =>
+      group.items.some(({ href }) =>
+        href.split("#", 1)[0] === "/"
+          ? pathname === "/"
+          : pathname.startsWith(href.split("#", 1)[0]),
+      ),
+    )
+    .map((group) => group.title);
+  const currentModule = navigation
+    .flatMap((group) => group.items)
+    .filter(({ href }) => {
+      const [route, query] = href.split("?");
+      const path = route.split("#", 1)[0];
+      const tab = query?.startsWith("tab=") ? query.slice(4) : null;
+      const pathMatches = path === "/"
+        ? pathname === "/"
+        : pathname === path || pathname.startsWith(`${path}/`);
+      return pathMatches && (!tab || searchParams.get("tab") === tab);
+    })
+    .sort((first, second) => {
+      const firstPath = first.href.split(/[?#]/, 1)[0];
+      const secondPath = second.href.split(/[?#]/, 1)[0];
+      return secondPath.length - firstPath.length;
+    })[0]?.label ?? "Sistema";
+  const [openGroupsState, setOpenGroupsState] = useState({
+    pathname: "",
+    groups: navigation.map((group) => group.title),
+  });
+  const sidebarIsCollapsed = sidebarCollapsed && !mobileOpen;
+  const openGroups = openGroupsState.pathname === pathname
+    ? openGroupsState.groups
+    : [...new Set([...openGroupsState.groups, ...activeGroups])];
+  const mainRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
-    setSidebarCollapsed(localStorage.getItem("orbix-sidebar-collapsed") === "1");
+    const fontSizes = {
+      pequeno: "14px",
+      normal: "16px",
+      grande: "18px",
+      "muy-grande": "20px",
+    };
+    function applySavedFontSize() {
+      const savedFontSize = localStorage.getItem("orbix-font-size");
+      if (
+        savedFontSize === "pequeno" ||
+        savedFontSize === "normal" ||
+        savedFontSize === "grande" ||
+        savedFontSize === "muy-grande"
+      ) {
+        document.documentElement.style.fontSize = fontSizes[savedFontSize];
+      }
+    }
+    applySavedFontSize();
+    window.addEventListener("orbix:font-size", applySavedFontSize);
+    return () => window.removeEventListener("orbix:font-size", applySavedFontSize);
   }, []);
 
   useEffect(() => {
-    const activeGroups = navigation
-      .filter((group) =>
-        group.items.some(({ href }) =>
-          href === "/"
-            ? pathname === "/"
-            : pathname.startsWith(href),
-        ),
-      )
-      .map((group) => group.title);
-
-    if (activeGroups.length > 0) {
-      setOpenGroups((current) => [
-        ...new Set([...current, ...activeGroups]),
-      ]);
+    function handleBrandColor(event: Event) {
+      const color = (event as CustomEvent<string>).detail;
+      if (typeof color !== "string" || !isOrbixBrandColor(color)) return;
+      applyBrandColor(color);
+      setThemeError("");
     }
-  }, [pathname]);
+    window.addEventListener("orbix:brand-color", handleBrandColor);
+    return () => window.removeEventListener("orbix:brand-color", handleBrandColor);
+  }, []);
 
   function toggleSidebar() {
-    setSidebarCollapsed((current) => {
-      const next = !current;
-      localStorage.setItem("orbix-sidebar-collapsed", next ? "1" : "0");
-      return next;
-    });
+    const next = !sidebarCollapsed;
+    sessionStorage.setItem("orbix-sidebar-collapsed", next ? "1" : "0");
+    window.dispatchEvent(new Event("orbix:sidebar-collapsed"));
+  }
+
+  function openMobileMenu() {
+    setOpenGroupsState({ pathname, groups: activeGroups });
+    setMobileOpen(true);
+  }
+
+  function toggleNavigation() {
+    if (window.matchMedia("(max-width: 1023px)").matches) {
+      if (mobileOpen) {
+        setMobileOpen(false);
+      } else {
+        openMobileMenu();
+      }
+    } else {
+      toggleSidebar();
+    }
   }
 
   function toggleGroup(title: string) {
-    setOpenGroups((current) =>
-      current.includes(title)
-        ? current.filter((item) => item !== title)
-        : [...current, title],
-    );
+    setOpenGroupsState((current) => {
+      const currentGroups = current.pathname === pathname
+        ? current.groups
+        : [...new Set([...current.groups, ...activeGroups])];
+      return {
+        pathname,
+        groups: currentGroups.includes(title)
+          ? currentGroups.filter((item) => item !== title)
+          : [...currentGroups, title],
+      };
+    });
   }
 
   useEffect(() => {
@@ -232,25 +341,90 @@ export function AppShell({
   }, [pathname]);
 
   useEffect(() => {
+    if (pathname === "/login" || pathname === "/setup") return;
+    let active = true;
+    void fetch("/api/sucursales/context", { cache: "no-store" })
+      .then(async (response) => {
+        const result = (await response.json()) as {
+          branches?: { id: number; nombre: string }[];
+          selectedBranchId?: number | null;
+          error?: string;
+        };
+        if (!response.ok) throw new Error(result.error || "No se pudieron cargar las sucursales.");
+        if (
+          !Array.isArray(result.branches) ||
+          !result.branches.every((branch) =>
+            branch && Number.isSafeInteger(branch.id) && typeof branch.nombre === "string",
+          ) ||
+          (result.selectedBranchId !== null &&
+            (!Number.isSafeInteger(result.selectedBranchId) || result.selectedBranchId === undefined))
+        ) {
+          throw new Error("La respuesta de sucursales no es válida.");
+        }
+        if (active) {
+          setBranchContext({
+            branches: result.branches,
+            selectedBranchId: result.selectedBranchId,
+          });
+          setBranchContextError("");
+        }
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setBranchContext(null);
+          setBranchContextError(
+            error instanceof Error ? error.message : "No se pudieron cargar las sucursales.",
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [pathname]);
+
+  useEffect(() => {
+    const main = mainRef.current;
+    if (!main || pathname === "/login" || pathname === "/setup") return;
+
+    function handleClick(event: MouseEvent) {
+      const root = mainRef.current;
+      if (root) focusGridCell(event.target, root);
+    }
+
+    function handleKeyDown(event: KeyboardEvent) {
+      const target = event.target;
+      const root = mainRef.current;
+      if (!root || !(target instanceof HTMLTableCellElement) || !root.contains(target)) return;
+      if (moveGridFocus(target, event.key)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    }
+
+    main.addEventListener("click", handleClick);
+    main.addEventListener("keydown", handleKeyDown, true);
+    return () => {
+      main.removeEventListener("click", handleClick);
+      main.removeEventListener("keydown", handleKeyDown, true);
+    };
+  }, [pathname]);
+
+  useEffect(() => {
     if (pathname === "/login" || pathname === "/setup" || themeLoaded) return;
     let active = true;
     void fetch("/api/settings/appearance", { cache: "no-store" })
       .then(async (response) => {
         const result = (await response.json()) as {
           primaryColor?: string;
-          canCustomize?: boolean;
           error?: string;
         };
         if (!response.ok) {
           throw new Error(result.error || "No se pudo cargar la apariencia del sistema.");
         }
-        if (!result.primaryColor || !/^#[0-9a-f]{6}$/i.test(result.primaryColor)) {
+        if (!result.primaryColor || !isOrbixBrandColor(result.primaryColor)) {
           throw new Error("El color de marca recibido no es válido.");
         }
         if (active) {
-          setBrandColor(result.primaryColor);
-          setDraftColor(result.primaryColor);
-          setCanCustomizeTheme(result.canCustomize === true);
           applyBrandColor(result.primaryColor);
           setThemeError("");
         }
@@ -260,7 +434,6 @@ export function AppShell({
           setThemeError(
             error instanceof Error ? error.message : "No se pudo cargar la apariencia del sistema.",
           );
-          console.error("No se pudo cargar la apariencia de ORBIX.", error);
         }
       })
       .finally(() => {
@@ -271,48 +444,43 @@ export function AppShell({
     };
   }, [pathname, themeLoaded]);
 
-  function previewBrandColor(color: string) {
-    setDraftColor(color);
-    applyBrandColor(color);
-    setThemeError("");
-    setThemeMessage("");
+  function getElectronWindowApi() {
+    return (window as Window & { electronAPI?: OrbixWindowApi }).electronAPI;
   }
 
-  function cancelBrandColor() {
-    setDraftColor(brandColor);
-    applyBrandColor(brandColor);
-    setThemeError("");
-    setThemeMessage("");
-    setThemeOpen(false);
+  function minimizeWindow() {
+    getElectronWindowApi()?.minimize();
   }
 
-  async function saveBrandColor() {
-    setThemeSaving(true);
-    setThemeError("");
-    setThemeMessage("");
+  function toggleWindowMaximized() {
+    getElectronWindowApi()?.maximize();
+    setWindowMaximized((current) => !current);
+  }
+
+  function closeWindow() {
+    getElectronWindowApi()?.close();
+  }
+
+  async function changeBranch(event: ChangeEvent<HTMLSelectElement>) {
+    const branchId = Number(event.target.value);
+    if (!Number.isSafeInteger(branchId) || branchId <= 0) {
+      setBranchContextError("Selecciona una sucursal válida.");
+      return;
+    }
+
     try {
-      const response = await fetch("/api/settings/appearance", {
-        method: "PUT",
+      const response = await fetch("/api/sucursales/context", {
+        method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ primaryColor: draftColor }),
+        body: JSON.stringify({ branchId }),
       });
-      const result = (await response.json()) as { primaryColor?: string; error?: string };
-      if (!response.ok) {
-        throw new Error(result.error || "No se pudo guardar el color de marca.");
-      }
-      if (!result.primaryColor || !/^#[0-9a-f]{6}$/i.test(result.primaryColor)) {
-        throw new Error("El color guardado recibido no es válido.");
-      }
-      setBrandColor(result.primaryColor);
-      setDraftColor(result.primaryColor);
-      applyBrandColor(result.primaryColor);
-      setThemeMessage("Color guardado para todo ORBIX.");
+      const result = (await response.json()) as { error?: string };
+      if (!response.ok) throw new Error(result.error || "No se pudo cambiar la sucursal.");
+      window.location.reload();
     } catch (error) {
-      setThemeError(
-        error instanceof Error ? error.message : "No se pudo guardar el color de marca.",
+      setBranchContextError(
+        error instanceof Error ? error.message : "No se pudo cambiar la sucursal.",
       );
-    } finally {
-      setThemeSaving(false);
     }
   }
 
@@ -323,32 +491,33 @@ export function AppShell({
       {mobileOpen && (
         <button
           aria-label="Cerrar menú"
-          className="fixed inset-0 z-30 bg-slate-950/40 lg:hidden"
+          className="orbix-mobile-scrim fixed inset-0 z-30 bg-slate-950/40 lg:hidden"
           onClick={() => setMobileOpen(false)}
         />
       )}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex flex-col border-r border-slate-800 bg-slate-950 transition-[width,transform] duration-200 lg:translate-x-0 ${
+        className={`orbix-sidebar fixed inset-y-0 left-0 z-40 flex flex-col border-r border-slate-800 bg-slate-950 transition-[width,transform] duration-200 lg:translate-x-0 ${
           mobileOpen ? "translate-x-0" : "-translate-x-full"
-        } ${sidebarCollapsed ? "w-[264px] lg:w-[76px]" : "w-[264px]"}`}
+        } ${sidebarIsCollapsed ? "w-[264px] lg:w-[76px]" : "w-[264px]"}`}
       >
-        <div className={`flex h-[76px] items-center justify-between border-b border-slate-800 ${sidebarCollapsed ? "px-3" : "px-5"}`}>
-          <Link
-            href="/"
-            className={`flex h-10 min-w-0 items-center rounded-lg bg-[var(--orbix-brand)] ${sidebarCollapsed ? "justify-center px-2" : "flex-1 px-3"}`}
-            onClick={() => setMobileOpen(false)}
-            title={sidebarCollapsed ? "ORBIX" : undefined}
+        <div className={`flex h-[52px] items-center justify-between border-b border-slate-800 ${sidebarIsCollapsed ? "px-3" : "px-5"}`}>
+          <button
+            type="button"
+            className={`flex h-9 min-w-0 items-center rounded-lg bg-[var(--orbix-brand)] ${sidebarIsCollapsed ? "justify-center px-2" : "flex-1 px-3"}`}
+            onClick={toggleNavigation}
+            aria-label={mobileOpen ? "Cerrar navegación" : sidebarCollapsed ? "Abrir navegación" : "Contraer navegación"}
+            title={mobileOpen ? "Cerrar navegación" : sidebarCollapsed ? "Abrir navegación" : "Contraer navegación"}
           >
-            <span className="grid h-full w-full place-items-center">
+            <span className="flex min-w-0 flex-1 items-center justify-center">
               <Image
                 src="/orbix-logo.png"
                 alt="ORBIX"
                 width={772}
                 height={253}
-                className={sidebarCollapsed ? "h-8 w-8 object-contain" : "sidebar-logo"}
+                className={sidebarIsCollapsed ? "h-8 w-8 shrink-0 object-contain" : "sidebar-logo shrink-0"}
               />
             </span>
-          </Link>
+          </button>
           <button
             aria-label="Cerrar navegación"
             className="rounded-lg p-2 text-slate-400 hover:bg-slate-800 hover:text-white lg:hidden"
@@ -358,20 +527,20 @@ export function AppShell({
           </button>
         </div>
 
-        <nav className={`flex-1 space-y-4 overflow-y-auto py-5 ${sidebarCollapsed ? "px-2" : "px-3"}`}>
+        <nav className={`orbix-sidebar-navigation flex-1 space-y-4 overflow-y-auto py-5 ${sidebarIsCollapsed ? "px-2" : "px-3"}`}>
           {permissionLoadError && (
             <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-800">
               {permissionLoadError}
             </p>
           )}
-          {themeError && !themeOpen && (
+          {themeError && (
             <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-800">
               {themeError}
             </p>
           )}
           {navigation.map((group) => (
             <section key={group.title}>
-              {!sidebarCollapsed && (
+              {!sidebarIsCollapsed && (
                 <button
                   type="button"
                   className="flex w-full items-center justify-between px-3 pb-2 text-left text-[10px] font-bold uppercase tracking-[0.14em] text-slate-500 hover:text-slate-300"
@@ -385,26 +554,38 @@ export function AppShell({
                   />
                 </button>
               )}
-              <div className={`space-y-1 ${!sidebarCollapsed && !openGroups.includes(group.title) ? "hidden" : ""}`}>
+              <div className={`space-y-1 ${!sidebarIsCollapsed && !openGroups.includes(group.title) ? "hidden" : ""}`}>
                 {group.items
                   .filter(({ href }) =>
-                      allowedModules?.includes(
-                        href === "/"
-                          ? "dashboard"
+                    href === "/"
+                      ? allowedModules?.includes("inicio")
+                      : allowedModules?.includes(
+                        href === "/facturas/historial"
+                            ? "ventas_historial"
                           : href === "/caja"
                             ? "caja"
-                          : href === "/configuraciones"
+                          : href === "/ventas/notas-credito-debito"
+                            ? "ventas_notacredito_debito"
+                          : href === "/configuraciones" || href.startsWith("/configuraciones/")
                             ? "configuraciones"
+                          : href.startsWith("/productos/catalogos?tab=")
+                            ? "productos"
                           : href === "/productos" || href === "/productos/catalogos"
                             ? "productos"
                           : href === "/marca" || href === "/categoria" || href === "/subcategoria" || href === "/unidadmedida"
-                            ? "catalogo_productos"
+                            ? "productos"
                           : href === "/compras" || href.startsWith("/compras/")
                             ? "compras"
+                          : href === "/ventas" || href.startsWith("/ventas/")
+                            ? "ventas"
                           : href === "/inventario" || href.startsWith("/inventario/")
                             ? "inventario"
                           : href === "/analisis" || href.startsWith("/analisis/")
-                            ? "reportes_inventario"
+                            ? "inventario"
+                          : href === "/reportes/dashboard"
+                            ? "reportes"
+                          : href === "/reportes"
+                            ? "reportes"
                           : href === "/contabilidad" || href.startsWith("/contabilidad/")
                             ? "finanzas"
                           : href === "/finanzas" || href.startsWith("/finanzas/")
@@ -417,29 +598,36 @@ export function AppShell({
                       ),
                   )
                   .map(({ label, href, icon: Icon }) => {
-                    const active =
-                        href === "/"
-                          ? pathname === "/"
-                          : href === "/productos"
-                            ? pathname === href
-                            : href === "/finanzas"
-                              ? pathname === href
-                              : pathname.startsWith(href);
+                    const itemPath = href.split("#", 1)[0];
+                    const catalogTab = href.startsWith("/productos/catalogos?tab=")
+                      ? href.slice("/productos/catalogos?tab=".length)
+                      : null;
+                    const active = catalogTab
+                      ? pathname === "/productos/catalogos" && searchParams.get("tab") === catalogTab
+                      : itemPath === "/"
+                        ? pathname === "/"
+                        : itemPath === "/productos"
+                          ? pathname === itemPath
+                          : itemPath === "/productos/catalogos"
+                            ? pathname === itemPath && !searchParams.has("tab")
+                            : itemPath === "/finanzas"
+                              ? pathname === itemPath
+                              : pathname.startsWith(itemPath);
                     return (
                       <Link
                         key={href}
                         href={href}
                         onClick={() => setMobileOpen(false)}
                         aria-current={active ? "page" : undefined}
-                        title={sidebarCollapsed ? label : undefined}
+                        title={sidebarIsCollapsed ? label : undefined}
                         className={`flex h-10 items-center rounded-lg text-[13px] font-medium transition ${
                           active
                             ? "bg-[var(--orbix-brand)] text-white shadow-sm"
                             : "text-slate-300 hover:bg-slate-800 hover:text-white"
-                        } ${sidebarCollapsed ? "justify-center px-2" : "gap-3 px-3"}`}
+                        } ${sidebarIsCollapsed ? "justify-center px-2" : "gap-3 px-3"}`}
                       >
                         <Icon size={17} strokeWidth={active ? 2.2 : 1.8} />
-                        {!sidebarCollapsed && label}
+                        {!sidebarIsCollapsed && label}
                       </Link>
                     );
                   })}
@@ -449,22 +637,14 @@ export function AppShell({
         </nav>
 
         <div className="border-t border-slate-800 p-3">
-          <button
-            type="button"
-            aria-label={sidebarCollapsed ? "Expandir navegación" : "Contraer navegación"}
-            title={sidebarCollapsed ? "Expandir navegación" : "Contraer navegación"}
-            className="mb-2 hidden w-full items-center justify-center rounded-lg p-2 text-slate-400 hover:bg-slate-800 hover:text-white lg:flex"
-            onClick={toggleSidebar}
-          >
-            {sidebarCollapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
-          </button>
-          <div className={`flex items-center rounded-xl border border-slate-800 bg-slate-900 ${sidebarCollapsed ? "justify-center p-2" : "gap-3 p-3"}`}>
+          <LogoutButton collapsed={sidebarIsCollapsed} />
+          <div className={`flex items-center rounded-xl border border-slate-800 bg-slate-900 ${sidebarIsCollapsed ? "justify-center p-2" : "gap-3 p-3"}`}>
             <span
               className={`size-2 shrink-0 rounded-full ${
                 databaseConfigured ? "bg-green-500" : "bg-amber-500"
               }`}
             />
-            {!sidebarCollapsed && (
+            {!sidebarIsCollapsed && (
               <span className="min-w-0">
                 <span className="block text-xs font-semibold text-slate-200">
                   PostgreSQL · Neon
@@ -474,116 +654,76 @@ export function AppShell({
                 </span>
               </span>
             )}
-            {!sidebarCollapsed && <Activity size={15} className="ml-auto shrink-0 text-slate-500" />}
+            {!sidebarIsCollapsed && <Activity size={15} className="ml-auto shrink-0 text-slate-500" />}
           </div>
-          {!sidebarCollapsed && (
-            <p className="mt-3 px-1 text-[10px] leading-4 text-slate-500">
-              ORBIX · Sistema de supermercados
-            </p>
-          )}
         </div>
       </aside>
 
       <div className={`min-h-screen transition-[padding] duration-200 ${sidebarCollapsed ? "lg:pl-[76px]" : "lg:pl-[264px]"}`}>
-        <header className="orbix-app-header sticky top-0 z-20 flex h-[76px] items-center justify-between border-b px-4 backdrop-blur sm:px-7">
+        <header className="orbix-app-header orbix-window-header sticky top-0 z-20 flex h-[52px] items-center justify-between border-b px-4 sm:px-7">
           <div className="flex items-center gap-3">
-            <button
-              aria-label="Abrir menú"
-              className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 lg:hidden"
-              onClick={() => setMobileOpen(true)}
-            >
-              <Menu size={20} />
-            </button>
-            <button
-              aria-label={sidebarCollapsed ? "Expandir menú lateral" : "Contraer menú lateral"}
-              title={sidebarCollapsed ? "Expandir menú lateral" : "Contraer menú lateral"}
-              className="hidden rounded-lg p-2 text-white/80 hover:bg-white/10 hover:text-white lg:inline-flex"
-              onClick={toggleSidebar}
-            >
-              {sidebarCollapsed ? <PanelLeftOpen size={20} /> : <PanelLeftClose size={20} />}
-            </button>
-            <div className="hidden items-center gap-2 text-xs text-slate-400 sm:flex">
-              <Store size={15} />
-              <span>Operaciones</span>
-              <ChevronDown size={13} />
-              <span className="font-medium text-slate-700">
-                {pathname === "/" ? "Resumen" : "ORBIX"}
-              </span>
+            <div className="orbix-header-breadcrumb" aria-label="Ubicación actual">
+              <span className="orbix-header-module">{currentModule}</span>
             </div>
           </div>
           <div className="flex items-center gap-3">
-            <LogoutButton />
-            {canCustomizeTheme && (
-              <div className="brand-theme-control">
-                <button
-                  type="button"
-                  className="brand-theme-trigger"
-                  aria-label="Personalizar color de ORBIX"
-                  title="Personalizar apariencia"
-                  aria-expanded={themeOpen}
-                  onClick={() => {
-                    if (!themeOpen) {
-                      setDraftColor(brandColor);
-                      setThemeError("");
-                      setThemeMessage("");
-                    }
-                    setThemeOpen(!themeOpen);
-                  }}
+            {branchContext && branchContext.branches.length > 1 && (
+              <label className="flex items-center gap-2 text-sm text-slate-600">
+                <span className="hidden sm:inline">Sucursal</span>
+                <select
+                  aria-label="Sucursal activa"
+                  value={branchContext.selectedBranchId ?? ""}
+                  onChange={(event) => void changeBranch(event)}
+                  className="h-9 max-w-40 rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 sm:max-w-52 sm:text-sm"
                 >
-                  <Palette size={16} />
-                  <span>Apariencia</span>
-                  <i style={{ backgroundColor: brandColor }} />
-                </button>
-                {themeOpen && (
-                  <section className="brand-theme-popover" aria-label="Personalizar tema">
-                    <div className="brand-theme-heading">
-                      <strong>Color principal</strong>
-                      <span>Se aplica a todo el sistema</span>
-                    </div>
-                    <div className="brand-theme-presets" aria-label="Colores predefinidos">
-                      {brandColorPresets.map((preset) => (
-                        <button
-                          key={preset.color}
-                          type="button"
-                          className={`brand-theme-swatch${draftColor === preset.color ? " selected" : ""}`}
-                          style={{ backgroundColor: preset.color }}
-                          aria-label={preset.name}
-                          aria-pressed={draftColor === preset.color}
-                          onClick={() => previewBrandColor(preset.color)}
-                        />
-                      ))}
-                      <label className="brand-theme-custom" title="Elegir otro color">
-                        <input
-                          type="color"
-                          value={draftColor}
-                          aria-label="Elegir un color personalizado"
-                          onChange={(event) => previewBrandColor(event.target.value)}
-                        />
-                        <span>+</span>
-                      </label>
-                    </div>
-                    {themeError && <p role="alert" className="brand-theme-error">{themeError}</p>}
-                    {themeMessage && <p role="status" className="brand-theme-message">{themeMessage}</p>}
-                    <div className="brand-theme-actions">
-                      <button type="button" onClick={cancelBrandColor}>Cancelar</button>
-                      <button type="button" disabled={themeSaving} onClick={() => void saveBrandColor()}>
-                        {themeSaving ? "Guardando…" : "Guardar"}
-                      </button>
-                    </div>
-                  </section>
-                )}
-              </div>
+                  {branchContext.branches.map((branch) => (
+                    <option key={branch.id} value={branch.id}>{branch.nombre}</option>
+                  ))}
+                </select>
+              </label>
             )}
-            <span className="hidden rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-amber-800 sm:inline-flex">
-              Migración en curso
-            </span>
-            <span className="grid size-9 place-items-center rounded-full bg-emerald-50 text-xs font-bold text-emerald-800">
+            {branchContextError && (
+              <span role="alert" className="hidden text-xs text-rose-700 md:inline">
+                {branchContextError}
+              </span>
+            )}
+            <span className="grid size-9 place-items-center rounded-full bg-[var(--orbix-brand)] text-xs font-bold text-white">
               OX
             </span>
+            <div className="orbix-window-controls" aria-label="Controles de ventana">
+              <button
+                type="button"
+                aria-label="Minimizar ventana"
+                title={windowControlsAvailable ? "Minimizar" : "Minimizar requiere la aplicación de escritorio"}
+                disabled={!windowControlsAvailable}
+                onClick={minimizeWindow}
+              >
+                <Minus size={17} strokeWidth={1.8} />
+              </button>
+              <button
+                type="button"
+                aria-label={windowMaximized ? "Restaurar ventana" : "Maximizar ventana"}
+                title={windowMaximized ? "Restaurar" : "Maximizar"}
+                disabled={!windowControlsAvailable}
+                onClick={toggleWindowMaximized}
+              >
+                {windowMaximized ? <Copy size={15} strokeWidth={1.8} /> : <Square size={15} strokeWidth={1.8} />}
+              </button>
+              <button
+                type="button"
+                className="orbix-window-close"
+                aria-label="Cerrar ventana"
+                title={windowControlsAvailable ? "Cerrar" : "Cerrar requiere la aplicación de escritorio"}
+                disabled={!windowControlsAvailable}
+                onClick={closeWindow}
+              >
+                <X size={18} strokeWidth={1.8} />
+              </button>
+            </div>
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-[1440px] px-4 py-7 sm:px-7 sm:py-9">
+        <main ref={mainRef} className="mx-auto w-full min-w-0 max-w-[1440px] px-4 py-7 sm:px-7 sm:py-9">
           {children}
         </main>
       </div>

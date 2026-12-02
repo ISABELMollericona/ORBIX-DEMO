@@ -1,8 +1,14 @@
 import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
+import { getBranchAccess } from "@/lib/branch-access";
 import { requirePermission } from "@/lib/require-permission";
 import { prisma } from "@/lib/prisma";
 import { createMappedJournalEntry } from "@/lib/accounting";
+import {
+  amountToBobCents,
+  isPurchaseCurrency,
+  isValidPurchaseExchangeRate,
+} from "@/lib/purchase-currency";
 
 class PurchaseError extends Error {
   constructor(
@@ -39,16 +45,8 @@ export async function GET(request: Request) {
   const search = searchParams.get("search")?.trim().slice(0, 100) ?? "";
   const field = searchParams.get("field")?.trim() ?? "todos";
 
-  const [user, branches, suppliers, products] = await Promise.all([
-    prisma.usuario.findFirst({
-      where: { id: userId, estado: "ACTIVO" },
-      select: { id: true },
-    }),
-    prisma.sucursalUsuario.findMany({
-      where: { usuarioId: userId, sucursal: { estado: 1 } },
-      orderBy: { sucursal: { nombre: "asc" } },
-      select: { sucursal: { select: { id: true, nombre: true } } },
-    }),
+  const [branchAccess, suppliers, products] = await Promise.all([
+    getBranchAccess(userId),
     prisma.proveedor.findMany({
       where: { estado: "ACTIVO" },
       orderBy: { nombreFiscal: "asc" },
@@ -62,9 +60,10 @@ export async function GET(request: Request) {
       select: { id: true, codigo: true, nombre: true, precioCompra: true },
     }),
   ]);
-  if (!user) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
+  if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
 
-  const branchIds = branches.map(({ sucursal }) => sucursal.id);
+  const branches = branchAccess.branches.map(({ id, nombre }) => ({ id, nombre }));
+  const branchIds = branchAccess.branchIds;
   const purchases = branchIds.length
     ? await prisma.compra.findMany({
         where: {
@@ -100,13 +99,15 @@ export async function GET(request: Request) {
           estado: true,
           createdAt: true,
           totalPagar: true,
+          moneda: true,
+          tipoCambio: true,
           sucursal: { select: { nombre: true } },
         },
       })
     : [];
 
   return NextResponse.json({
-    branches: branches.map(({ sucursal }) => sucursal),
+    branches,
     suppliers,
     products: products.map((product) => ({
       ...product,
@@ -115,6 +116,7 @@ export async function GET(request: Request) {
     purchases: purchases.map((purchase) => ({
       ...purchase,
       totalPagar: Number(purchase.totalPagar),
+      tipoCambio: Number(purchase.tipoCambio),
     })),
   });
 }
@@ -123,6 +125,8 @@ export async function POST(request: Request) {
   const access = await requirePermission("compras", "CREAR");
   if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
   const { userId } = access;
+  const branchAccess = await getBranchAccess(userId);
+  if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
 
   let body: unknown;
   try {
@@ -140,6 +144,14 @@ export async function POST(request: Request) {
   ) {
     return NextResponse.json({ error: "Completa sucursal, proveedor y productos." }, { status: 400 });
   }
+
+  const rawCurrency = "currency" in body ? body.currency : "BOB";
+  const rawExchangeRate = "exchangeRate" in body ? body.exchangeRate : 1;
+  if (!isPurchaseCurrency(rawCurrency) || !isValidPurchaseExchangeRate(rawExchangeRate)) {
+    return NextResponse.json({ error: "La moneda o el tipo de cambio no son válidos." }, { status: 400 });
+  }
+  const currency = rawCurrency;
+  const exchangeRate = rawExchangeRate;
 
   const { branchId, supplierId } = body;
   if (
@@ -238,8 +250,12 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "La suma de las cantidades por lote debe coincidir con las unidades recibidas." }, { status: 400 });
     }
 
+    const unitCostCents = amountToBobCents(item.unitCost, currency, exchangeRate);
+    if (unitCostCents <= 0 || unitCostCents > 100_000_000) {
+      return NextResponse.json({ error: "El costo convertido a bolivianos excede el límite permitido." }, { status: 400 });
+    }
     const existing = quantities.get(item.productId);
-    if (existing && existing.unitCost !== item.unitCost) {
+    if (existing && existing.unitCost !== unitCostCents) {
       return NextResponse.json({ error: "Un producto no puede tener dos costos distintos en la compra." }, { status: 400 });
     }
     const quantity = (existing?.quantity ?? 0) + item.quantity;
@@ -248,7 +264,7 @@ export async function POST(request: Request) {
     }
     quantities.set(item.productId, {
       quantity,
-      unitCost: item.unitCost,
+      unitCost: unitCostCents,
       batches: [...(existing?.batches ?? []), ...batches],
     });
   }
@@ -285,6 +301,11 @@ export async function POST(request: Request) {
   ) {
     return NextResponse.json({ error: "El descuento o la gift card no son válidos." }, { status: 400 });
   }
+  const discountBobCents = amountToBobCents(discount, currency, exchangeRate);
+  const giftCardBobCents = amountToBobCents(giftCard, currency, exchangeRate);
+  if (discountBobCents > 100_000_000 || giftCardBobCents > 100_000_000) {
+    return NextResponse.json({ error: "El descuento o la gift card convertidos a bolivianos exceden el límite permitido." }, { status: 400 });
+  }
   const invoiceMetadata = {
     codigoAutorizacion:
       "authorizationCode" in body && typeof body.authorizationCode === "string"
@@ -315,14 +336,14 @@ export async function POST(request: Request) {
   try {
     const purchase = await prisma.$transaction(
       async (transaction) => {
-        const [user, membership, supplier, products] = await Promise.all([
+        const [user, branch, supplier, products] = await Promise.all([
           transaction.usuario.findFirst({
             where: { id: userId, estado: "ACTIVO" },
             select: { id: true },
           }),
-          transaction.sucursalUsuario.findUnique({
-            where: { sucursalId_usuarioId: { sucursalId: branchId, usuarioId: userId } },
-            select: { sucursal: { select: { id: true, nombre: true, estado: true } } },
+          transaction.sucursal.findFirst({
+            where: { id: branchId, estado: 1 },
+            select: { id: true, nombre: true, estado: true },
           }),
           transaction.proveedor.findFirst({
             where: { id: supplierId, estado: "ACTIVO" },
@@ -334,7 +355,7 @@ export async function POST(request: Request) {
           }),
         ]);
         if (!user) throw new PurchaseError("El usuario ya no está activo.", 401);
-        if (!membership || membership.sucursal.estado !== 1) {
+        if (!branchAccess.branchIds.includes(branchId) || !branch || branch.estado !== 1) {
           throw new PurchaseError("No tienes acceso a esta sucursal.", 403);
         }
         if (!supplier) throw new PurchaseError("El proveedor no está activo.", 404);
@@ -344,7 +365,7 @@ export async function POST(request: Request) {
 
         const lines = products.map((product) => {
           const item = quantities.get(product.id)!;
-          const unitCostCents = Math.round(item.unitCost * 100);
+          const unitCostCents = item.unitCost;
           return {
             product,
             quantity: item.quantity,
@@ -357,8 +378,8 @@ export async function POST(request: Request) {
         if (!Number.isSafeInteger(totalCents) || totalCents > 999_999_999_999) {
           throw new PurchaseError("El total de la compra supera el límite permitido.", 400);
         }
-        const discountCents = Math.round(discount * 100);
-        const giftCardCents = Math.round(giftCard * 100);
+        const discountCents = discountBobCents;
+        const giftCardCents = giftCardBobCents;
         const totalPayableCents = Math.max(0, totalCents - discountCents - giftCardCents);
         if (totalPayableCents <= 0) {
           throw new PurchaseError("El total a pagar debe ser mayor a cero.", 400);
@@ -378,6 +399,8 @@ export async function POST(request: Request) {
             subTotal: subtotal,
             descuento: new Prisma.Decimal((discountCents / 100).toFixed(2)),
             giftCard: new Prisma.Decimal((giftCardCents / 100).toFixed(2)),
+            moneda: currency,
+            tipoCambio: new Prisma.Decimal(exchangeRate.toFixed(2)),
             totalPagar: total,
             totalPagado: new Prisma.Decimal("0"),
             totalSaldo: total,
@@ -554,6 +577,8 @@ export async function POST(request: Request) {
           id: created.id,
           createdAt: created.createdAt,
           total: Number(created.totalPagar),
+          currency,
+          exchangeRate,
         };
       },
       {

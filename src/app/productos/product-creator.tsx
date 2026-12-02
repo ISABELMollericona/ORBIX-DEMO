@@ -40,7 +40,6 @@ export function ProductCreator({
   const [name, setName] = useState("");
   const [genericName, setGenericName] = useState("");
   const [presentation, setPresentation] = useState("");
-  const [registration, setRegistration] = useState("");
   const [expiryAlertDays, setExpiryAlertDays] = useState("");
   const [location, setLocation] = useState("");
   const [code, setCode] = useState("");
@@ -49,7 +48,7 @@ export function ProductCreator({
   const [profitMargin, setProfitMargin] = useState("");
   const [salePrice, setSalePrice] = useState("");
   const [sinProductCode, setSinProductCode] = useState("");
-  const [sinActivityCode, setSinActivityCode] = useState("4772100");
+  const [sinActivityCode, setSinActivityCode] = useState("");
   const [minimumStock, setMinimumStock] = useState("");
   const [maximumStock, setMaximumStock] = useState("");
   const [minimumOrder, setMinimumOrder] = useState("");
@@ -223,7 +222,6 @@ export function ProductCreator({
           nombre: name,
           nombreGenerico: genericName,
           presentacion: presentation,
-          registroSanitario: registration,
           alertaCaducidadDias: expiryAlertDays ? Number(expiryAlertDays) : null,
           ubicacion: location,
           codigo: code,
@@ -262,7 +260,6 @@ export function ProductCreator({
       setName("");
       setGenericName("");
       setPresentation("");
-      setRegistration("");
       setExpiryAlertDays("");
       setLocation("");
       setCode("");
@@ -271,7 +268,7 @@ export function ProductCreator({
       setProfitMargin("");
       setSalePrice("");
       setSinProductCode("");
-      setSinActivityCode("4772100");
+      setSinActivityCode("");
       setMinimumStock("");
       setMaximumStock("");
       setMinimumOrder("");
@@ -383,7 +380,6 @@ export function ProductCreator({
                     <Field label="Nombre comercial" value={name} onChange={setName} required maxLength={180} />
                     <Field label="Nombre genérico" value={genericName} onChange={setGenericName} maxLength={255} />
                     <Field label="Presentación" value={presentation} onChange={setPresentation} maxLength={255} />
-                    <Field label="Registro sanitario" value={registration} onChange={setRegistration} maxLength={255} />
                     <Field label="Código de producto SIN" type="number" value={sinProductCode} onChange={setSinProductCode} min="1" max="2147483647" step="1" />
                     <Field label="Código de actividad SIN" value={sinActivityCode} onChange={setSinActivityCode} maxLength={60} />
                     <QuickCatalogField

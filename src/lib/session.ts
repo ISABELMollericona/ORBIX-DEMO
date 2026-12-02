@@ -1,10 +1,13 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { randomUUID } from "node:crypto";
 
 export const sessionCookieName = "orbix_session";
 
 type SessionClaims = {
   sub: string;
   username: string;
+  sid: string;
+  iat: number;
   exp: number;
 };
 
@@ -20,13 +23,13 @@ function signature(input: string, secret: string) {
   return createHmac("sha256", secret).update(input).digest("base64url");
 }
 
-export function createSession(userId: number, username: string) {
+export function createSession(userId: number, username: string, sessionId = randomUUID()) {
   const now = Math.floor(Date.now() / 1000);
   const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString(
     "base64url",
   );
   const payload = Buffer.from(
-    JSON.stringify({ sub: String(userId), username, iat: now, exp: now + 60 * 60 * 8 }),
+    JSON.stringify({ sub: String(userId), username, sid: sessionId, iat: now, exp: now + 60 * 60 * 8 }),
   ).toString("base64url");
   const input = `${header}.${payload}`;
   return `${input}.${signature(input, sessionSecret())}`;
@@ -53,6 +56,7 @@ export function verifySession(token: string): SessionClaims | null {
     if (
       typeof claims.sub !== "string" ||
       typeof claims.username !== "string" ||
+      typeof claims.sid !== "string" ||
       typeof claims.exp !== "number" ||
       claims.exp <= Math.floor(Date.now() / 1000)
     ) {

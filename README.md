@@ -39,15 +39,29 @@ npm run db:migrate:legacy
 npm run db:migrate:legacy:live
 ```
 
-El primero solo cuenta los datos disponibles. El segundo usa upserts idempotentes
-para sucursales, roles, usuarios, catálogos, clientes, proveedores, productos y
-stock contra Neon. Hazlo solo con acceso estable a la base origen y a Neon.
+El primero muestra los registros disponibles y detecta IDs que ya existen en Neon.
+El segundo importa el historial y los catálogos dentro de una transacción: conserva
+los registros de Neon, reutiliza coincidencias verificadas y asigna nuevos IDs a
+registros distintos que colisionan. Guarda el mapa de IDs para que una repetición
+no duplique registros. Si encuentra códigos únicos de producto incompatibles,
+datos inconsistentes o referencias obligatorias faltantes, cancela toda la
+transacción. Las líneas históricas sin producto se preservan con artículos
+placeholder inactivos y claramente identificados; las referencias a lotes
+inexistentes se dejan sin lote y quedan registradas en el resultado.
+Las cuentas heredadas que chocan con usuarios actuales se importan desactivadas,
+con alias técnico y sin reutilizar su contraseña.
+El catálogo de origen procede de un sistema farmacéutico; los campos especializados
+de farmacia no se convierten en equivalentes de supermercado automáticamente.
 
 6. Carga el catálogo de módulos y permisos:
 
    ```bash
    npm run db:seed:permissions
    ```
+
+   El catálogo define acciones distintas por módulo y desactiva las combinaciones
+   obsoletas. Revisa y vuelve a guardar los permisos existentes de cada rol en
+   **Usuarios y roles** para aplicar el catálogo actualizado.
 
 7. Inicia Next.js:
 
@@ -72,6 +86,10 @@ con vencimiento de ocho horas. Para iniciar una venta, el usuario también debe
 tener una sucursal asignada y una caja abierta.
 
 ## Estado de migración
+
+Los paneles de Compras, Ventas, Inventario, Finanzas y Administración muestran
+resúmenes y accesos rápidos. Las métricas operativas se limitan a las sucursales
+asignadas al usuario.
 
 - **Disponible:** inicio de sesión, productos con búsqueda, edición,
   desactivación, nombre genérico, presentación, registro sanitario, alerta de
@@ -106,9 +124,31 @@ tener una sucursal asignada y una caja abierta.
   roles; el administrador conserva acceso total. El administrador también puede personalizar el color
   principal desde Apariencia; el cambio se comparte con todos los usuarios y el
   rojo del logo es el valor predeterminado.
-- **Pendiente:** pruebas completas de flujos autenticados contra Neon,
-  importación completa de ventas/compras históricas desde el sistema anterior,
-  devoluciones de productos a granel, integración fiscal SIAT y reportes avanzados.
+- **Menús contextuales:** en productos y clientes, el catálogo del POS,
+  sugerencias de cotización, registros de inventario/lotes/facturas y el
+  producto seleccionado en devoluciones, el clic derecho ofrece acciones
+  relacionadas con el registro. Los reintentos de emisión/anulación SIAT se
+  mantienen deshabilitados hasta que ORBIX tenga el flujo fiscal conectado.
+- **Migración histórica:** `npm run db:migrate:legacy` consulta el conteo de
+  sucursales, usuarios, catálogos, stock, lotes, compras, ventas y sus detalles,
+  y revisa colisiones de IDs y claves únicas contra Neon. `npm run
+  db:migrate:legacy:live` preserva los datos de Neon, concilia coincidencias,
+  remapea IDs relacionados de forma transaccional y registra el mapa para
+  permitir reintentos idempotentes. Se importan también las asignaciones de
+  sucursal; las líneas sin producto usan placeholders inactivos y los lotes
+  inexistentes quedan desvinculados.
+- **Permisos heredados:** las asignaciones del sistema anterior no se copian
+  porque sus módulos y acciones no corresponden de forma segura al catálogo
+  ORBIX. Asigna los permisos de los roles importados desde Usuarios y roles
+  antes de habilitar a esas cuentas.
+- **Anulaciones de compras:** solicitan un código de 6 dígitos al correo del
+  usuario, válido por 10 minutos y limitado a 5 intentos. Requiere SMTP mediante
+  `MAIL_HOST`, `MAIL_PORT`, `MAIL_SECURE`, `MAIL_USER`, `MAIL_PASSWORD` y
+  `MAIL_FROM`, además de aplicar la migración de códigos de confirmación.
+- **Pendiente:** pruebas completas de flujos
+  autenticados contra Neon, integración fiscal SIAT y
+  reportes fiscales avanzados. Las devoluciones a granel admiten cantidades
+  decimales por milésimo tras aplicar la migración correspondiente.
 - **Lotes:** la migración asigna sucursal y proveedor a lotes históricos solo
   cuando las compras asociadas permiten identificarlos sin ambigüedad. Los
   registros históricos ambiguos quedan sin sucursal y no aparecen en alertas

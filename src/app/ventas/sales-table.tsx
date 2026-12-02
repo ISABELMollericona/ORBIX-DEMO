@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { Columns3 } from "lucide-react";
 
 export type SalesTableColumn<Row> = {
@@ -17,7 +17,18 @@ type TableSettings = {
   hidden: string[];
 };
 
-function readSettings<Row>(storageKey: string, columns: SalesTableColumn<Row>[]): TableSettings {
+function mergeColumnOrder(defaultOrder: string[], savedOrder: string[]): string[] {
+  const order = [...savedOrder];
+  defaultOrder.forEach((id, index) => {
+    if (order.includes(id)) return;
+    const nextDefaultId = defaultOrder.slice(index + 1).find((nextId) => order.includes(nextId));
+    const insertAt = nextDefaultId ? order.indexOf(nextDefaultId) : order.length;
+    order.splice(insertAt, 0, id);
+  });
+  return order;
+}
+
+function readSettings(storageKey: string, columns: { id: string; width: number }[]): TableSettings {
   const defaults: TableSettings = {
     order: columns.map((column) => column.id),
     widths: {},
@@ -32,7 +43,7 @@ function readSettings<Row>(storageKey: string, columns: SalesTableColumn<Row>[])
       ? parsed.order.filter((id): id is string => typeof id === "string" && ids.has(id))
       : [];
     return {
-      order: [...savedOrder, ...defaults.order.filter((id) => !savedOrder.includes(id))],
+      order: mergeColumnOrder(defaults.order, savedOrder),
       widths:
         parsed.widths && typeof parsed.widths === "object"
           ? Object.fromEntries(
@@ -62,6 +73,7 @@ export function SalesTable<Row>({
   selectable = false,
   onRowClick,
   onRowDoubleClick,
+  onRowContextMenu,
 }: {
   title: string;
   columns: SalesTableColumn<Row>[];
@@ -74,6 +86,7 @@ export function SalesTable<Row>({
   selectable?: boolean;
   onRowClick?: (row: Row) => void;
   onRowDoubleClick?: (row: Row) => void;
+  onRowContextMenu?: (event: MouseEvent<HTMLTableRowElement>, row: Row) => void;
 }) {
   const [settings, setSettings] = useState<TableSettings>({
     order: columns.map((column) => column.id),
@@ -84,7 +97,11 @@ export function SalesTable<Row>({
   const [columnMenuOpen, setColumnMenuOpen] = useState(false);
   const [selectedRowKey, setSelectedRowKey] = useState<string | number | null>(null);
   const resizeRef = useRef<{ id: string; startX: number; startWidth: number } | null>(null);
-  const initialColumnsRef = useRef(columns);
+  const columnsKey = JSON.stringify(columns.map(({ id, width }) => ({ id, width })));
+  const settingsColumns = useMemo(
+    () => JSON.parse(columnsKey) as { id: string; width: number }[],
+    [columnsKey],
+  );
   const columnMap = useMemo(() => new Map(columns.map((column) => [column.id, column])), [columns]);
   const orderedColumns = settings.order
     .map((id) => columnMap.get(id))
@@ -92,9 +109,12 @@ export function SalesTable<Row>({
   const visibleColumns = orderedColumns.filter((column) => !settings.hidden.includes(column.id));
 
   useEffect(() => {
-    setSettings(readSettings(storageKey, initialColumnsRef.current));
-    setSettingsLoaded(true);
-  }, [storageKey]);
+    const frame = requestAnimationFrame(() => {
+      setSettings(readSettings(storageKey, settingsColumns));
+      setSettingsLoaded(true);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [storageKey, settingsColumns]);
 
   useEffect(() => {
     if (!settingsLoaded) return;
@@ -185,7 +205,7 @@ export function SalesTable<Row>({
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
         <table
-          className="border-collapse text-xs"
+          className="spreadsheet-grid sales-spreadsheet-grid border-collapse text-xs"
           style={{
             tableLayout: "fixed",
             width: Math.max(
@@ -271,14 +291,14 @@ export function SalesTable<Row>({
                 key={key}
                 tabIndex={selectable ? 0 : undefined}
                 aria-selected={selectable ? selected : undefined}
-                onClick={(event) => {
+                onClick={() => {
                   if (!selectable) return;
                   setSelectedRowKey(key);
                   onRowClick?.(row);
-                  event.currentTarget.focus();
                 }}
                 onFocus={() => selectable && setSelectedRowKey(key)}
                 onDoubleClick={() => onRowDoubleClick?.(row)}
+                onContextMenu={(event) => onRowContextMenu?.(event, row)}
                 onKeyDown={(event) => {
                   if (event.key === "Enter" || event.key === " ") {
                     if (!onRowDoubleClick) return;
@@ -293,7 +313,7 @@ export function SalesTable<Row>({
                   const nextIndex = index + (event.key === "ArrowDown" ? 1 : -1);
                   rows[nextIndex]?.focus();
                 }}
-                className={`select-none border-b border-slate-200 even:bg-slate-50 hover:bg-red-50 focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--orbix-brand)] ${rowClassName?.(row, index) ?? ""}`}
+                className={`select-none border-b border-slate-200 focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--orbix-brand)] ${rowClassName?.(row, index) ?? ""}`}
               >
                 {visibleColumns.map((column, columnIndex) => (
                   <td

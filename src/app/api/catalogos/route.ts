@@ -74,6 +74,7 @@ export async function POST(request: Request) {
     typeof body.nombre !== "string" ||
     body.nombre.trim().length < 2 ||
     body.nombre.trim().length > 120 ||
+    (body.mostrarEnTienda !== undefined && typeof body.mostrarEnTienda !== "boolean") ||
     (body.descripcion !== undefined &&
       body.descripcion !== null &&
       (typeof body.descripcion !== "string" || body.descripcion.trim().length > 500))
@@ -103,7 +104,12 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Ya existe esa subcategoría en la categoría seleccionada." }, { status: 409 });
     }
     const subcategory = await prisma.subcategoria.create({
-      data: { nombre: name, descripcion: description, idCategoria: category.id },
+      data: {
+        nombre: name,
+        descripcion: description,
+        mostrarEnTienda: body.mostrarEnTienda ?? true,
+        idCategoria: category.id,
+      },
     });
     return NextResponse.json({ item: subcategory }, { status: 201 });
   }
@@ -112,11 +118,23 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Ya existe un registro activo con ese nombre." }, { status: 409 });
   }
   if (entity === "categoria") {
-    const item = await prisma.categoria.create({ data: { nombre: name, descripcion: description } });
+    const item = await prisma.categoria.create({
+      data: {
+        nombre: name,
+        descripcion: description,
+        mostrarEnTienda: body.mostrarEnTienda ?? true,
+      },
+    });
     return NextResponse.json({ item }, { status: 201 });
   }
   if (entity === "marca") {
-    const item = await prisma.marca.create({ data: { nombre: name, descripcion: description } });
+    const item = await prisma.marca.create({
+      data: {
+        nombre: name,
+        descripcion: description,
+        mostrarEnTienda: body.mostrarEnTienda ?? true,
+      },
+    });
     return NextResponse.json({ item }, { status: 201 });
   }
 
@@ -209,6 +227,7 @@ export async function PATCH(request: Request) {
     typeof body.nombre !== "string" ||
     body.nombre.trim().length < 2 ||
     body.nombre.trim().length > 120 ||
+    (body.mostrarEnTienda !== undefined && typeof body.mostrarEnTienda !== "boolean") ||
     (body.descripcion !== undefined &&
       body.descripcion !== null &&
       (typeof body.descripcion !== "string" || body.descripcion.trim().length > 500))
@@ -239,7 +258,12 @@ export async function PATCH(request: Request) {
     }
     const item = await prisma.subcategoria.update({
       where: { id: catalogId },
-      data: { nombre: name, descripcion: description, idCategoria: category.id },
+      data: {
+        nombre: name,
+        descripcion: description,
+        ...(body.mostrarEnTienda === undefined ? {} : { mostrarEnTienda: body.mostrarEnTienda }),
+        idCategoria: category.id,
+      },
     });
     return NextResponse.json({ item });
   }
@@ -250,14 +274,22 @@ export async function PATCH(request: Request) {
   if (entity === "categoria") {
     const item = await prisma.categoria.update({
       where: { id: catalogId },
-      data: { nombre: name, descripcion: description },
+      data: {
+        nombre: name,
+        descripcion: description,
+        ...(body.mostrarEnTienda === undefined ? {} : { mostrarEnTienda: body.mostrarEnTienda }),
+      },
     });
     return NextResponse.json({ item });
   }
   if (entity === "marca") {
     const item = await prisma.marca.update({
       where: { id: catalogId },
-      data: { nombre: name, descripcion: description },
+      data: {
+        nombre: name,
+        descripcion: description,
+        ...(body.mostrarEnTienda === undefined ? {} : { mostrarEnTienda: body.mostrarEnTienda }),
+      },
     });
     return NextResponse.json({ item });
   }

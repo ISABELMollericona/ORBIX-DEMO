@@ -1,46 +1,36 @@
 import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
+import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
-
-type PedidoItemInput = { productId: number; quantity: number; unitCost: number; expiryDate: string | null };
+import { isDatabaseUnavailableError } from "@/lib/database-errors";
+import { isPedidoItemArray, isValidOrderDiscount, type PedidoItemInput } from "@/lib/purchase-orders";
 
 function isPedidoInput(value: unknown): value is {
-  supplierId: number;
+  supplierId?: number;
   supplierName: string;
   discount: number;
   observation: string;
   items: PedidoItemInput[];
 } {
-  if (!value || typeof value !== "object" || !("observation" in value) ||
-      !("items" in value) || !("supplierName" in value) || !("discount" in value)) return false;
-  if (!(("supplierId" in value) && Number.isSafeInteger(value.supplierId) && Number(value.supplierId) > 0) &&
-      typeof value.supplierName !== "string") return false;
-  if (typeof value.supplierName !== "string" || value.supplierName.length > 200 ||
-      typeof value.discount !== "number" || !Number.isFinite(value.discount) ||
-      value.discount < 0 || value.discount > 1_000_000 ||
-      Math.round(value.discount * 100) / 100 !== value.discount ||
+  if (!value || typeof value !== "object" || Array.isArray(value) ||
+      !("observation" in value) || !("items" in value) ||
+      !("supplierName" in value) || !("discount" in value)) return false;
+  if (typeof value.supplierName !== "string" || value.supplierName.trim().length > 200 ||
       typeof value.observation !== "string" || value.observation.length > 500 ||
-      !Array.isArray(value.items) || value.items.length === 0 || value.items.length > 100) {
-    return false;
-  }
-  return value.items.every((item) =>
-    !!item && typeof item === "object" &&
-    "productId" in item && Number.isSafeInteger(item.productId) && Number(item.productId) > 0 &&
-    "quantity" in item && Number.isSafeInteger(item.quantity) && Number(item.quantity) > 0 && Number(item.quantity) <= 100_000 &&
-    "unitCost" in item && typeof item.unitCost === "number" && Number.isFinite(item.unitCost) &&
-    item.unitCost > 0 && item.unitCost <= 1_000_000 &&
-    Math.round(item.unitCost * 100) / 100 === item.unitCost &&
-    (!("expiryDate" in item) || item.expiryDate === null ||
-      (typeof item.expiryDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(item.expiryDate))),
-  );
+      !isValidOrderDiscount(value.discount) ||
+      !isPedidoItemArray(value.items) ||
+      ("supplierId" in value && value.supplierId !== undefined &&
+        (!Number.isSafeInteger(value.supplierId) || Number(value.supplierId) < 0))) return false;
+  return value.supplierName.trim().length > 0 ||
+    ("supplierId" in value && typeof value.supplierId === "number" && value.supplierId > 0);
 }
 
-export async function GET() {
+async function loadOrderPageData() {
   const access = await requirePermission("compras", "VER");
   if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
 
-  const [orders, suppliers, products] = await Promise.all([
+  const [orders, suppliers, branchAccess] = await Promise.all([
     prisma.pedido.findMany({
       orderBy: { fechaPedido: "desc" },
       take: 100,
@@ -66,19 +56,45 @@ export async function GET() {
       take: 500,
       select: { id: true, nombreFiscal: true },
     }),
-    prisma.producto.findMany({
-      where: { estado: "ACTIVO" },
-      orderBy: { nombre: "asc" },
-      take: 1_000,
-      select: { id: true, codigo: true, nombre: true, precioCompra: true },
-    }),
+    getBranchAccess(access.userId),
   ]);
+  if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
+  const membership = branchAccess.selectedBranchId
+    ? { sucursal: { id: branchAccess.selectedBranchId } }
+    : null;
+  const products = await prisma.producto.findMany({
+    where: { estado: "ACTIVO" },
+    orderBy: { nombre: "asc" },
+    take: 1_000,
+    select: {
+      id: true,
+      codigo: true,
+      codigoBarras: true,
+      nombre: true,
+      precioCompra: true,
+      marca: { select: { nombre: true } },
+      stock: {
+        where: { sucursalId: membership?.sucursal.id ?? -1 },
+        select: { cantidadDisponible: true },
+      },
+    },
+  });
   const productNames = new Map(products.map((product) => [product.id, product.nombre]));
   const supplierNames = new Map(suppliers.map((supplier) => [supplier.id, supplier.nombreFiscal]));
 
   return NextResponse.json({
     suppliers,
-    products: products.map((product) => ({ ...product, precioCompra: Number(product.precioCompra) })),
+    products: products.map((product) => ({
+      id: product.id,
+      codigo: product.codigo,
+      codigoBarras: product.codigoBarras,
+      nombre: product.nombre,
+      precioCompra: Number(product.precioCompra),
+      marca: product.marca?.nombre ?? null,
+      existencia: membership
+        ? product.stock.reduce((sum, stock) => sum + Number(stock.cantidadDisponible), 0)
+        : null,
+    })),
     orders: orders.map((order) => ({
       ...order,
       proveedor: order.proveedor?.trim() ||
@@ -96,6 +112,19 @@ export async function GET() {
   });
 }
 
+export async function GET() {
+  try {
+    return await loadOrderPageData();
+  } catch (error) {
+    if (!isDatabaseUnavailableError(error)) throw error;
+    console.error("No se pudieron cargar los pedidos de compra.", error);
+    return NextResponse.json(
+      { error: "No se pudo conectar con la base de datos. Verifica la conexión y vuelve a intentarlo." },
+      { status: 503 },
+    );
+  }
+}
+
 export async function POST(request: Request) {
   const access = await requirePermission("compras", "CREAR");
   if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
@@ -110,26 +139,18 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Proveedor, productos, cantidades y costos válidos son obligatorios." }, { status: 400 });
   }
 
-  const productsById = new Map<number, { quantity: number; unitCostCents: number; expiryDate: string | null }>();
+  const productsById = new Map<number, number>();
   for (const item of body.items) {
-    const previous = productsById.get(item.productId);
-    if (previous && previous.unitCostCents !== Math.round(item.unitCost * 100)) {
-      return NextResponse.json({ error: "Un producto no puede tener dos costos distintos en el pedido." }, { status: 400 });
-    }
-    const quantity = (previous?.quantity ?? 0) + item.quantity;
+    const quantity = (productsById.get(item.productId) ?? 0) + item.quantity;
     if (quantity > 100_000) {
       return NextResponse.json({ error: "La cantidad por producto excede el límite." }, { status: 400 });
     }
-    productsById.set(item.productId, {
-      quantity,
-      unitCostCents: Math.round(item.unitCost * 100),
-      expiryDate: "expiryDate" in item && typeof item.expiryDate === "string" ? item.expiryDate : null,
-    });
+    productsById.set(item.productId, quantity);
   }
 
   try {
     const order = await prisma.$transaction(async (transaction) => {
-      const supplierId = "supplierId" in body && typeof body.supplierId === "number" ? body.supplierId : 0;
+      const supplierId = body.supplierId ?? 0;
       const [user, supplier, products] = await Promise.all([
         transaction.usuario.findFirst({ where: { id: access.userId, estado: "ACTIVO" }, select: { id: true } }),
         supplierId
@@ -149,16 +170,28 @@ export async function POST(request: Request) {
         return { error: "Uno o más productos ya no están disponibles.", status: 409 } as const;
       }
 
-      const lines = products.map((product) => {
-        const detail = productsById.get(product.id)!;
-        const subtotalCents = detail.quantity * detail.unitCostCents;
-        return { product, quantity: detail.quantity, unitCostCents: detail.unitCostCents, subtotalCents, expiryDate: detail.expiryDate };
+      const productsByIdMap = new Map(products.map((product) => [product.id, product]));
+      const lines = body.items.map((item) => {
+        const product = productsByIdMap.get(item.productId)!;
+        const unitCostCents = Math.round(item.unitCost * 100);
+        const subtotalCents = item.quantity * unitCostCents;
+        return {
+          product,
+          quantity: item.quantity,
+          unitCostCents,
+          subtotalCents,
+          expiryDate: item.expiryDate,
+        };
       });
       const totalCents = lines.reduce((sum, line) => sum + line.subtotalCents, 0);
       if (!Number.isSafeInteger(totalCents) || totalCents > 999_999_999_999) {
         return { error: "El total del pedido supera el límite permitido.", status: 400 } as const;
       }
-      const payableCents = Math.max(0, totalCents - Math.round(body.discount * 100));
+      const discountCents = Math.round(body.discount * 100);
+      if (discountCents > totalCents) {
+        return { error: "El descuento no puede superar el subtotal del pedido.", status: 400 } as const;
+      }
+      const payableCents = totalCents - discountCents;
       const payable = new Prisma.Decimal((payableCents / 100).toFixed(2));
       const supplierName = body.supplierName.trim() ||
         supplier?.nombreFiscal ||
@@ -189,6 +222,7 @@ export async function POST(request: Request) {
       return {
         order: {
           id: created.id,
+          idProveedor: supplier?.id ?? null,
           nroPedido: orderNumber,
           proveedor: supplierName,
           fechaPedido: created.fechaPedido,

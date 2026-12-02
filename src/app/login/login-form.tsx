@@ -9,6 +9,8 @@ export function LoginForm({ redirectTo }: { redirectTo: string }) {
   const router = useRouter();
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [mfaRequired, setMfaRequired] = useState(false);
+  const [mfaCode, setMfaCode] = useState("");
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -23,10 +25,12 @@ export function LoginForm({ redirectTo }: { redirectTo: string }) {
         body: JSON.stringify({
           identifier: formData.get("identifier"),
           password: formData.get("password"),
+          mfaCode: mfaCode || undefined,
         }),
       });
-      const result = (await response.json()) as { error?: string };
+      const result = (await response.json()) as { error?: string; mfaRequired?: boolean };
       if (!response.ok) {
+        if (result.mfaRequired) setMfaRequired(true);
         setError(result.error || "No fue posible iniciar sesión.");
         return;
       }
@@ -77,6 +81,27 @@ export function LoginForm({ redirectTo }: { redirectTo: string }) {
           />
         </div>
       </div>
+      {mfaRequired && (
+        <div className="login-field">
+          <label className="login-label" htmlFor="mfaCode">Código MFA de 6 dígitos</label>
+          <div className="login-input-wrap">
+            <LockKeyhole size={17} aria-hidden="true" />
+            <input
+              required
+              id="mfaCode"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              name="mfaCode"
+              value={mfaCode}
+              onChange={(event) => setMfaCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
+              maxLength={6}
+              pattern="\d{6}"
+              className="login-input"
+              placeholder="000000"
+            />
+          </div>
+        </div>
+      )}
       {error && (
         <p
           role="alert"

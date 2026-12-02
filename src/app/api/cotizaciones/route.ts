@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
+import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
 
@@ -16,29 +17,47 @@ export async function GET() {
     return NextResponse.json({ error: access.error }, { status: access.status });
   }
 
-  const [branches, customers, products] = await Promise.all([
-    prisma.sucursalUsuario.findMany({
-      where: { usuarioId: access.userId, sucursal: { estado: 1 } },
-      orderBy: { sucursal: { nombre: "asc" } },
-      select: { sucursal: { select: { id: true, nombre: true } } },
-    }),
+  const [branchAccess, customers, seller] = await Promise.all([
+    getBranchAccess(access.userId),
     prisma.cliente.findMany({
       where: { estado: "ACTIVO" },
       orderBy: { nombre: "asc" },
       take: 500,
       select: { id: true, nombre: true, nitCi: true, telefono: true },
     }),
-    prisma.producto.findMany({
-      where: { estado: "ACTIVO", soloCompra: false },
-      orderBy: { nombre: "asc" },
-      take: 500,
-      select: { id: true, nombre: true, codigo: true, granel: true, precioVenta: true },
+    prisma.usuario.findUnique({
+      where: { id: access.userId },
+      select: { nombre: true, apellidos: true },
     }),
   ]);
-  const branchIds = branches.map(({ sucursal }) => sucursal.id);
+  if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
+  const branches = branchAccess.branches.map(({ id, nombre }) => ({ sucursal: { id, nombre } }));
+  const branchIds = branchAccess.branchIds;
   const branchNames = new Map(branches.map(({ sucursal }) => [sucursal.id, sucursal.nombre]));
-  const quotes = branchIds.length
-    ? await prisma.cotizacion.findMany({
+  const [products, quotes] = await Promise.all([
+    branchIds.length
+      ? prisma.producto.findMany({
+          where: { estado: "ACTIVO", soloCompra: false },
+          orderBy: { nombre: "asc" },
+          take: 500,
+          select: {
+            id: true,
+            nombre: true,
+            codigo: true,
+            codigoBarras: true,
+            granel: true,
+            controlInventario: true,
+            precioVenta: true,
+            unidadMedida: { select: { nombre: true, abreviatura: true } },
+            stock: {
+              where: { sucursalId: { in: branchIds } },
+              select: { sucursalId: true, cantidadDisponible: true },
+            },
+          },
+        })
+      : Promise.resolve([]),
+    branchIds.length
+      ? prisma.cotizacion.findMany({
         where: { sucursalId: { in: branchIds } },
         orderBy: { createdAt: "desc" },
         take: 100,
@@ -71,14 +90,24 @@ export async function GET() {
           },
         },
       })
-    : [];
+      : Promise.resolve([]),
+  ]);
 
   return NextResponse.json({
     branches: branches.map(({ sucursal }) => sucursal),
     customers,
-    products: products.map((product) => ({
+    seller: seller ? `${seller.nombre} ${seller.apellidos ?? ""}`.trim() : "",
+    products: products.map(({ precioVenta, unidadMedida, stock, ...product }) => ({
       ...product,
-      precioVenta: Number(product.precioVenta),
+      precioVenta: Number(precioVenta),
+      unidad:
+        unidadMedida?.abreviatura ||
+        unidadMedida?.nombre ||
+        "UN",
+      stockByBranch: stock.map((item) => ({
+        sucursalId: item.sucursalId,
+        disponible: Number(item.cantidadDisponible),
+      })),
     })),
     quotes: quotes.map((quote) => ({
       ...quote,
@@ -102,6 +131,8 @@ export async function POST(request: Request) {
   if ("error" in access) {
     return NextResponse.json({ error: access.error }, { status: access.status });
   }
+  const branchAccess = await getBranchAccess(access.userId);
+  if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
 
   let body: unknown;
   try {
@@ -218,15 +249,10 @@ export async function POST(request: Request) {
   try {
     const quote = await prisma.$transaction(
       async (transaction) => {
-        const [membership, customer, products] = await Promise.all([
-          transaction.sucursalUsuario.findUnique({
-            where: {
-              sucursalId_usuarioId: {
-                sucursalId: body.branchId as number,
-                usuarioId: access.userId,
-              },
-            },
-            select: { sucursal: { select: { id: true, estado: true } } },
+        const [branch, customer, products] = await Promise.all([
+          transaction.sucursal.findFirst({
+            where: { id: body.branchId as number, estado: 1 },
+            select: { id: true, estado: true },
           }),
           customerId === null
             ? Promise.resolve(null)
@@ -243,7 +269,7 @@ export async function POST(request: Request) {
             select: { id: true, nombre: true, precioVenta: true, granel: true },
           }),
         ]);
-        if (!membership || membership.sucursal.estado !== 1) {
+        if (!branchAccess.branchIds.includes(body.branchId as number) || !branch || branch.estado !== 1) {
           throw new QuoteError("No tienes acceso a esta sucursal.", 403);
         }
         if (customerId !== null && !customer) {
@@ -291,7 +317,7 @@ export async function POST(request: Request) {
             ...quoteConditions,
             estado: "VIGENTE",
             idUsuario: access.userId,
-            sucursalId: membership.sucursal.id,
+            sucursalId: branch.id,
             detalles: { create: lines },
           },
           select: { id: true },

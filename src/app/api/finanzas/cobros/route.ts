@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
+import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
 import { createMappedJournalEntry } from "@/lib/accounting";
@@ -42,6 +43,8 @@ export async function POST(request: Request) {
   if ("error" in access) {
     return NextResponse.json({ error: access.error }, { status: access.status });
   }
+  const branchAccess = await getBranchAccess(access.userId);
+  if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
 
   let body: unknown;
   try {
@@ -79,22 +82,11 @@ export async function POST(request: Request) {
           throw new CollectionError("La venta vinculada no está disponible para cobro.", 409);
         }
 
-        const [membership, branch] = await Promise.all([
-          transaction.sucursalUsuario.findUnique({
-            where: {
-              sucursalId_usuarioId: {
-                sucursalId: invoice.sucursalId,
-                usuarioId: access.userId,
-              },
-            },
-            select: { sucursalId: true },
-          }),
-          transaction.sucursal.findFirst({
+        const branch = await transaction.sucursal.findFirst({
             where: { id: invoice.sucursalId, estado: 1 },
             select: { id: true },
-          }),
-        ]);
-        if (!membership || !branch) {
+          });
+        if (!branchAccess.branchIds.includes(invoice.sucursalId) || !branch) {
           throw new CollectionError("No tienes acceso a la sucursal de esta cuenta.", 403);
         }
 

@@ -1,15 +1,35 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { redirect } from "next/navigation";
-import { ArrowLeft, Tags } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
 import { CatalogManager } from "./catalog-manager";
 
-export const metadata: Metadata = { title: "Categorías y catálogos" };
 export const dynamic = "force-dynamic";
 
-export default async function CatalogsPage() {
+const catalogTitles = {
+  categoria: "Categoría",
+  subcategoria: "Subcategoría",
+  marca: "Marca",
+  unidad: "Unidad de medida",
+} as const;
+
+export async function generateMetadata({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string }>;
+}): Promise<Metadata> {
+  const { tab } = await searchParams;
+  const entity = isCatalogEntity(tab) ? tab : "categoria";
+  return { title: `Catálogo — ${catalogTitles[entity]}` };
+}
+
+export default async function CatalogsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string }>;
+}) {
+  const { tab } = await searchParams;
+  const initialEntity = isCatalogEntity(tab) ? tab : "categoria";
   const access = await requirePermission("productos", "VER");
   if ("error" in access) {
     if (access.status === 401) redirect("/login");
@@ -24,7 +44,7 @@ export default async function CatalogsPage() {
     await Promise.all([
       prisma.categoria.findMany({
         orderBy: { nombre: "asc" },
-        select: { id: true, nombre: true, descripcion: true, estado: true },
+        select: { id: true, nombre: true, descripcion: true, mostrarEnTienda: true, estado: true },
       }),
       prisma.subcategoria.findMany({
         orderBy: [{ categoria: { nombre: "asc" } }, { nombre: "asc" }],
@@ -32,6 +52,7 @@ export default async function CatalogsPage() {
           id: true,
           nombre: true,
           descripcion: true,
+          mostrarEnTienda: true,
           estado: true,
           idCategoria: true,
           categoria: { select: { id: true, nombre: true } },
@@ -39,7 +60,7 @@ export default async function CatalogsPage() {
       }),
       prisma.marca.findMany({
         orderBy: { nombre: "asc" },
-        select: { id: true, nombre: true, descripcion: true, estado: true },
+        select: { id: true, nombre: true, descripcion: true, mostrarEnTienda: true, estado: true },
       }),
       prisma.unidadMedida.findMany({
         orderBy: { nombre: "asc" },
@@ -51,36 +72,47 @@ export default async function CatalogsPage() {
     ]);
 
   return (
-    <div className="space-y-7">
-      <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-        <div>
-          <p className="text-sm font-semibold uppercase tracking-[0.16em] text-emerald-700">Catálogo</p>
-          <h1 className="mt-2 text-3xl font-semibold tracking-tight text-slate-950">
-            Categorías y catálogos
-          </h1>
-          <p className="mt-2 text-sm text-slate-500">
-            Administra categorías, subcategorías, marcas y unidades de medida sin borrar el historial.
-          </p>
-        </div>
-        <Tags size={22} className="text-emerald-700" />
+    <div className="flex min-h-0 flex-1 flex-col">
+      <header className="mb-3 shrink-0">
+        <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--orbix-brand)]">Catálogo</p>
+        <h1 className="mt-1 text-xl font-semibold tracking-tight text-slate-950">
+          {catalogTitles[initialEntity]}
+        </h1>
       </header>
 
       <CatalogManager
-        categories={categories}
-        subcategories={subcategories}
-        brands={brands}
-        units={units}
+        key={initialEntity}
+        initialEntity={initialEntity}
+        categories={categories.map((category) => ({
+          ...category,
+          estado: normalizeCatalogStatus(category.estado),
+        }))}
+        subcategories={subcategories.map((subcategory) => ({
+          ...subcategory,
+          estado: normalizeCatalogStatus(subcategory.estado),
+        }))}
+        brands={brands.map((brand) => ({
+          ...brand,
+          estado: normalizeCatalogStatus(brand.estado),
+        }))}
+        units={units.map((unit) => ({
+          ...unit,
+          estado: normalizeCatalogStatus(unit.estado),
+        }))}
         canCreate={!("error" in createAccess)}
         canEdit={!("error" in editAccess)}
         canDeactivate={!("error" in deleteAccess)}
       />
-
-      <Link
-        href="/productos"
-        className="inline-flex items-center gap-2 text-sm font-medium text-emerald-700 hover:text-emerald-900"
-      >
-        <ArrowLeft size={15} /> Volver a productos
-      </Link>
     </div>
   );
+}
+
+function normalizeCatalogStatus(status: string): string {
+  if (status === "1") return "ACTIVO";
+  if (status === "0") return "INACTIVO";
+  return status;
+}
+
+function isCatalogEntity(value: string | undefined): value is keyof typeof catalogTitles {
+  return value === "marca" || value === "subcategoria" || value === "unidad" || value === "categoria";
 }

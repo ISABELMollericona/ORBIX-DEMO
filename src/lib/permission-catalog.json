@@ -1,0 +1,244 @@
+{
+  "actions": [
+    { "slug": "VER", "name": "Consultar" },
+    { "slug": "CREAR", "name": "Crear" },
+    { "slug": "EDITAR", "name": "Editar" },
+    { "slug": "ELIMINAR", "name": "Eliminar" },
+    { "slug": "AUTORIZAR", "name": "Autorizar" },
+    { "slug": "CERRAR", "name": "Cerrar" },
+    { "slug": "EMITIR", "name": "Emitir" },
+    { "slug": "ANULAR", "name": "Anular" }
+  ],
+  "modules": [
+    {
+      "slug": "inicio",
+      "name": "Inicio",
+      "area": "Principal",
+      "description": "Acceso al panel principal.",
+      "actions": ["VER"],
+      "actionLabels": {
+        "VER": "Acceder"
+      }
+    },
+    {
+      "slug": "usuarios",
+      "name": "Usuarios y roles",
+      "area": "Usuarios, roles y seguridad",
+      "description": "Acceso al módulo de usuarios y roles.",
+      "actions": ["VER"],
+      "actionLabels": {
+        "VER": "Administrar"
+      }
+    },
+    {
+      "slug": "productos",
+      "name": "Productos y catálogos",
+      "area": "Catálogos y productos",
+      "description": "Consulta y administración de productos y sus catálogos.",
+      "actions": ["VER", "CREAR", "EDITAR", "ELIMINAR"],
+      "actionLabels": {
+        "VER": "Consultar",
+        "CREAR": "Registrar",
+        "EDITAR": "Editar",
+        "ELIMINAR": "Eliminar"
+      }
+    },
+    {
+      "slug": "clientes",
+      "name": "Clientes",
+      "area": "Clientes y proveedores",
+      "description": "Consulta y administración de clientes.",
+      "actions": ["VER", "CREAR", "EDITAR", "ELIMINAR"],
+      "actionLabels": {
+        "VER": "Consultar",
+        "CREAR": "Registrar",
+        "EDITAR": "Editar",
+        "ELIMINAR": "Eliminar"
+      }
+    },
+    {
+      "slug": "proveedores",
+      "name": "Proveedores",
+      "area": "Clientes y proveedores",
+      "description": "Consulta y administración de proveedores.",
+      "actions": ["VER", "CREAR", "EDITAR", "ELIMINAR"],
+      "actionLabels": {
+        "VER": "Consultar",
+        "CREAR": "Registrar",
+        "EDITAR": "Editar",
+        "ELIMINAR": "Eliminar"
+      }
+    },
+    {
+      "slug": "ventas",
+      "name": "Ventas",
+      "area": "Ventas, cotizaciones y facturación",
+      "description": "Acceso al punto de venta y creación de ventas.",
+      "actions": ["VER", "CREAR"],
+      "actionLabels": {
+        "VER": "Consultar",
+        "CREAR": "Vender"
+      }
+    },
+    {
+      "slug": "cotizaciones",
+      "name": "Cotizaciones",
+      "area": "Ventas, cotizaciones y facturación",
+      "description": "Consulta, creación y edición de cotizaciones.",
+      "actions": ["VER", "CREAR", "EDITAR"],
+      "actionLabels": {
+        "VER": "Consultar",
+        "CREAR": "Cotizar",
+        "EDITAR": "Editar"
+      }
+    },
+    {
+      "slug": "facturas",
+      "name": "Facturas",
+      "area": "Ventas, cotizaciones y facturación",
+      "description": "Consulta de facturas.",
+      "actions": ["VER"],
+      "actionLabels": {
+        "VER": "Consultar facturas"
+      }
+    },
+    {
+      "slug": "ventas_historial",
+      "name": "Historial de ventas",
+      "area": "Ventas, cotizaciones y facturación",
+      "description": "Consulta del historial y estado de ventas.",
+      "actions": ["VER"],
+      "actionLabels": {
+        "VER": "Ver historial"
+      }
+    },
+    {
+      "slug": "devoluciones",
+      "name": "Devoluciones",
+      "area": "Ventas, cotizaciones y facturación",
+      "description": "Consulta, registro y autorización de devoluciones.",
+      "actions": ["VER", "CREAR", "AUTORIZAR"],
+      "actionLabels": {
+        "VER": "Consultar",
+        "CREAR": "Registrar devolución",
+        "AUTORIZAR": "Autorizar devolución"
+      }
+    },
+    {
+      "slug": "ventas_notacredito_debito",
+      "name": "Notas de crédito/débito",
+      "area": "Ventas, cotizaciones y facturación",
+      "description": "Consulta y creación de notas de crédito y débito.",
+      "actions": ["VER", "CREAR"],
+      "actionLabels": {
+        "VER": "Consultar",
+        "CREAR": "Emitir nota"
+      }
+    },
+    {
+      "slug": "compras",
+      "name": "Compras",
+      "area": "Compras",
+      "description": "Consulta, registro, edición y anulación de compras y pedidos.",
+      "actions": ["VER", "CREAR", "EDITAR", "ELIMINAR"],
+      "actionLabels": {
+        "VER": "Consultar",
+        "CREAR": "Guardar compra",
+        "EDITAR": "Editar",
+        "ELIMINAR": "Anular"
+      }
+    },
+    {
+      "slug": "inventario",
+      "name": "Inventario",
+      "area": "Inventario, lotes y vencimientos",
+      "description": "Consulta y registro de movimientos de inventario.",
+      "actions": ["VER", "CREAR"],
+      "actionLabels": {
+        "VER": "Consultar",
+        "CREAR": "Registrar movimiento"
+      }
+    },
+    {
+      "slug": "traspasos",
+      "name": "Traspasos",
+      "area": "Inventario, lotes y vencimientos",
+      "description": "Consulta, creación, recepción y cancelación de traspasos.",
+      "actions": ["VER", "CREAR", "AUTORIZAR", "ANULAR"],
+      "actionLabels": {
+        "VER": "Consultar",
+        "CREAR": "Crear",
+        "AUTORIZAR": "Recibir",
+        "ANULAR": "Cancelar"
+      }
+    },
+    {
+      "slug": "caja",
+      "name": "Caja y arqueo",
+      "area": "Caja y finanzas",
+      "description": "Consulta, registro de movimientos y cierre de caja.",
+      "actions": ["VER", "CREAR", "CERRAR"],
+      "actionLabels": {
+        "VER": "Consultar",
+        "CREAR": "Registrar movimiento",
+        "CERRAR": "Cerrar caja"
+      }
+    },
+    {
+      "slug": "finanzas",
+      "name": "Finanzas y contabilidad",
+      "area": "Caja y finanzas",
+      "description": "Acceso a operaciones financieras y contables.",
+      "actions": ["VER", "CREAR", "EDITAR", "ELIMINAR", "CERRAR"],
+      "actionLabels": {
+        "VER": "Consultar",
+        "CREAR": "Registrar",
+        "EDITAR": "Editar",
+        "ELIMINAR": "Eliminar",
+        "CERRAR": "Conciliar"
+      }
+    },
+    {
+      "slug": "reportes",
+      "name": "Reportes",
+      "area": "Reportes y exportaciones",
+      "description": "Consulta de informes y reportes.",
+      "actions": ["VER"],
+      "actionLabels": {
+        "VER": "Consultar reportes"
+      }
+    },
+    {
+      "slug": "configuraciones",
+      "name": "Configuraciones",
+      "area": "Configuración e integraciones SIAT",
+      "description": "Consulta y edición de la configuración del sistema.",
+      "actions": ["VER", "EDITAR"],
+      "actionLabels": {
+        "VER": "Consultar",
+        "EDITAR": "Modificar configuración"
+      }
+    },
+    {
+      "slug": "siat",
+      "name": "Facturación SIAT",
+      "area": "Configuración e integraciones SIAT",
+      "description": "Consulta y administración de la integración SIAT.",
+      "actions": ["VER", "EDITAR"],
+      "actionLabels": {
+        "VER": "Consultar SIAT",
+        "EDITAR": "Administrar SIAT"
+      }
+    },
+    {
+      "slug": "sucursales",
+      "name": "Sucursales",
+      "area": "Sucursales",
+      "description": "Consulta de sucursales disponibles.",
+      "actions": ["VER"],
+      "actionLabels": {
+        "VER": "Consultar sucursales"
+      }
+    }
+  ]
+}

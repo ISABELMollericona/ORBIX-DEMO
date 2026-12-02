@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { LogOut } from "lucide-react";
 
-export function LogoutButton() {
+export function LogoutButton({ collapsed = false }: { collapsed?: boolean }) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
 
@@ -26,11 +26,14 @@ export function LogoutButton() {
       type="button"
       onClick={logout}
       disabled={pending}
-      className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 disabled:opacity-50"
-      aria-label="Cerrar sesión"
-      title="Cerrar sesión"
+      className={`mb-2 flex h-10 w-full items-center rounded-lg border border-rose-900/70 bg-rose-950/70 text-rose-200 transition hover:border-rose-800 hover:bg-rose-900/70 hover:text-white disabled:opacity-50 ${
+        collapsed ? "justify-center px-2" : "gap-3 px-3"
+      }`}
+      aria-label="Salir del sistema"
+      title="Salir del sistema"
     >
       <LogOut size={17} />
+      {!collapsed && <span className="text-[13px] font-semibold">Salir</span>}
     </button>
   );
 }

@@ -1,7 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { ArrowRight, Construction } from "lucide-react";
 
 const sections: Record<string, { title: string; description: string; stage: string }> = {
   ventas: {
@@ -87,7 +85,7 @@ const sections: Record<string, { title: string; description: string; stage: stri
 
 export async function generateMetadata({
   params,
-}: PageProps<"/[section]">): Promise<Metadata> {
+}: { params: Promise<{ section: string }> }): Promise<Metadata> {
   const { section } = await params;
   const content = sections[section];
   return { title: content?.title ?? "Sección" };
@@ -95,63 +93,15 @@ export async function generateMetadata({
 
 export default async function SectionPage({
   params,
-}: PageProps<"/[section]">) {
+}: { params: Promise<{ section: string }> }) {
   const { section } = await params;
-  if (section === "marca" || section === "categoria" || section === "subcategoria" || section === "unidadmedida") {
-    redirect("/productos/catalogos");
-  }
+  if (section === "marca") redirect("/productos/catalogos?tab=marca");
+  if (section === "categoria") redirect("/productos/catalogos?tab=categoria");
+  if (section === "subcategoria") redirect("/productos/catalogos?tab=subcategoria");
+  if (section === "unidadmedida") redirect("/productos/catalogos?tab=unidad");
   if (section === "laboratorio" || section === "formafarmaceutica") redirect("/productos/catalogos");
   if (section === "analisis") redirect("/reportes");
   if (section === "contabilidad") redirect("/finanzas/contabilidad");
 
-  const content = sections[section];
-
-  if (!content) notFound();
-
-  return (
-    <div className="mx-auto max-w-3xl space-y-7">
-      <header>
-        <p className="text-sm font-semibold uppercase tracking-[0.16em] text-emerald-700">
-          Módulo ORBIX
-        </p>
-        <h1 className="mt-2 text-3xl font-semibold tracking-tight text-slate-950">
-          {content.title}
-        </h1>
-        <p className="mt-2 text-sm leading-6 text-slate-500">{content.description}</p>
-      </header>
-
-      <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
-        <span className="grid size-11 place-items-center rounded-xl bg-amber-50 text-amber-700">
-          <Construction size={20} />
-        </span>
-        <h2 className="mt-5 text-lg font-semibold text-slate-900">
-          Este módulo está en la hoja de ruta de migración
-        </h2>
-        <p className="mt-2 text-sm leading-6 text-slate-600">
-          La aplicación anterior permanece intacta. Este espacio se implementará en Next.js y
-          conectará los datos a PostgreSQL en Neon; no se muestran datos de prueba como si fueran
-          reales.
-        </p>
-        <div className="mt-5 inline-flex rounded-full bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-600">
-          {content.stage}
-        </div>
-      </section>
-
-      <div className="flex flex-wrap gap-3">
-        <Link
-          href="/productos"
-          className="inline-flex h-10 items-center gap-2 rounded-xl bg-emerald-700 px-4 text-sm font-semibold text-white hover:bg-emerald-800"
-        >
-          Abrir catálogo
-          <ArrowRight size={15} />
-        </Link>
-        <Link
-          href="/"
-          className="inline-flex h-10 items-center rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-        >
-          Volver al resumen
-        </Link>
-      </div>
-    </div>
-  );
+  notFound();
 }

@@ -2,8 +2,9 @@ import { NextResponse } from "next/server";
 import { permissionCatalog } from "@/lib/permission-catalog";
 import { getCurrentUserId } from "@/lib/current-user";
 import { prisma } from "@/lib/prisma";
+import { withDatabaseUnavailableFallback } from "@/lib/database-errors";
 
-export async function GET() {
+async function getPermissions() {
   if (!process.env.DATABASE_URL) {
     return NextResponse.json({ error: "La base de datos no está configurada." }, { status: 503 });
   }
@@ -17,7 +18,7 @@ export async function GET() {
         select: {
           esAdmin: true,
           permisos: {
-            where: { permiso: { estado: 1, modulo: { estado: 1 } } },
+            where: { permiso: { accion: "VER", estado: 1, modulo: { estado: 1 } } },
             select: { permiso: { select: { modulo: { select: { slug: true } } } } },
           },
         },
@@ -28,6 +29,17 @@ export async function GET() {
 
   const modules = user.rol.esAdmin
     ? permissionCatalog.map(({ slug }) => slug)
-    : Array.from(new Set(user.rol.permisos.map(({ permiso }) => permiso.modulo.slug)));
+    : Array.from(
+        new Set(
+          user.rol.permisos
+            .map(({ permiso }) => permiso.modulo.slug)
+            .filter((slug) => permissionCatalog.some((module) => module.slug === slug)),
+        ),
+      );
   return NextResponse.json({ modules });
 }
+
+export const GET = withDatabaseUnavailableFallback(
+      getPermissions,
+      "No se pudo cargar la lista de permisos.",
+);

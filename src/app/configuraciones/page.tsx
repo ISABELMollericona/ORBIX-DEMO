@@ -1,42 +1,344 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
-import Link from "next/link";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import Image from "next/image";
+import {
+  Building2,
+  ChevronDown,
+  CircleDollarSign,
+  FileText,
+  ListFilter,
+  Mail,
+  MapPin,
+  Package,
+  Phone,
+  Printer,
+  Settings2,
+  Star,
+  Send,
+  Store,
+  Upload,
+} from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import { BranchSettingsSection } from "./branch-settings";
+import { PrinterSettingsSection } from "./printer-settings";
+import { SiatSettingsSection } from "./siat-settings";
+import { SiatServicesSettings } from "./siat-services-settings";
 
-const fields = [
-  ["razon_social", "Razón social"],
-  ["nombre_comercial", "Nombre comercial"],
-  ["nit", "NIT"],
-  ["direccion", "Dirección"],
-  ["telefono", "Teléfono"],
-  ["municipio", "Municipio"],
-  ["codigo_sucursal", "Código de sucursal SIN"],
-  ["codigo_punto_venta", "Código de punto de venta SIN"],
-  ["correo_facturacion", "Correo de facturación"],
+const companyHighlights: Array<{ key: string; label: string; icon: LucideIcon }> = [
+  { key: "razon_social", label: "Razón social", icon: Building2 },
+  { key: "nombre_comercial", label: "Nombre comercial", icon: Store },
+  { key: "nit", label: "NIT", icon: ListFilter },
+  { key: "municipio", label: "Municipio", icon: MapPin },
+  { key: "telefono", label: "Teléfono", icon: Phone },
+  { key: "direccion", label: "Dirección", icon: MapPin },
+];
+
+const imageFields = [
+  ["empresa_logo_path", "Logo de la empresa", "Imagen que aparece en facturas y documentos"],
+  ["invoice_logo_path", "Logo en ticket impreso", "Logo para la impresora térmica"],
+  ["invoice_letter_background_path", "Imagen de fondo para hoja carta", "Se imprime como marca de agua; si se deja vacío, usa el logo de la empresa"],
 ] as const;
 
-export default function ConfigurationsPage() {
-  const [values, setValues] = useState<Record<string, string>>({});
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
+const invoiceToggles = [
+  ["invoice_include_logo", "Mostrar logo en factura", ""],
+  ["invoice_product_names_bold", "Nombres de productos en negrita", "Aplica al imprimir en hoja, PDF y ticket"],
+  ["factura_descuento_por_producto", "Descuento por producto", "Permite descuento individual por ítem"],
+  ["factura_mostrar_precio_compra", "Mostrar precio de compra", "Visible durante la facturación"],
+  ["factura_buscar_cliente_nombre", "Buscar cliente por nombre", "Busca clientes coincidentes desde el nombre fiscal"],
+  ["ventas_catalogo_tabla_resize", "Catálogo: ajustar columnas", "Permite cambiar el ancho de las columnas del catálogo"],
+] as const;
+
+type ImageSettingKey = (typeof imageFields)[number][0];
+type ConfigData = {
+  values?: Record<string, string>;
+  images?: Partial<Record<ImageSettingKey, boolean>>;
+  error?: string;
+};
+
+async function readJsonResponse<T>(response: Response): Promise<T> {
+  const text = await response.text();
+  if (!text) {
+    throw new Error(`El servidor respondió sin contenido (${response.status}).`);
+  }
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new Error(`El servidor respondió con un formato inválido (${response.status}).`);
+  }
+}
+
+function AccordionCard({
+  id,
+  title,
+  subtitle,
+  icon: Icon,
+  iconColor,
+  iconBackground,
+  children,
+  defaultOpen = true,
+}: {
+  id?: string;
+  title: string;
+  subtitle: string;
+  icon: LucideIcon;
+  iconColor: string;
+  iconBackground: string;
+  children: ReactNode;
+  defaultOpen?: boolean;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <section id={id} className="orbix-config-card">
+      <button
+        type="button"
+        className="orbix-config-card-header"
+        aria-expanded={open}
+        onClick={() => setOpen((current) => !current)}
+      >
+        <span className="orbix-config-card-icon" style={{ backgroundColor: iconBackground, color: iconColor }}>
+          <Icon size={17} />
+        </span>
+        <span className="min-w-0 flex-1 text-left">
+          <span className="orbix-config-card-title">{title}</span>
+          <span className="orbix-config-card-subtitle">{subtitle}</span>
+        </span>
+        <ChevronDown size={18} className={`shrink-0 text-slate-400 transition-transform ${open ? "rotate-180" : ""}`} />
+      </button>
+      {open && <div className="orbix-config-card-body">{children}</div>}
+    </section>
+  );
+}
+
+function ConfigFieldRow({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+  return (
+    <div className="orbix-config-field">
+      <div className="orbix-config-field-label">
+        {label}
+        {hint && <small>{hint}</small>}
+      </div>
+      <div className="orbix-config-field-control">{children}</div>
+    </div>
+  );
+}
+
+function ConfigToggle({
+  checked,
+  label,
+  hint,
+  onChange,
+}: {
+  checked: boolean;
+  label: string;
+  hint?: string;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <ConfigFieldRow label={label} hint={hint}>
+      <label className="orbix-config-toggle">
+        <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} />
+        <span className="orbix-config-toggle-track" />
+        <span className="orbix-config-toggle-label">{checked ? "Sí" : "No"}</span>
+      </label>
+    </ConfigFieldRow>
+  );
+}
+
+function EmailTestSettings({ address, onChange }: { address: string; onChange: (address: string) => void }) {
+  const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
 
+  async function sendTestEmail() {
+    setSending(true);
+    setError("");
+    setSuccess("");
+    try {
+      const response = await fetch("/api/configuraciones/test-email", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: address.trim() }),
+      });
+      const result = await readJsonResponse<{ error?: string; message?: string }>(response);
+      if (!response.ok) throw new Error(result.error || "No se pudo enviar el correo de prueba.");
+      setSuccess(result.message || "Correo de prueba enviado correctamente.");
+    } catch (sendError) {
+      setError(sendError instanceof Error ? sendError.message : "No se pudo enviar el correo de prueba.");
+    } finally {
+      setSending(false);
+    }
+  }
+
+  return (
+    <>
+      {error && <p role="alert" className="mb-3 text-sm text-rose-700">{error}</p>}
+      {success && <p role="status" className="mb-3 text-sm text-emerald-700">{success}</p>}
+      <ConfigFieldRow label="Correo de pruebas" hint="A dónde llegan todos los correos mientras está habilitado">
+        <input
+          type="email"
+          value={address}
+          onChange={(event) => onChange(event.target.value)}
+          placeholder="pruebas@ejemplo.com"
+          className="orbix-config-input"
+        />
+      </ConfigFieldRow>
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          disabled={sending || !address.trim()}
+          onClick={() => void sendTestEmail()}
+          className="orbix-config-secondary-button disabled:opacity-60"
+        >
+          <Send size={14} /> {sending ? "Enviando…" : "Enviar correo de prueba ahora"}
+        </button>
+        <p className="text-xs text-slate-500">
+          El asunto de cada correo redirigido incluye entre corchetes el destinatario original. Desactiva el modo al terminar las pruebas.
+        </p>
+      </div>
+    </>
+  );
+}
+
+function ImageSettingField({
+  settingKey,
+  label,
+  hint,
+  value,
+  imageUrl,
+  onUpload,
+}: {
+  settingKey: ImageSettingKey;
+  label: string;
+  hint: string;
+  value: string;
+  imageUrl?: string;
+  onUpload: (key: ImageSettingKey, file: File) => void;
+}) {
+  const fileInput = useRef<HTMLInputElement>(null);
+  return (
+    <ConfigFieldRow label={label} hint={hint}>
+      <div className="flex min-w-0 items-center gap-2">
+        <span className="orbix-config-image-status">
+          {value || imageUrl ? "Imagen configurada" : "Sin imagen seleccionada"}
+        </span>
+        <input
+          ref={fileInput}
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+          className="hidden"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (file) onUpload(settingKey, file);
+            event.currentTarget.value = "";
+          }}
+        />
+        <button type="button" className="orbix-config-secondary-button shrink-0" onClick={() => fileInput.current?.click()}>
+          <Upload size={13} /> {value || imageUrl ? "Cambiar imagen" : "Elegir imagen"}
+        </button>
+        {imageUrl && (
+          <Image
+            src={imageUrl}
+            alt={`Vista previa de ${label}`}
+            width={44}
+            height={44}
+            unoptimized
+            className="orbix-config-image-preview"
+          />
+        )}
+      </div>
+    </ConfigFieldRow>
+  );
+}
+
+export default function ConfigurationsPage() {
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [images, setImages] = useState<Partial<Record<ImageSettingKey, string>>>({});
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [initializing, setInitializing] = useState(false);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+
+  async function loadConfiguration() {
+    const response = await fetch("/api/configuraciones", { cache: "no-store" });
+    const result = await readJsonResponse<ConfigData>(response);
+    if (!response.ok) throw new Error(result.error || "No se pudieron cargar las configuraciones.");
+    setValues(result.values ?? {});
+    setImages(Object.fromEntries(
+      imageFields
+        .filter(([key]) => result.images?.[key])
+        .map(([key]) => [key, `/api/configuraciones/imagenes?key=${encodeURIComponent(key)}`]),
+    ));
+  }
+
   useEffect(() => {
+    let active = true;
     void fetch("/api/configuraciones", { cache: "no-store" })
       .then(async (response) => {
-        const result = await response.json() as { values?: Record<string, string>; error?: string };
+        const result = await readJsonResponse<ConfigData>(response);
         if (!response.ok) throw new Error(result.error || "No se pudieron cargar las configuraciones.");
+        if (!active) return;
         setValues(result.values ?? {});
+        setImages(Object.fromEntries(
+          imageFields
+            .filter(([key]) => result.images?.[key])
+            .map(([key]) => [key, `/api/configuraciones/imagenes?key=${encodeURIComponent(key)}`]),
+        ));
       })
       .catch((requestError: unknown) => {
-        setError(requestError instanceof Error ? requestError.message : "No se pudieron cargar las configuraciones.");
+        if (active) setError(requestError instanceof Error ? requestError.message : "No se pudieron cargar las configuraciones.");
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  function updateValue(key: string, value: string) {
+    setValues((current) => ({ ...current, [key]: value }));
+    setSuccess("");
+  }
+
+  async function uploadImage(key: ImageSettingKey, file: File) {
+    setError("");
+    setSuccess("");
+    const formData = new FormData();
+    formData.set("key", key);
+    formData.set("image", file);
+    try {
+      const response = await fetch("/api/configuraciones/imagenes", { method: "POST", body: formData });
+      const result = await readJsonResponse<{ error?: string; url?: string }>(response);
+      if (!response.ok) throw new Error(result.error || "No se pudo subir la imagen.");
+      if (!result.url) throw new Error("La respuesta no incluyó la ruta de la imagen.");
+      setImages((current) => ({ ...current, [key]: result.url }));
+      updateValue(key, result.url);
+      setSuccess("Imagen cargada. Pulsa «Guardar todo» para guardar las demás opciones.");
+    } catch (uploadError) {
+      setError(uploadError instanceof Error ? uploadError.message : "No se pudo subir la imagen.");
+    }
+  }
+
+  async function initializeDefaults() {
+    if (!window.confirm("¿Crear valores por defecto para las configuraciones que faltan?")) return;
+    setInitializing(true);
+    setError("");
+    setSuccess("");
+    try {
+      const response = await fetch("/api/configuraciones", { method: "POST" });
+      const result = await readJsonResponse<{ error?: string }>(response);
+      if (!response.ok) throw new Error(result.error || "No se pudieron inicializar las configuraciones.");
+      await loadConfiguration();
+      setSuccess("Se inicializaron los valores que faltaban.");
+    } catch (initError) {
+      setError(initError instanceof Error ? initError.message : "No se pudieron inicializar las configuraciones.");
+    } finally {
+      setInitializing(false);
+    }
+  }
+
+  async function saveAll() {
     setSaving(true);
     setError("");
     setSuccess("");
@@ -46,7 +348,7 @@ export default function ConfigurationsPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(values),
       });
-      const result = await response.json() as { error?: string };
+      const result = await readJsonResponse<{ error?: string }>(response);
       if (!response.ok) throw new Error(result.error || "No se pudieron guardar las configuraciones.");
       setSuccess("Configuraciones guardadas.");
     } catch (saveError) {
@@ -57,47 +359,156 @@ export default function ConfigurationsPage() {
   }
 
   return (
-    <div className="space-y-7">
-      <header>
-        <p className="text-sm font-semibold uppercase tracking-[0.16em] text-emerald-700">Administración</p>
-        <h1 className="mt-2 text-3xl font-semibold tracking-tight text-slate-950">Configuraciones</h1>
-        <p className="mt-2 text-sm text-slate-500">Datos generales de la empresa y parámetros operativos.</p>
-      </header>
-      {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</p>}
-      {success && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">{success}</p>}
-      {loading ? (
-        <div className="rounded-2xl border border-slate-200 bg-white p-8 text-sm text-slate-500">Cargando configuraciones…</div>
-      ) : (
-        <form onSubmit={save} className="grid gap-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm md:grid-cols-2">
-          {fields.map(([key, label]) => (
-            <label key={key} className="block text-xs font-medium text-slate-600">
-              {label}
-              <input
-                value={values[key] ?? ""}
-                onChange={(event) => setValues((current) => ({ ...current, [key]: event.target.value }))}
-                maxLength={500}
-                className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 px-3 text-sm text-slate-800"
-              />
-            </label>
-          ))}
-          <div className="md:col-span-2">
-            <button type="submit" disabled={saving} className="h-10 rounded-xl bg-emerald-700 px-4 text-sm font-semibold text-white disabled:opacity-60">
-              {saving ? "Guardando…" : "Guardar configuraciones"}
-            </button>
-          </div>
-        </form>
-      )}
-      <section className="flex flex-col justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:flex-row sm:items-center">
+    <div className="orbix-config-page">
+      <header className="orbix-config-toolbar">
         <div>
-          <h2 className="font-semibold text-slate-900">Credenciales e integración SIAT</h2>
-          <p className="mt-1 text-sm text-slate-500">
-            Configura CUIS, CUFD y códigos oficiales. Las credenciales se cifran y se muestran enmascaradas.
-          </p>
+          <h1><Settings2 size={20} /> Configuraciones</h1>
+          <p>Ajusta los parámetros del sistema</p>
         </div>
-        <Link href="/siat" className="inline-flex h-10 w-fit items-center rounded-xl bg-emerald-700 px-4 text-sm font-semibold text-white hover:bg-emerald-800">
-          Abrir configuración SIAT
-        </Link>
-      </section>
+        <div className="flex shrink-0 gap-2">
+          <button type="button" onClick={() => void initializeDefaults()} disabled={initializing || loading} className="orbix-config-secondary-button">
+            <Settings2 size={14} /> {initializing ? "Inicializando…" : "Inicializar"}
+          </button>
+          <button type="button" onClick={() => void saveAll()} disabled={saving || loading} className="orbix-config-save-button">
+            <FileText size={14} /> {saving ? "Guardando…" : success === "Configuraciones guardadas." ? "¡Guardado!" : "Guardar todo"}
+          </button>
+        </div>
+      </header>
+
+      <div className="orbix-config-scroll">
+        {error && <p role="alert" className="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</p>}
+        {success && <p role="status" className="mb-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{success}</p>}
+        {loading ? (
+          <p className="py-12 text-center text-sm text-slate-500">Cargando configuraciones…</p>
+        ) : (
+          <>
+            <section className="orbix-company-highlight">
+              <h2><Star size={15} fill="currentColor" /> Datos clave de la empresa — se imprimen en cada factura</h2>
+              <div className="orbix-company-highlight-grid">
+                {companyHighlights.map(({ key, label, icon: Icon }) => (
+                  <label key={key}>
+                    <span><Icon size={13} /> {label}</span>
+                    <input value={values[key] ?? ""} onChange={(event) => updateValue(key, event.target.value)} />
+                  </label>
+                ))}
+              </div>
+            </section>
+
+            <AccordionCard title="Mi Empresa" subtitle="Nombre, NIT, dirección y logos" icon={Building2} iconColor="var(--orbix-brand)" iconBackground="var(--orbix-brand-soft)">
+              {[
+                ["razon_social", "Nombre de la empresa", ""],
+                ["nit", "NIT", "Número de identificación tributaria"],
+                ["direccion", "Dirección", ""],
+                ["telefono", "Teléfono", ""],
+                ["municipio", "Ciudad", ""],
+                ["correo_facturacion", "Correo electrónico", ""],
+              ].map(([key, label, hint]) => (
+                <ConfigFieldRow key={key} label={label} hint={hint}>
+                  <input
+                    type={key === "correo_facturacion" ? "email" : "text"}
+                    value={values[key] ?? ""}
+                    onChange={(event) => updateValue(key, event.target.value)}
+                    className="orbix-config-input"
+                  />
+                </ConfigFieldRow>
+              ))}
+              {imageFields.slice(0, 2).map(([key, label, hint]) => (
+                <ImageSettingField
+                  key={key}
+                  settingKey={key}
+                  label={label}
+                  hint={hint}
+                  value={values[key] ?? ""}
+                  imageUrl={images[key]}
+                  onUpload={(imageKey, file) => void uploadImage(imageKey, file)}
+                />
+              ))}
+            </AccordionCard>
+
+            <AccordionCard title="Facturación" subtitle="Opciones del comprobante de pago" icon={FileText} iconColor="var(--orbix-brand)" iconBackground="var(--orbix-brand-soft)">
+              <ConfigToggle checked={values.invoice_include_logo === "1"} label="Mostrar logo en factura" onChange={(checked) => updateValue("invoice_include_logo", checked ? "1" : "0")} />
+              <ImageSettingField
+                settingKey="invoice_letter_background_path"
+                label="Imagen de fondo para hoja carta"
+                hint="Se imprime como marca de agua; si se deja vacío, usa el logo de la empresa"
+                value={values.invoice_letter_background_path ?? ""}
+                imageUrl={images.invoice_letter_background_path}
+                onUpload={(key, file) => void uploadImage(key, file)}
+              />
+              <ConfigFieldRow label="Decimales en montos">
+                <input type="number" min={0} max={4} step={1} value={values.invoice_decimal_places ?? "2"} onChange={(event) => updateValue("invoice_decimal_places", event.target.value)} className="orbix-config-input orbix-config-number-input" />
+              </ConfigFieldRow>
+              <ConfigFieldRow label="Tipo de cambio Bs/USD" hint="Oficial del BCB. Convierte los pagos en dólares y se declara al SIN">
+                <input type="number" min={0.01} max={10000} step={0.01} value={values.siat_tipo_cambio ?? "1"} onChange={(event) => updateValue("siat_tipo_cambio", event.target.value)} className="orbix-config-input orbix-config-number-input" />
+              </ConfigFieldRow>
+              {invoiceToggles.map(([key, label, hint]) => (
+                <ConfigToggle key={key} checked={values[key] === "1"} label={label} hint={hint} onChange={(checked) => updateValue(key, checked ? "1" : "0")} />
+              ))}
+            </AccordionCard>
+
+            <AccordionCard title="Moneda e Impuestos" subtitle="Símbolo de moneda, IVA e IT" icon={CircleDollarSign} iconColor="var(--orbix-brand)" iconBackground="var(--orbix-brand-soft)">
+              <ConfigFieldRow label="Símbolo de moneda" hint="Ej: Bs">
+                <input value={values.moneda_simbolo ?? "Bs"} onChange={(event) => updateValue("moneda_simbolo", event.target.value)} className="orbix-config-input" />
+              </ConfigFieldRow>
+              <ConfigFieldRow label="Nombre de moneda" hint="Ej: Bolivianos">
+                <input value={values.moneda_nombre ?? "Bolivianos"} onChange={(event) => updateValue("moneda_nombre", event.target.value)} className="orbix-config-input" />
+              </ConfigFieldRow>
+              <ConfigFieldRow label="Código ISO">
+                <select value={values.moneda_codigo ?? "BOB"} onChange={(event) => updateValue("moneda_codigo", event.target.value)} className="orbix-config-input bg-white">
+                  <option value="BOB">BOB</option>
+                  <option value="USD">USD</option>
+                </select>
+              </ConfigFieldRow>
+              <ConfigFieldRow label="IVA (%)" hint="Impuesto al Valor Agregado">
+                <input type="number" min={0} max={100} step={0.01} value={values.iva_porcentaje ?? "13"} onChange={(event) => updateValue("iva_porcentaje", event.target.value)} className="orbix-config-input orbix-config-number-input" />
+              </ConfigFieldRow>
+              <ConfigFieldRow label="IT (%)" hint="Impuesto a las Transacciones">
+                <input type="number" min={0} max={100} step={0.01} value={values.it_porcentaje ?? "3"} onChange={(event) => updateValue("it_porcentaje", event.target.value)} className="orbix-config-input orbix-config-number-input" />
+              </ConfigFieldRow>
+              <ConfigToggle checked={values.mostrar_impuestos_ticket === "1"} label="Mostrar impuestos en ticket" onChange={(checked) => updateValue("mostrar_impuestos_ticket", checked ? "1" : "0")} />
+            </AccordionCard>
+
+            <AccordionCard title="Inventario" subtitle="Alertas de stock" icon={Package} iconColor="var(--orbix-brand)" iconBackground="var(--orbix-brand-soft)">
+              <ConfigFieldRow label="Stock mínimo para alerta" hint="Cantidad por debajo de la cual se genera alerta">
+                <input type="number" min={0} max={100000} step={1} value={values.stock_minimo_alerta ?? "5"} onChange={(event) => updateValue("stock_minimo_alerta", event.target.value)} className="orbix-config-input orbix-config-number-input" />
+              </ConfigFieldRow>
+            </AccordionCard>
+
+            <AccordionCard title="Interfaz / Tablas" subtitle="Preferencias visuales del sistema" icon={ListFilter} iconColor="var(--orbix-brand)" iconBackground="var(--orbix-brand-soft)">
+              <ConfigToggle checked={values.ui_guardar_resize_columnas === "1"} label="Guardar tamaño de columnas" hint="Recuerda el ancho de cada columna en Productos y Facturación" onChange={(checked) => updateValue("ui_guardar_resize_columnas", checked ? "1" : "0")} />
+            </AccordionCard>
+
+            <AccordionCard id="impresoras" title="Impresoras y calibración" subtitle="Conexión, prueba, papel y alineación de tickets" icon={Printer} iconColor="var(--orbix-brand)" iconBackground="var(--orbix-brand-soft)">
+              <PrinterSettingsSection />
+            </AccordionCard>
+
+            <AccordionCard id="sucursales" title="Sucursales y almacenes" subtitle="Ubicaciones, códigos SIN y usuarios asignados" icon={Building2} iconColor="var(--orbix-brand)" iconBackground="var(--orbix-brand-soft)" defaultOpen={false}>
+              <BranchSettingsSection />
+            </AccordionCard>
+
+            <AccordionCard id="siat" title="Configuración avanzada SIAT" subtitle="Datos fiscales, códigos oficiales y credenciales" icon={Settings2} iconColor="var(--orbix-brand)" iconBackground="var(--orbix-brand-soft)" defaultOpen={false}>
+              <SiatSettingsSection />
+              <SiatServicesSettings />
+            </AccordionCard>
+
+            <AccordionCard title="Modo Pruebas de Correo" subtitle="Redirige todos los correos del sistema a una sola casilla de pruebas" icon={Mail} iconColor="var(--orbix-brand)" iconBackground="var(--orbix-brand-soft)">
+              <ConfigToggle
+                checked={values.correo_pruebas_habilitado === "1"}
+                label="Pruebas habilitadas"
+                hint="Los correos del sistema se redirigen a la casilla de pruebas"
+                onChange={(checked) => updateValue("correo_pruebas_habilitado", checked ? "1" : "0")}
+              />
+              <EmailTestSettings
+                address={values.correo_pruebas_destino ?? ""}
+                onChange={(address) => updateValue("correo_pruebas_destino", address)}
+              />
+              <p className="mt-3 text-xs text-slate-500">
+                El correo de confirmación para anular compras también respeta el modo de pruebas.
+              </p>
+            </AccordionCard>
+          </>
+        )}
+      </div>
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
+import { getBranchAccess } from "@/lib/branch-access";
 import { requirePermission } from "@/lib/require-permission";
 import { prisma } from "@/lib/prisma";
 
@@ -8,7 +9,7 @@ export async function GET() {
   if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
   const { userId } = access;
 
-  const [user, session, memberships] = await Promise.all([
+  const [user, session, branchAccess] = await Promise.all([
     prisma.usuario.findFirst({
       where: { id: userId, estado: "ACTIVO" },
       select: { id: true },
@@ -20,16 +21,85 @@ export async function GET() {
         id: true,
         montoApertura: true,
         fechaApertura: true,
+        sucursalId: true,
         sucursal: { select: { id: true, nombre: true } },
       },
     }),
-    prisma.sucursalUsuario.findMany({
-      where: { usuarioId: userId, sucursal: { estado: 1 } },
-      orderBy: { sucursal: { nombre: "asc" } },
-      select: { sucursal: { select: { id: true, nombre: true } } },
+    getBranchAccess(userId),
+  ]);
+  if (!user || !branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
+  const branches = branchAccess.branches.map(({ id, nombre }) => ({ id, nombre }));
+
+  const [saleRows, cashMovements, history] = await Promise.all([
+    session
+      ? prisma.factura.findMany({
+          where: { idCajaSesion: session.id },
+          orderBy: [{ fecha: "desc" }, { id: "desc" }],
+          take: 200,
+          select: {
+            id: true,
+            numeroFactura: true,
+            fecha: true,
+            montoTotal: true,
+            estado: true,
+            metodoPago: true,
+            nombreCliente: true,
+            nitCi: true,
+          },
+        })
+      : Promise.resolve([]),
+    session
+      ? prisma.cobroIngreso.groupBy({
+          by: ["tipo"],
+          where: {
+            idUsuario: userId,
+            sucursalId: session.sucursalId,
+            metodoPago: "EFECTIVO",
+            createdAt: { gte: session.fechaApertura },
+          },
+          _sum: { monto: true },
+        })
+      : Promise.resolve([]),
+    prisma.cajaSesion.findMany({
+      where: { idUsuario: userId, estado: "CERRADA" },
+      orderBy: [{ fechaCierre: "desc" }, { id: "desc" }],
+      take: 100,
+      select: {
+        id: true,
+        fechaApertura: true,
+        fechaCierre: true,
+        montoApertura: true,
+        montoCierre: true,
+        diferencia: true,
+        totalIngresos: true,
+        totalEgresos: true,
+        sucursal: { select: { nombre: true } },
+      },
     }),
   ]);
-  if (!user) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
+  const validSales = saleRows.filter(
+    (invoice) => !invoice.estado.startsWith("ANULADA"),
+  );
+  const totalSalesCents = validSales.reduce(
+    (sum, invoice) => sum + Math.round(Number(invoice.montoTotal) * 100),
+    0,
+  );
+  const cashSalesCents = validSales
+    .filter((invoice) => invoice.metodoPago === "EFECTIVO")
+    .reduce((sum, invoice) => sum + Math.round(Number(invoice.montoTotal) * 100), 0);
+  const transferSalesCents = validSales
+    .filter((invoice) => invoice.metodoPago === "TRANSFERENCIA")
+    .reduce((sum, invoice) => sum + Math.round(Number(invoice.montoTotal) * 100), 0);
+  const cashIncomeCents = Math.round(
+    Number(cashMovements.find((movement) => movement.tipo === "INGRESO")?._sum.monto ?? 0) * 100,
+  );
+  const cashExpensesCents = Math.round(
+    Number(cashMovements.find((movement) => movement.tipo === "EGRESO")?._sum.monto ?? 0) * 100,
+  );
+  const expectedCashCents = session
+    ? Math.round(Number(session.montoApertura) * 100) + cashSalesCents + cashIncomeCents - cashExpensesCents
+    : 0;
+  const cancelledSales = saleRows.filter((invoice) => invoice.estado.startsWith("ANULADA"));
 
   return NextResponse.json({
     session: session
@@ -38,7 +108,33 @@ export async function GET() {
           montoApertura: Number(session.montoApertura),
         }
       : null,
-    branches: memberships.map(({ sucursal }) => sucursal),
+    branches,
+    sales: saleRows.map((invoice) => ({
+      ...invoice,
+      montoTotal: Number(invoice.montoTotal),
+    })),
+    summary: {
+      saleCount: validSales.length,
+      totalSales: totalSalesCents / 100,
+      cashSales: cashSalesCents / 100,
+      transferSales: transferSalesCents / 100,
+      expectedCash: expectedCashCents / 100,
+      cancelledCount: cancelledSales.length,
+      cancelledTotal: cancelledSales.reduce(
+        (sum, invoice) => sum + Math.round(Number(invoice.montoTotal) * 100),
+        0,
+      ) / 100,
+      cashIncome: cashIncomeCents / 100,
+      cashExpenses: cashExpensesCents / 100,
+    },
+    history: history.map((closedSession) => ({
+      ...closedSession,
+      montoApertura: Number(closedSession.montoApertura),
+      montoCierre: closedSession.montoCierre === null ? null : Number(closedSession.montoCierre),
+      diferencia: closedSession.diferencia === null ? null : Number(closedSession.diferencia),
+      totalIngresos: Number(closedSession.totalIngresos),
+      totalEgresos: Number(closedSession.totalEgresos),
+    })),
   });
 }
 
@@ -46,6 +142,8 @@ export async function POST(request: Request) {
   const access = await requirePermission("caja", "CREAR");
   if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
   const { userId } = access;
+  const branchAccess = await getBranchAccess(userId);
+  if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
 
   let body: unknown;
   try {
@@ -75,14 +173,14 @@ export async function POST(request: Request) {
 
   const session = await prisma.$transaction(
     async (transaction) => {
-      const [user, membership, openSession] = await Promise.all([
+      const [user, branch, openSession] = await Promise.all([
         transaction.usuario.findFirst({
           where: { id: userId, estado: "ACTIVO" },
           select: { id: true },
         }),
-        transaction.sucursalUsuario.findUnique({
-          where: { sucursalId_usuarioId: { sucursalId: branchId, usuarioId: userId } },
-          select: { sucursal: { select: { id: true, nombre: true, estado: true } } },
+        transaction.sucursal.findFirst({
+          where: { id: branchId, estado: 1 },
+          select: { id: true, nombre: true, estado: true },
         }),
         transaction.cajaSesion.findFirst({
           where: { idUsuario: userId, estado: "ABIERTA" },
@@ -91,7 +189,7 @@ export async function POST(request: Request) {
       ]);
 
       if (!user) return { error: "Usuario inactivo.", status: 401 } as const;
-      if (!membership || membership.sucursal.estado !== 1) {
+      if (!branchAccess.branchIds.includes(branchId) || !branch || branch.estado !== 1) {
         return { error: "No tienes acceso a esta sucursal.", status: 403 } as const;
       }
       if (openSession) {

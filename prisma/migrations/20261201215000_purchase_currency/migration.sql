@@ -1,0 +1,3 @@
+ALTER TABLE "compras"
+    ADD COLUMN "moneda" TEXT NOT NULL DEFAULT 'BOB',
+    ADD COLUMN "tipo_cambio" DECIMAL(10,2) NOT NULL DEFAULT 1.00;

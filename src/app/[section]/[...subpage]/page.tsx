@@ -1,7 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
-import { redirect } from "next/navigation";
-import { ArrowRight, Construction } from "lucide-react";
+import { notFound, redirect } from "next/navigation";
 
 const labels: Record<string, string> = {
   "pedidos": "Pedidos",
@@ -36,7 +34,7 @@ const labels: Record<string, string> = {
 
 export async function generateMetadata({
   params,
-}: PageProps<"/[section]/[...subpage]">): Promise<Metadata> {
+}: { params: Promise<{ section: string; subpage: string[] }> }): Promise<Metadata> {
   const { section, subpage } = await params;
   const title = labels[subpage[subpage.length - 1]] ?? section;
   return { title };
@@ -44,51 +42,39 @@ export async function generateMetadata({
 
 export default async function SubmodulePage({
   params,
-}: PageProps<"/[section]/[...subpage]">) {
+}: { params: Promise<{ section: string; subpage: string[] }> }) {
   const { section, subpage } = await params;
   const leaf = subpage[subpage.length - 1];
 
   if (section === "productos1") redirect("/productos");
   if (section === "contabilidad") {
-    if (leaf === "libro-mayor") redirect("/finanzas/libro-mayor");
+    if (leaf === "libro-mayor") redirect("/contabilidad/libro-mayor");
     redirect("/finanzas/contabilidad");
   }
   if (section === "finanzas") {
-    if (leaf === "cobros-ingresos" || leaf === "pagos-compras") redirect("/finanzas");
-    if (leaf === "libro-mayor") redirect("/finanzas/contabilidad");
+    if (leaf === "cobros-ingresos") redirect("/finanzas/cobros-ingresos");
+    if (leaf === "pagos-compras") redirect("/finanzas/pagos-compras");
+    if (leaf === "libro-mayor") redirect("/contabilidad/libro-mayor");
     if (leaf === "flujo-caja" || leaf === "caja-chica" || leaf === "conciliacion-bancaria") redirect("/caja");
   }
+  if (section === "inventario" && leaf === "alertas") redirect("/inventario/alertas");
+  if (section === "inventario" && leaf === "lotes") redirect("/inventario/lotes");
+  if (section === "inventario" && leaf === "ingresos") redirect("/inventario/ingresos");
+  if (section === "inventario" && leaf === "salidas") redirect("/inventario/salidas");
+  if (section === "inventario" && leaf === "reportes") redirect("/inventario/reportes");
   if (section === "inventario") redirect("/inventario");
   if (section === "compras") {
-    if (leaf === "reportes") redirect("/reportes");
-    if (leaf === "sugerencias-reorden") redirect("/compras");
+    if (leaf === "reportes") redirect("/compras/reportes");
+    if (leaf === "sugerencias-reorden") redirect("/compras/sugerencias-reorden");
     redirect("/compras");
   }
   if (section === "analisis") {
-    if (leaf === "clasificacion-abc" || leaf === "movimientos") redirect("/reportes");
-    redirect("/reportes");
+    if (leaf === "clasificacion-abc") redirect("/analisis/clasificacion-abc");
+    if (leaf === "movimientos") redirect("/analisis/movimientos");
+    redirect("/analisis");
   }
-  if (section === "siat") redirect("/siat");
+  if (section === "siat" && !["inspector", "numeracion", "homologacion", "masiva"].includes(leaf)) redirect("/siat");
+  if (section === "reportes" && leaf === "dashboard") redirect("/reportes/dashboard");
   if (section === "ventas" && leaf === "notas-credito-debito") redirect("/ventas/notas-credito-debito");
-
-  const title = labels[subpage[subpage.length - 1]] ?? subpage.join(" / ");
-
-  return (
-    <div className="mx-auto max-w-3xl space-y-7">
-      <header>
-        <p className="text-sm font-semibold uppercase tracking-[0.16em] text-emerald-700">{section}</p>
-        <h1 className="mt-2 text-3xl font-semibold tracking-tight text-slate-950">{title}</h1>
-      </header>
-      <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-        <span className="grid size-11 place-items-center rounded-xl bg-amber-50 text-amber-700"><Construction size={20} /></span>
-        <h2 className="mt-5 text-lg font-semibold text-slate-900">Módulo CHAVIX pendiente de migración</h2>
-        <p className="mt-2 text-sm leading-6 text-slate-600">
-          Este submódulo está registrado en el menú y su ruta está trazada en ORBIX. La operación completa se migrará contra PostgreSQL sin datos simulados.
-        </p>
-      </section>
-      <Link href="/" className="inline-flex h-10 items-center gap-2 rounded-xl bg-emerald-700 px-4 text-sm font-semibold text-white hover:bg-emerald-800">
-        Volver al resumen <ArrowRight size={15} />
-      </Link>
-    </div>
-  );
+  notFound();
 }

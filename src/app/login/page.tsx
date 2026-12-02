@@ -7,7 +7,7 @@ export const metadata: Metadata = { title: "Iniciar sesión" };
 
 export default async function LoginPage({
   searchParams,
-}: PageProps<"/login">) {
+}: { searchParams: Promise<{ next?: string | string[] }> }) {
   const { next } = await searchParams;
 
   return (
@@ -36,12 +36,11 @@ export default async function LoginPage({
                 className="login-brand-logo"
               />
             </span>
-            <span className="login-brand-caption">Gestión para supermercados</span>
           </div>
           <h1>Iniciar sesión</h1>
           <p className="login-description">Ingresa tus credenciales para acceder.</p>
           <LoginForm redirectTo={typeof next === "string" ? next : "/"} />
-          <p className="login-copyright">© {new Date().getFullYear()} ORBIX · Gestión comercial</p>
+          <p className="login-copyright">© {new Date().getFullYear()} ORBIX</p>
         </section>
 
         <LoginShowcase />

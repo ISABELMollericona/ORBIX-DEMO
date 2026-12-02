@@ -1,7 +1,10 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
-import { Boxes, ClipboardCheck, PackageSearch } from "lucide-react";
+import { Boxes, ClipboardCheck, Eye, PackageSearch, Pencil } from "lucide-react";
+import { ProductDetailsDialog, type ProductDetailField } from "@/components/product-details-dialog";
+import { ProductEditDialogLauncher } from "@/components/product-edit-dialog-launcher";
+import { useRowContextMenu } from "@/components/row-context-menu";
 
 type Branch = { id: number; nombre: string };
 type InventoryProduct = {
@@ -24,7 +27,12 @@ type InventoryMovement = {
   stockAnterior: number | null;
   stockPosterior: number | null;
   createdAt: string;
-  producto: { nombre: string };
+  producto: { id: number; nombre: string };
+};
+type InventoryContextTarget = {
+  id: number;
+  name: string;
+  fields: ProductDetailField[];
 };
 
 const money = new Intl.NumberFormat("es-BO", {
@@ -45,6 +53,20 @@ export default function InventoryPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [refreshVersion, setRefreshVersion] = useState(0);
+  const [detailsTarget, setDetailsTarget] = useState<InventoryContextTarget | null>(null);
+  const [editingProductId, setEditingProductId] = useState<number | null>(null);
+  const inventoryContextMenu = useRowContextMenu<InventoryContextTarget>((target) => [
+    {
+      label: "Editar producto",
+      icon: <Pencil size={14} />,
+      onSelect: () => setEditingProductId(target.id),
+    },
+    {
+      label: "Ver detalles",
+      icon: <Eye size={14} />,
+      onSelect: () => setDetailsTarget(target),
+    },
+  ]);
 
   useEffect(() => {
     let active = true;
@@ -173,7 +195,22 @@ export default function InventoryPage() {
                 {products.map((product) => {
                   const low = product.disponible <= product.minimo;
                   return (
-                    <tr key={product.id}>
+                    <tr
+                      key={product.id}
+                      onContextMenu={(event) => inventoryContextMenu.openContextMenu(event, {
+                        id: product.id,
+                        name: product.nombre,
+                        fields: [
+                          { label: "Código", value: product.codigo ?? "—" },
+                          { label: "Código de barras", value: product.codigoBarras ?? "—" },
+                          { label: "Ubicación", value: product.ubicacion ?? "—" },
+                          { label: "Categoría", value: product.subcategoria ? `${product.subcategoria.categoria.nombre} / ${product.subcategoria.nombre}` : "—" },
+                          { label: "Existencia", value: product.disponible.toLocaleString("es-BO") },
+                          { label: "Stock mínimo", value: product.minimo.toLocaleString("es-BO") },
+                          { label: "Precio de venta", value: money.format(product.precioVenta) },
+                        ],
+                      })}
+                    >
                       <td className="px-5 py-3.5">
                         <span className="block font-medium text-slate-800">{product.nombre}</span>
                         <span className="mt-0.5 block text-xs text-slate-500">
@@ -241,7 +278,21 @@ export default function InventoryPage() {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {movements.map((movement) => (
-                  <tr key={movement.id}>
+                  <tr
+                    key={movement.id}
+                    onContextMenu={(event) => inventoryContextMenu.openContextMenu(event, {
+                      id: movement.producto.id,
+                      name: movement.producto.nombre,
+                      fields: [
+                        { label: "Movimiento", value: movement.subtipo || movement.tipo },
+                        { label: "Motivo", value: movement.motivo ?? "—" },
+                        { label: "Cantidad", value: movement.cantidad.toLocaleString("es-BO") },
+                        { label: "Existencia anterior", value: movement.stockAnterior?.toLocaleString("es-BO") ?? "—" },
+                        { label: "Existencia posterior", value: movement.stockPosterior?.toLocaleString("es-BO") ?? "—" },
+                        { label: "Fecha", value: dateTime.format(new Date(movement.createdAt)) },
+                      ],
+                    })}
+                  >
                     <td className="whitespace-nowrap px-5 py-3 text-slate-500">{dateTime.format(new Date(movement.createdAt))}</td>
                     <td className="px-5 py-3 font-medium text-slate-800">{movement.producto.nombre}</td>
                     <td className="px-5 py-3 text-slate-600">{movement.subtipo || movement.tipo}</td>
@@ -260,6 +311,25 @@ export default function InventoryPage() {
           <p className="px-5 py-8 text-center text-sm text-slate-500">Todavía no hay movimientos registrados para esta sucursal.</p>
         )}
       </section>
+      {inventoryContextMenu.contextMenu}
+      {editingProductId !== null && (
+        <ProductEditDialogLauncher
+          productId={editingProductId}
+          onClose={() => {
+            setEditingProductId(null);
+            setLoading(true);
+            setRefreshVersion((version) => version + 1);
+          }}
+        />
+      )}
+      {detailsTarget && (
+        <ProductDetailsDialog
+          name={detailsTarget.name}
+          description="Información del producto y del movimiento seleccionado."
+          fields={detailsTarget.fields}
+          onClose={() => setDetailsTarget(null)}
+        />
+      )}
     </div>
   );
 }

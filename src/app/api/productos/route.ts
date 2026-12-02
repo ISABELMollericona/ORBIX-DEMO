@@ -293,10 +293,25 @@ export async function PATCH(request: Request) {
     ("nombreGenerico" in body && !isOptionalText(body.nombreGenerico, 255)) ||
     ("presentacion" in body && !isOptionalText(body.presentacion, 255)) ||
     ("registroSanitario" in body && !isOptionalText(body.registroSanitario, 255)) ||
+    ("margenUtilidad" in body && !isOptionalDecimal(body.margenUtilidad, 999.99, 2)) ||
+    ("codigoProductoSin" in body && !isOptionalPositiveInteger(body.codigoProductoSin)) ||
+    ("codigoActividadSin" in body && !isOptionalText(body.codigoActividadSin, 60)) ||
+    ("cantMinInventario" in body && !isOptionalNonNegativeInteger(body.cantMinInventario)) ||
+    ("cantMaxInventario" in body && !isOptionalNonNegativeInteger(body.cantMaxInventario)) ||
+    ("cantMinPedido" in body && !isOptionalNonNegativeInteger(body.cantMinPedido)) ||
     ("ubicacion" in body && !isOptionalText(body.ubicacion, 255)) ||
     ("alertaCaducidadDias" in body && !isOptionalNonNegativeInteger(body.alertaCaducidadDias))
   ) {
     return NextResponse.json({ error: "Revisa los datos del producto." }, { status: 400 });
+  }
+  if (
+    "cantMinInventario" in body &&
+    "cantMaxInventario" in body &&
+    typeof body.cantMinInventario === "number" &&
+    typeof body.cantMaxInventario === "number" &&
+    body.cantMinInventario > body.cantMaxInventario
+  ) {
+    return NextResponse.json({ error: "El stock mínimo no puede superar el stock máximo." }, { status: 400 });
   }
   if (
     (typeof body.codigo === "string" && body.codigo.trim().length > 60) ||
@@ -306,7 +321,7 @@ export async function PATCH(request: Request) {
   }
 
   const product = await prisma.producto.findFirst({
-    where: { id: body.productId, estado: "ACTIVO" },
+    where: { id: body.productId },
     select: {
       id: true,
       granel: true,
@@ -317,7 +332,7 @@ export async function PATCH(request: Request) {
     },
   });
   if (!product) {
-    return NextResponse.json({ error: "El producto no existe o ya está inactivo." }, { status: 404 });
+    return NextResponse.json({ error: "El producto no existe." }, { status: 404 });
   }
 
   if (body.idSubcategoria !== null) {
@@ -382,6 +397,38 @@ export async function PATCH(request: Request) {
           : {}),
         ...("registroSanitario" in body
           ? { registroSanitario: normalizeOptionalText(body.registroSanitario) }
+          : {}),
+        ...("margenUtilidad" in body
+          ? {
+              margenUtilidad:
+                typeof body.margenUtilidad === "number"
+                  ? new Prisma.Decimal(body.margenUtilidad.toFixed(2))
+                  : null,
+            }
+          : {}),
+        ...("codigoProductoSin" in body
+          ? {
+              codigoProductoSin:
+                typeof body.codigoProductoSin === "number" ? body.codigoProductoSin : null,
+            }
+          : {}),
+        ...("codigoActividadSin" in body
+          ? { codigoActividadSin: normalizeOptionalText(body.codigoActividadSin) }
+          : {}),
+        ...("cantMinInventario" in body
+          ? {
+              cantMinInventario:
+                typeof body.cantMinInventario === "number" ? body.cantMinInventario : null,
+            }
+          : {}),
+        ...("cantMaxInventario" in body
+          ? {
+              cantMaxInventario:
+                typeof body.cantMaxInventario === "number" ? body.cantMaxInventario : null,
+            }
+          : {}),
+        ...("cantMinPedido" in body
+          ? { cantMinPedido: typeof body.cantMinPedido === "number" ? body.cantMinPedido : null }
           : {}),
         ...("alertaCaducidadDias" in body
           ? {

@@ -16,21 +16,43 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Abre una caja antes de iniciar una venta." }, { status: 409 });
   }
 
-  const search = new URL(request.url).searchParams.get("q")?.trim().slice(0, 100) ?? "";
-  if (search.length > 0 && search.length < 2) return NextResponse.json({ products: [] });
+  const searchParams = new URL(request.url).searchParams;
+  const barcode = searchParams.get("barcode")?.trim().slice(0, 100) ?? "";
+  const search = searchParams.get("q")?.trim().slice(0, 100) ?? "";
+  const configurationRows = await prisma.configuracion.findMany({
+    where: {
+      clave: {
+        in: ["factura_descuento_por_producto", "factura_mostrar_precio_compra"],
+      },
+    },
+    select: { clave: true, valor: true },
+  });
+  const configuration = new Map(configurationRows.map((row) => [row.clave, row.valor]));
+  const salesConfig = {
+    productDiscountEnabled: configuration.get("factura_descuento_por_producto") === "1",
+    purchasePriceEnabled: configuration.get("factura_mostrar_precio_compra") === "1",
+  };
+  if (!barcode && search.length > 0 && search.length < 2) {
+    return NextResponse.json({ products: [], salesConfig });
+  }
 
   const products = await prisma.producto.findMany({
     where: {
       estado: "ACTIVO",
       soloCompra: false,
-      OR: [
-        { nombre: { contains: search, mode: "insensitive" } },
-        { codigo: { contains: search, mode: "insensitive" } },
-        { codigoBarras: { contains: search, mode: "insensitive" } },
-      ],
+      ...(barcode
+        ? { codigoBarras: barcode }
+        : {
+            OR: [
+              { nombre: { contains: search, mode: "insensitive" } },
+              { codigo: { contains: search, mode: "insensitive" } },
+              { codigoBarras: { contains: search, mode: "insensitive" } },
+              { ubicacion: { contains: search, mode: "insensitive" } },
+            ],
+          }),
     },
     orderBy: { nombre: "asc" },
-    take: 100,
+    take: barcode ? 1 : 100,
     select: {
       id: true,
       codigo: true,
@@ -38,6 +60,7 @@ export async function GET(request: Request) {
       nombre: true,
       nombreGenerico: true,
       presentacion: true,
+      ubicacion: true,
       peso: true,
       volumen: true,
       precioVenta: true,
@@ -93,5 +116,6 @@ export async function GET(request: Request) {
       stock: undefined,
       lotes: undefined,
     })),
+    salesConfig,
   });
 }

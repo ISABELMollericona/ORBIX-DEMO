@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import type { ReactNode } from "react";
 import { AppShell } from "@/components/app-shell";
 import "./globals.css";
 
@@ -11,7 +12,7 @@ export const metadata: Metadata = {
     "Gestión de ventas, inventario, compras y facturación para supermercados.",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="es">
       <body className="min-h-screen">

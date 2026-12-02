@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { BookOpenCheck, CirclePlus, FilePlus2, RotateCcw, Save, X } from "lucide-react";
 import { AccountMappingPanel } from "./account-mapping-panel";
+import { ModalDialog } from "@/components/modal-dialog";
 
 type AccountType = "ACTIVO" | "PASIVO" | "PATRIMONIO" | "INGRESO" | "GASTO";
 type Account = {
@@ -97,6 +98,8 @@ export function AccountingWorkspace({
   const [parentId, setParentId] = useState("");
   const [isDetail, setIsDetail] = useState(true);
   const [accountSaving, setAccountSaving] = useState(false);
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [accountError, setAccountError] = useState("");
   const [entryDate, setEntryDate] = useState(localDateValue);
   const [description, setDescription] = useState("");
   const [reference, setReference] = useState("");
@@ -106,6 +109,7 @@ export function AccountingWorkspace({
   ]);
   const [entrySaving, setEntrySaving] = useState(false);
   const nextLineKey = useRef(3);
+  const accountFormRef = useRef<HTMLFormElement>(null);
 
   async function load() {
     const data = await fetchAccountingData();
@@ -135,6 +139,18 @@ export function AccountingWorkspace({
     };
   }, []);
 
+  useEffect(() => {
+    if (loading) return;
+    function scrollToAccountingSection() {
+      const sectionId = window.location.hash.slice(1);
+      if (sectionId !== "plan-cuentas" && sectionId !== "libro-diario") return;
+      document.getElementById(sectionId)?.scrollIntoView({ block: "start" });
+    }
+    scrollToAccountingSection();
+    window.addEventListener("hashchange", scrollToAccountingSection);
+    return () => window.removeEventListener("hashchange", scrollToAccountingSection);
+  }, [loading]);
+
   const parentOptions = useMemo(
     () => accounts.filter((account) => account.estado === "ACTIVO" && !account.esDetalle && account.tipo === accountType),
     [accounts, accountType],
@@ -154,7 +170,7 @@ export function AccountingWorkspace({
 
   async function createAccount(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setError("");
+    setAccountError("");
     setSuccess("");
     setAccountSaving(true);
     try {
@@ -177,8 +193,9 @@ export function AccountingWorkspace({
       setIsDetail(true);
       setSuccess("Cuenta contable creada.");
       await load();
+      setAccountModalOpen(false);
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : "No se pudo crear la cuenta.");
+      setAccountError(saveError instanceof Error ? saveError.message : "No se pudo crear la cuenta.");
     } finally {
       setAccountSaving(false);
     }
@@ -263,46 +280,55 @@ export function AccountingWorkspace({
       ) : (
         <>
           {canCreate && (
-            <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-              <div className="mb-4 flex items-center gap-2">
-                <CirclePlus size={17} className="text-emerald-700" />
-                <h2 className="font-semibold text-slate-900">Agregar cuenta al plan</h2>
-              </div>
-              <form onSubmit={createAccount} className="grid gap-3 md:grid-cols-2 xl:grid-cols-6">
-                <label className="space-y-1 text-xs font-medium text-slate-600">
-                  Código
-                  <input required maxLength={40} value={accountCode} onChange={(event) => setAccountCode(event.target.value)} className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm" />
-                </label>
-                <label className="space-y-1 text-xs font-medium text-slate-600 xl:col-span-2">
-                  Nombre
-                  <input required minLength={2} maxLength={180} value={accountName} onChange={(event) => setAccountName(event.target.value)} className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm" />
-                </label>
-                <label className="space-y-1 text-xs font-medium text-slate-600">
-                  Tipo
-                  <select value={accountType} onChange={(event) => { setAccountType(event.target.value as AccountType); setParentId(""); }} className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm">
-                    {accountTypes.map((type) => <option key={type} value={type}>{accountTypeNames[type]}</option>)}
-                  </select>
-                </label>
-                <label className="space-y-1 text-xs font-medium text-slate-600">
-                  Cuenta padre (opcional)
-                  <select value={parentId} onChange={(event) => setParentId(event.target.value)} className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm">
-                    <option value="">Nivel principal</option>
-                    {parentOptions.map((account) => <option key={account.id} value={account.id}>{account.codigo} · {account.nombre}</option>)}
-                  </select>
-                </label>
-                <label className="flex items-center gap-2 self-end pb-2 text-xs font-medium text-slate-600">
-                  <input type="checkbox" checked={isDetail} onChange={(event) => setIsDetail(event.target.checked)} className="size-4 accent-emerald-700" />
-                  Permite movimientos
-                </label>
-                <button disabled={accountSaving} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-emerald-700 px-4 text-sm font-semibold text-white disabled:opacity-50 xl:col-span-2">
-                  <Save size={15} />{accountSaving ? "Guardando…" : "Crear cuenta"}
-                </button>
-              </form>
-              <p className="mt-3 text-xs text-slate-500">La naturaleza se asigna según el tipo de cuenta; una cuenta padre debe tener cuentas hijas antes de registrar movimientos.</p>
-            </section>
+            <div className="flex justify-end">
+              <button type="button" onClick={() => { setAccountError(""); setAccountModalOpen(true); }} className="inline-flex h-10 items-center gap-2 rounded-lg bg-emerald-700 px-4 text-sm font-semibold text-white hover:bg-emerald-800">
+                <CirclePlus size={16} /> Agregar cuenta
+              </button>
+              {accountModalOpen && (
+                <ModalDialog
+                  title="Agregar cuenta al plan"
+                  description="Define el código, tipo y jerarquía de la nueva cuenta."
+                  confirmLabel={accountSaving ? "Guardando…" : "Crear cuenta"}
+                  size="lg"
+                  busy={accountSaving}
+                  onClose={() => setAccountModalOpen(false)}
+                  onConfirm={() => accountFormRef.current?.requestSubmit()}
+                >
+                  <form ref={accountFormRef} onSubmit={createAccount} className="grid gap-3 sm:grid-cols-2">
+                    {accountError && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800 sm:col-span-2">{accountError}</p>}
+                    <label className="space-y-1 text-xs font-medium text-slate-600">
+                      Código
+                      <input required maxLength={40} value={accountCode} onChange={(event) => setAccountCode(event.target.value)} className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm" />
+                    </label>
+                    <label className="space-y-1 text-xs font-medium text-slate-600">
+                      Nombre
+                      <input required minLength={2} maxLength={180} value={accountName} onChange={(event) => setAccountName(event.target.value)} className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm" />
+                    </label>
+                    <label className="space-y-1 text-xs font-medium text-slate-600">
+                      Tipo
+                      <select value={accountType} onChange={(event) => { setAccountType(event.target.value as AccountType); setParentId(""); }} className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm">
+                        {accountTypes.map((type) => <option key={type} value={type}>{accountTypeNames[type]}</option>)}
+                      </select>
+                    </label>
+                    <label className="space-y-1 text-xs font-medium text-slate-600">
+                      Cuenta padre (opcional)
+                      <select value={parentId} onChange={(event) => setParentId(event.target.value)} className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm">
+                        <option value="">Nivel principal</option>
+                        {parentOptions.map((account) => <option key={account.id} value={account.id}>{account.codigo} · {account.nombre}</option>)}
+                      </select>
+                    </label>
+                    <label className="flex items-center gap-2 self-end pb-2 text-xs font-medium text-slate-600 sm:col-span-2">
+                      <input type="checkbox" checked={isDetail} onChange={(event) => setIsDetail(event.target.checked)} className="size-4 accent-emerald-700" />
+                      Permite movimientos
+                    </label>
+                    <p className="text-xs text-slate-500 sm:col-span-2">La naturaleza se asigna según el tipo de cuenta; una cuenta padre debe tener cuentas hijas antes de registrar movimientos.</p>
+                  </form>
+                </ModalDialog>
+              )}
+            </div>
           )}
 
-          <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <section id="plan-cuentas" className="scroll-mt-24 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
             <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-4">
               <BookOpenCheck size={17} className="text-emerald-700" />
               <h2 className="font-semibold text-slate-900">Plan de cuentas</h2>
@@ -402,7 +428,7 @@ export function AccountingWorkspace({
             </section>
           )}
 
-          <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <section id="libro-diario" className="scroll-mt-24 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
             <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-4">
               <BookOpenCheck size={17} className="text-emerald-700" />
               <h2 className="font-semibold text-slate-900">Libro diario reciente</h2>
@@ -517,20 +543,24 @@ function AccountRow({
               </button>
             )}
           </div>
-          {error && <p role="alert" className="mt-2 text-xs text-rose-700">{error}</p>}
+          {error && !editing && <p role="alert" className="mt-2 text-xs text-rose-700">{error}</p>}
         </td>
       </tr>
       {editing && canEdit && (
-        <tr>
-          <td colSpan={6} className="bg-slate-50 px-5 py-3">
-            <div className="flex flex-wrap items-end gap-3">
-              <label className="space-y-1 text-xs font-medium text-slate-600">Código<input value={code} onChange={(event) => setCode(event.target.value)} maxLength={40} className="h-9 rounded-lg border border-slate-200 px-2.5 text-sm" /></label>
-              <label className="min-w-56 flex-1 space-y-1 text-xs font-medium text-slate-600">Nombre<input value={name} onChange={(event) => setName(event.target.value)} maxLength={180} className="h-9 w-full rounded-lg border border-slate-200 px-2.5 text-sm" /></label>
-              <button type="button" disabled={saving} onClick={() => void save()} className="h-9 rounded-lg bg-emerald-700 px-3 text-xs font-semibold text-white disabled:opacity-50">Guardar</button>
-              <button type="button" disabled={saving} onClick={() => setEditing(false)} className="h-9 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700">Cancelar</button>
-            </div>
-          </td>
-        </tr>
+        <ModalDialog
+          title="Editar cuenta"
+          description="Actualiza el código o nombre de esta cuenta."
+          confirmLabel={saving ? "Guardando…" : "Guardar cambios"}
+          busy={saving}
+          onClose={() => setEditing(false)}
+          onConfirm={() => void save()}
+        >
+          <div className="space-y-3">
+            {error && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</p>}
+            <label className="block space-y-1 text-xs font-medium text-slate-600">Código<input value={code} onChange={(event) => setCode(event.target.value)} maxLength={40} className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm" /></label>
+            <label className="block space-y-1 text-xs font-medium text-slate-600">Nombre<input value={name} onChange={(event) => setName(event.target.value)} maxLength={180} className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm" /></label>
+          </div>
+        </ModalDialog>
       )}
     </>
   );

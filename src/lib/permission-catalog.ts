@@ -1,76 +1,35 @@
-export const permissionCatalog = [
-  { slug: "dashboard", name: "Resumen" },
-  { slug: "inicio", name: "Inicio" },
-  { slug: "configuraciones", name: "Configuraciones" },
-  { slug: "catalogo_productos", name: "Productos" },
-  { slug: "catalogo_marcas", name: "Marcas" },
-  { slug: "catalogo_categorias", name: "Categorias" },
-  { slug: "catalogo_subcategorias", name: "Subcategorias" },
-  { slug: "unidades_medida", name: "Unidades de medida" },
-  { slug: "laboratorios", name: "Laboratorios" },
-  { slug: "formas_farmaceuticas", name: "Formas farmaceuticas" },
-  { slug: "ventas", name: "Ventas" },
-  { slug: "ventas_cotizacion", name: "Cotizaciones" },
-  { slug: "ventas_facturacion", name: "Facturacion" },
-  { slug: "ventas_historial", name: "Historial de ventas" },
-  { slug: "ventas_cajayarqueo", name: "Caja y arqueo" },
-  { slug: "ventas_notacredito_debito", name: "Notas credito/debito" },
-  { slug: "ventas_clientes", name: "Clientes de ventas" },
-  { slug: "compras_pedidos", name: "Pedidos de compra" },
-  { slug: "compras_registrodecompra", name: "Registro de compra" },
-  { slug: "compras_proveedores", name: "Proveedores" },
-  { slug: "compras_informes_reportes", name: "Informes de compras" },
-  { slug: "compras_sugerencias_reorden", name: "Sugerencias de reorden" },
-  { slug: "inventario_ingresos", name: "Ingresos de inventario" },
-  { slug: "inventario_salidas", name: "Salidas de inventario" },
-  { slug: "inventario_alertas", name: "Alertas de stock" },
-  { slug: "inventario_lotes", name: "Control de lotes" },
-  { slug: "inventario_informesreportes", name: "Informes de inventario" },
-  { slug: "inventario_traspasos", name: "Traspasos" },
-  { slug: "inventario_movimientos", name: "Movimientos de inventario" },
-  { slug: "reportes_ventas", name: "Reportes de ventas" },
-  { slug: "reportes_inventario", name: "Reportes de inventario" },
-  { slug: "reportes_cuentasporcobrar", name: "Reportes avanzados" },
-  { slug: "contabilidad_plancuentas", name: "Plan de cuentas" },
-  { slug: "contabilidad_librodiario", name: "Libro diario" },
-  { slug: "contabilidad_libromayor", name: "Libro mayor" },
-  { slug: "finanzas", name: "Finanzas" },
-  { slug: "finanzas_cobros_ingresos", name: "Cobros e ingresos" },
-  { slug: "finanzas_pagos_compras", name: "Pagos y compras" },
-  { slug: "finanzas_flujo_caja", name: "Flujo de caja" },
-  { slug: "finanzas_caja_chica", name: "Caja chica" },
-  { slug: "finanzas_conciliacion_bancaria", name: "Conciliacion bancaria" },
-  { slug: "impuestos", name: "Impuestos" },
-  { slug: "siat_masiva", name: "Emision masiva SIAT" },
-  { slug: "siat_numeracion", name: "Numeracion SIAT" },
-  { slug: "siat_inspector", name: "Monitor SIAT" },
-  { slug: "siat_homologacion", name: "Homologacion SIAT" },
-  { slug: "administracion_auditoria", name: "Auditoria" },
-  { slug: "seguridad_auditoria", name: "Seguridad" },
-  { slug: "caja", name: "Caja" },
-  { slug: "facturas", name: "Facturas" },
-  { slug: "cotizaciones", name: "Cotizaciones" },
-  { slug: "devoluciones", name: "Devoluciones" },
-  { slug: "productos", name: "Productos" },
-  { slug: "inventario", name: "Inventario" },
-  { slug: "compras", name: "Compras" },
-  { slug: "proveedores", name: "Proveedores" },
-  { slug: "traspasos", name: "Traspasos" },
-  { slug: "clientes", name: "Clientes" },
-  { slug: "finanzas", name: "Finanzas" },
-  { slug: "reportes", name: "Reportes" },
-  { slug: "sucursales", name: "Sucursales" },
-  { slug: "usuarios", name: "Usuarios y roles" },
-  { slug: "siat", name: "Facturación SIAT" },
-] as const;
+import catalogData from "./permission-catalog.json";
 
-export const permissionActions = [
-  { slug: "VER", name: "Consultar" },
-  { slug: "CREAR", name: "Crear" },
-  { slug: "EDITAR", name: "Editar" },
-  { slug: "ELIMINAR", name: "Eliminar" },
-  { slug: "AUTORIZAR", name: "Autorizar" },
-  { slug: "CERRAR", name: "Cerrar" },
-  { slug: "EMITIR", name: "Emitir" },
-  { slug: "ANULAR", name: "Anular" },
-] as const;
+export type PermissionAction =
+  | "VER"
+  | "CREAR"
+  | "EDITAR"
+  | "ELIMINAR"
+  | "AUTORIZAR"
+  | "CERRAR"
+  | "EMITIR"
+  | "ANULAR";
+
+type PermissionModule = {
+  slug: string;
+  name: string;
+  area: string;
+  description: string;
+  actions: PermissionAction[];
+  actionLabels?: Partial<Record<PermissionAction, string>>;
+};
+
+const catalog = catalogData as {
+  actions: { slug: PermissionAction; name: string }[];
+  modules: PermissionModule[];
+};
+
+export const permissionCatalog = catalog.modules;
+export const permissionActions = catalog.actions;
+export const permissionCatalogBySlug = new Map(
+  permissionCatalog.map((module) => [module.slug, module]),
+);
+
+export function isPermissionActionAllowed(moduleSlug: string, action: string): boolean {
+  return permissionCatalogBySlug.get(moduleSlug)?.actions.includes(action as PermissionAction) ?? false;
+}

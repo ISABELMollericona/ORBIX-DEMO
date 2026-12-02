@@ -1,8 +1,20 @@
 import { NextResponse } from "next/server";
+import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
 import { Prisma } from "@prisma/client";
 import { createMappedJournalEntry } from "@/lib/accounting";
+import crypto from "node:crypto";
+import {
+  confirmationCodeHash,
+  generateConfirmationCode,
+  sendConfirmationMail,
+} from "@/lib/confirmation-mail";
+import {
+  amountToBobCents,
+  isPurchaseCurrency,
+  isValidPurchaseExchangeRate,
+} from "@/lib/purchase-currency";
 
 class PurchaseMutationError extends Error {
   constructor(message: string, readonly status: number) {
@@ -16,6 +28,8 @@ export async function GET(
 ) {
   const access = await requirePermission("compras", "VER");
   if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
+  const branchAccess = await getBranchAccess(access.userId);
+  if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
 
   const { id: idValue } = await context.params;
   const id = Number(idValue);
@@ -23,11 +37,7 @@ export async function GET(
     return NextResponse.json({ error: "Compra inválida." }, { status: 400 });
   }
 
-  const memberships = await prisma.sucursalUsuario.findMany({
-    where: { usuarioId: access.userId, sucursal: { estado: 1 } },
-    select: { sucursalId: true },
-  });
-  const branchIds = memberships.map(({ sucursalId }) => sucursalId);
+  const branchIds = branchAccess.branchIds;
 
   const purchase = await prisma.compra.findFirst({
     where: { id, sucursalId: { in: branchIds } },
@@ -55,6 +65,8 @@ export async function GET(
       importeTotal: Number(purchase.importeTotal),
       descuento: Number(purchase.descuento),
       giftCard: Number(purchase.giftCard),
+      moneda: purchase.moneda,
+      tipoCambio: Number(purchase.tipoCambio),
       totalPagar: Number(purchase.totalPagar),
       totalPagado: Number(purchase.totalPagado),
       totalSaldo: Number(purchase.totalSaldo),
@@ -83,6 +95,8 @@ export async function PUT(
 ) {
   const access = await requirePermission("compras", "EDITAR");
   if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
+  const branchAccess = await getBranchAccess(access.userId);
+  if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
 
   const { id: idValue } = await context.params;
   const id = Number(idValue);
@@ -102,7 +116,15 @@ export async function PUT(
     return NextResponse.json({ error: "La lista de productos no es válida." }, { status: 400 });
   }
 
-  type EditLine = { productId: number; quantity: number; unitCost: number; lots: Array<{ number: string; expiryDate: string; quantity: number }> };
+  const rawCurrency = "currency" in body ? body.currency : "BOB";
+  const rawExchangeRate = "exchangeRate" in body ? body.exchangeRate : 1;
+  if (!isPurchaseCurrency(rawCurrency) || !isValidPurchaseExchangeRate(rawExchangeRate)) {
+    return NextResponse.json({ error: "La moneda o el tipo de cambio no son válidos." }, { status: 400 });
+  }
+  const currency = rawCurrency;
+  const exchangeRate = rawExchangeRate;
+
+  type EditLine = { productId: number; quantity: number; unitCostCents: number; lots: Array<{ number: string; expiryDate: string; quantity: number }> };
   const lines: EditLine[] = [];
   for (const item of body.items) {
     if (!item || typeof item !== "object" || !("productId" in item) || !("quantity" in item) || !("unitCost" in item)) {
@@ -111,9 +133,15 @@ export async function PUT(
     if (
       typeof item.productId !== "number" || !Number.isSafeInteger(item.productId) || item.productId <= 0 ||
       typeof item.quantity !== "number" || !Number.isSafeInteger(item.quantity) || item.quantity <= 0 ||
-      typeof item.unitCost !== "number" || !Number.isFinite(item.unitCost) || item.unitCost <= 0
+      typeof item.unitCost !== "number" || !Number.isFinite(item.unitCost) ||
+      item.unitCost <= 0 || item.unitCost > 1_000_000 ||
+      Math.round(item.unitCost * 100) / 100 !== item.unitCost
     ) {
       return NextResponse.json({ error: "Hay una cantidad o costo inválido." }, { status: 400 });
+    }
+    const unitCostCents = amountToBobCents(item.unitCost, currency, exchangeRate);
+    if (unitCostCents <= 0 || unitCostCents > 100_000_000) {
+      return NextResponse.json({ error: "El costo convertido a bolivianos excede el límite permitido." }, { status: 400 });
     }
     const lots = "lots" in item ? item.lots : [];
     if (!Array.isArray(lots) || lots.length === 0) {
@@ -134,16 +162,35 @@ export async function PUT(
     if (lotQuantity !== item.quantity) {
       return NextResponse.json({ error: "Las cantidades por lote deben coincidir con las unidades." }, { status: 400 });
     }
-    lines.push({ productId: item.productId, quantity: item.quantity, unitCost: item.unitCost, lots: normalizedLots });
+    lines.push({ productId: item.productId, quantity: item.quantity, unitCostCents, lots: normalizedLots });
+  }
+
+  const rawDiscount = "discount" in body ? body.discount : 0;
+  const rawGiftCard = "giftCard" in body ? body.giftCard : 0;
+  if (
+    typeof rawDiscount !== "number" ||
+    !Number.isFinite(rawDiscount) ||
+    rawDiscount < 0 ||
+    rawDiscount > 1_000_000 ||
+    Math.round(rawDiscount * 100) / 100 !== rawDiscount ||
+    typeof rawGiftCard !== "number" ||
+    !Number.isFinite(rawGiftCard) ||
+    rawGiftCard < 0 ||
+    rawGiftCard > 1_000_000 ||
+    Math.round(rawGiftCard * 100) / 100 !== rawGiftCard
+  ) {
+    return NextResponse.json({ error: "El descuento o la gift card no son válidos." }, { status: 400 });
+  }
+  const discountCents = amountToBobCents(rawDiscount, currency, exchangeRate);
+  const giftCardCents = amountToBobCents(rawGiftCard, currency, exchangeRate);
+  if (discountCents > 100_000_000 || giftCardCents > 100_000_000) {
+    return NextResponse.json({ error: "El descuento o la gift card convertidos a bolivianos exceden el límite permitido." }, { status: 400 });
   }
 
   try {
     const result = await prisma.$transaction(async (transaction) => {
       const purchase = await transaction.compra.findFirst({
-        where: { id, sucursalId: { in: await transaction.sucursalUsuario.findMany({
-          where: { usuarioId: access.userId, sucursal: { estado: 1 } },
-          select: { sucursalId: true },
-        }).then((rows) => rows.map((row) => row.sucursalId)) } },
+        where: { id, sucursalId: { in: branchAccess.branchIds } },
         include: { detalles: { include: { lote: true } } },
       });
       if (!purchase) throw new PurchaseMutationError("Compra no encontrada.", 404);
@@ -198,13 +245,8 @@ export async function PUT(
 
       let subtotalCents = 0;
       for (const line of lines) {
-        subtotalCents += Math.round(line.unitCost * 100) * line.quantity;
+        subtotalCents += line.unitCostCents * line.quantity;
       }
-      const discount = "discount" in body && typeof body.discount === "number" ? body.discount : 0;
-      const giftCard = "giftCard" in body && typeof body.giftCard === "number" ? body.giftCard : 0;
-      if (discount < 0 || giftCard < 0) throw new PurchaseMutationError("El descuento y la gift card no pueden ser negativos.", 400);
-      const discountCents = Math.round(discount * 100);
-      const giftCardCents = Math.round(giftCard * 100);
       const payableCents = Math.max(0, subtotalCents - discountCents - giftCardCents);
       if (payableCents <= 0) throw new PurchaseMutationError("El total a pagar debe ser mayor a cero.", 400);
 
@@ -249,8 +291,8 @@ export async function PUT(
               idProducto: line.productId,
               idLote: purchaseLot.id,
               cantidad: lot.quantity,
-              precioUnitario: new Prisma.Decimal(line.unitCost.toFixed(2)),
-              precioTotal: new Prisma.Decimal((lot.quantity * line.unitCost).toFixed(2)),
+              precioUnitario: new Prisma.Decimal((line.unitCostCents / 100).toFixed(2)),
+              precioTotal: new Prisma.Decimal(((lot.quantity * line.unitCostCents) / 100).toFixed(2)),
             },
           });
 
@@ -278,7 +320,7 @@ export async function PUT(
               cantidad: new Prisma.Decimal(lot.quantity),
               stockAnterior: before,
               stockPosterior: before.plus(new Prisma.Decimal(lot.quantity)),
-              costoUnitario: new Prisma.Decimal(line.unitCost.toFixed(2)),
+              costoUnitario: new Prisma.Decimal((line.unitCostCents / 100).toFixed(2)),
               documentoReferencia: `Compra #${purchase.id}`,
               idUsuario: access.userId,
               idLote: purchaseLot.id,
@@ -319,6 +361,8 @@ export async function PUT(
           subTotal: subtotal,
           descuento: new Prisma.Decimal((discountCents / 100).toFixed(2)),
           giftCard: new Prisma.Decimal((giftCardCents / 100).toFixed(2)),
+          moneda: currency,
+          tipoCambio: new Prisma.Decimal(exchangeRate.toFixed(2)),
           totalPagar: total,
           totalSaldo: total,
         },
@@ -340,7 +384,7 @@ export async function PUT(
           { accountKey: "cuentas_por_pagar", debit: new Prisma.Decimal(0), credit: total },
         ],
       });
-      return { id, total: Number(total) };
+      return { id, total: Number(total), currency, exchangeRate };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     return NextResponse.json({ purchase: result });
   } catch (error) {
@@ -349,12 +393,97 @@ export async function PUT(
   }
 }
 
+export async function POST(
+  _request: Request,
+  context: { params: Promise<{ id: string }> },
+) {
+  const access = await requirePermission("compras", "ELIMINAR");
+  if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
+  const branchAccess = await getBranchAccess(access.userId);
+  if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
+
+  const { id: idValue } = await context.params;
+  const id = Number(idValue);
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    return NextResponse.json({ error: "Compra inválida." }, { status: 400 });
+  }
+  const purchase = await prisma.compra.findFirst({
+    where: {
+      id,
+      sucursalId: { in: branchAccess.branchIds },
+    },
+  });
+  if (!purchase) return NextResponse.json({ error: "Compra no encontrada." }, { status: 404 });
+  if (purchase.estado.toUpperCase() !== "ACTIVA") {
+    return NextResponse.json({ error: "La compra ya está anulada." }, { status: 409 });
+  }
+  if (purchase.createdAt.getTime() < Date.now() - 24 * 60 * 60 * 1000) {
+    return NextResponse.json({ error: "Solo se pueden anular compras dentro de las primeras 24 horas." }, { status: 403 });
+  }
+
+  const user = await prisma.usuario.findUnique({
+    where: { id: access.userId },
+    select: { email: true, nombre: true },
+  });
+  if (!user) return NextResponse.json({ error: "Usuario no disponible." }, { status: 401 });
+
+  const secret = process.env.AUTH_SECRET?.trim();
+  if (!secret) return NextResponse.json({ error: "La confirmación por correo no está configurada." }, { status: 503 });
+  const code = generateConfirmationCode();
+  const codeHash = confirmationCodeHash(code, secret);
+  const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
+
+  await prisma.$executeRaw`
+    UPDATE "codigos_confirmacion"
+    SET "consumed_at" = COALESCE("consumed_at", CURRENT_TIMESTAMP)
+    WHERE "usuario_id" = ${access.userId}
+      AND "entidad" = 'COMPRA'
+      AND "entidad_id" = ${id}
+      AND "accion" = 'ANULAR'
+      AND "consumed_at" IS NULL
+  `;
+  await prisma.$executeRaw`
+    INSERT INTO "codigos_confirmacion"
+      ("usuario_id", "entidad", "entidad_id", "accion", "codigo_hash", "intentos", "expires_at")
+    VALUES (${access.userId}, 'COMPRA', ${id}, 'ANULAR', ${codeHash}, 0, ${expiresAt})
+  `;
+
+  try {
+    await sendConfirmationMail({
+      to: user.email,
+      subject: `Código para anular la compra #${id}`,
+      body: `Hola ${user.nombre}. Se solicitó anular la compra #${id}.`,
+      code,
+    });
+  } catch (error) {
+    await prisma.$executeRaw`
+      UPDATE "codigos_confirmacion"
+      SET "consumed_at" = CURRENT_TIMESTAMP
+      WHERE "usuario_id" = ${access.userId}
+        AND "entidad" = 'COMPRA'
+        AND "entidad_id" = ${id}
+        AND "accion" = 'ANULAR'
+        AND "consumed_at" IS NULL
+    `;
+    return NextResponse.json({
+      error: error instanceof Error ? error.message : "No se pudo enviar el código.",
+    }, { status: 503 });
+  }
+
+  return NextResponse.json({
+    success: true,
+    message: "Código enviado por correo.",
+  });
+}
+
 export async function DELETE(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
   const access = await requirePermission("compras", "ELIMINAR");
   if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
+  const branchAccess = await getBranchAccess(access.userId);
+  if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
 
   const { id: idValue } = await context.params;
   const id = Number(idValue);
@@ -367,18 +496,67 @@ export async function DELETE(
   } catch {
     body = {};
   }
-  if (!body || typeof body !== "object" || !("confirm" in body) || body.confirm !== true) {
-    return NextResponse.json({ error: "Debes confirmar la anulación." }, { status: 400 });
+  if (
+    !body ||
+    typeof body !== "object" ||
+    !("code" in body) ||
+    typeof body.code !== "string" ||
+    !/^\d{6}$/.test(body.code)
+  ) {
+    return NextResponse.json({ error: "Ingresa el código de 6 dígitos enviado por correo." }, { status: 400 });
   }
 
   try {
+    const secret = process.env.AUTH_SECRET?.trim();
+    if (!secret) return NextResponse.json({ error: "La confirmación por correo no está configurada." }, { status: 503 });
+    type ConfirmationRow = {
+      id: number;
+      codigo_hash: string;
+      intentos: number;
+      expires_at: Date;
+      consumed_at: Date | null;
+    };
+    const confirmations = await prisma.$queryRaw<ConfirmationRow[]>`
+      SELECT "id", "codigo_hash", "intentos", "expires_at", "consumed_at"
+      FROM "codigos_confirmacion"
+      WHERE "usuario_id" = ${access.userId}
+        AND "entidad" = 'COMPRA'
+        AND "entidad_id" = ${id}
+        AND "accion" = 'ANULAR'
+        AND "consumed_at" IS NULL
+      ORDER BY "created_at" DESC
+      LIMIT 1
+    `;
+    const confirmation = confirmations[0];
+    if (!confirmation) {
+      return NextResponse.json({ error: "Solicita un código nuevo." }, { status: 409 });
+    }
+    if (confirmation.expires_at.getTime() < Date.now()) {
+      await prisma.$executeRaw`UPDATE "codigos_confirmacion" SET "consumed_at" = CURRENT_TIMESTAMP WHERE "id" = ${confirmation.id}`;
+      return NextResponse.json({ error: "El código expiró." }, { status: 410 });
+    }
+    if (confirmation.intentos >= 5) {
+      await prisma.$executeRaw`UPDATE "codigos_confirmacion" SET "consumed_at" = CURRENT_TIMESTAMP WHERE "id" = ${confirmation.id}`;
+      return NextResponse.json({ error: "El código fue bloqueado por intentos excesivos." }, { status: 429 });
+    }
+    const suppliedHash = confirmationCodeHash(body.code, secret);
+    const suppliedBuffer = Buffer.from(suppliedHash);
+    const storedBuffer = Buffer.from(confirmation.codigo_hash);
+    if (
+      suppliedBuffer.length !== storedBuffer.length ||
+      !crypto.timingSafeEqual(suppliedBuffer, storedBuffer)
+    ) {
+      await prisma.$executeRaw`
+        UPDATE "codigos_confirmacion"
+        SET "intentos" = "intentos" + 1
+        WHERE "id" = ${confirmation.id}
+      `;
+      return NextResponse.json({ error: "Código incorrecto." }, { status: 401 });
+    }
+
     await prisma.$transaction(async (transaction) => {
-      const memberships = await transaction.sucursalUsuario.findMany({
-        where: { usuarioId: access.userId, sucursal: { estado: 1 } },
-        select: { sucursalId: true },
-      });
       const purchase = await transaction.compra.findFirst({
-        where: { id, sucursalId: { in: memberships.map((row) => row.sucursalId) } },
+        where: { id, sucursalId: { in: branchAccess.branchIds } },
         include: { detalles: true },
       });
       if (!purchase) throw new PurchaseMutationError("Compra no encontrada.", 404);
@@ -434,6 +612,11 @@ export async function DELETE(
         data: { estado: "ANULADO" },
       });
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    await prisma.$executeRaw`
+      UPDATE "codigos_confirmacion"
+      SET "consumed_at" = CURRENT_TIMESTAMP
+      WHERE "id" = ${confirmation.id}
+    `;
     return NextResponse.json({ success: true, purchaseId: id });
   } catch (error) {
     if (error instanceof PurchaseMutationError) return NextResponse.json({ error: error.message }, { status: error.status });

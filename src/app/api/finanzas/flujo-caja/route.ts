@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
 
@@ -23,12 +24,9 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "La sucursal solicitada no es válida." }, { status: 400 });
   }
 
-  const memberships = await prisma.sucursalUsuario.findMany({
-    where: { usuarioId: access.userId, sucursal: { estado: 1 } },
-    orderBy: { sucursal: { nombre: "asc" } },
-    select: { sucursal: { select: { id: true, nombre: true } } },
-  });
-  const branches = memberships.map(({ sucursal }) => sucursal);
+  const branchAccess = await getBranchAccess(access.userId);
+  if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
+  const branches = branchAccess.branches.map(({ id, nombre }) => ({ id, nombre }));
   const branchIds = requestedBranchId
     ? branches.filter((branch) => branch.id === Number(requestedBranchId)).map((branch) => branch.id)
     : branches.map((branch) => branch.id);

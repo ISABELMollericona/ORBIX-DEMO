@@ -1,6 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Eye, Pencil } from "lucide-react";
+import { ProductDetailsDialog, type ProductDetailField } from "@/components/product-details-dialog";
+import { ProductEditDialogLauncher } from "@/components/product-edit-dialog-launcher";
+import { useRowContextMenu } from "@/components/row-context-menu";
 
 type Branch = { id: number; nombre: string };
 type Lot = {
@@ -24,6 +28,11 @@ type LotsResponse = {
   selectedBranchId?: number | null;
   lotes?: Lot[];
 };
+type LotContextTarget = {
+  id: number;
+  name: string;
+  fields: ProductDetailField[];
+};
 
 function formatDate(value: string | null) {
   if (!value) return "Sin fecha";
@@ -40,6 +49,21 @@ export default function LotsPage() {
   const [lots, setLots] = useState<Lot[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [refreshVersion, setRefreshVersion] = useState(0);
+  const [detailsTarget, setDetailsTarget] = useState<LotContextTarget | null>(null);
+  const [editingProductId, setEditingProductId] = useState<number | null>(null);
+  const lotContextMenu = useRowContextMenu<LotContextTarget>((target) => [
+    {
+      label: "Editar producto",
+      icon: <Pencil size={14} />,
+      onSelect: () => setEditingProductId(target.id),
+    },
+    {
+      label: "Ver detalles",
+      icon: <Eye size={14} />,
+      onSelect: () => setDetailsTarget(target),
+    },
+  ]);
 
   useEffect(() => {
     let active = true;
@@ -76,7 +100,7 @@ export default function LotsPage() {
     return () => {
       active = false;
     };
-  }, [branchId]);
+  }, [branchId, refreshVersion]);
 
   return (
     <div className="space-y-7">
@@ -144,7 +168,23 @@ export default function LotsPage() {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {lots.map((lot) => (
-                  <tr key={lot.id}>
+                  <tr
+                    key={lot.id}
+                    onContextMenu={(event) => lotContextMenu.openContextMenu(event, {
+                      id: lot.producto.id,
+                      name: lot.producto.nombre,
+                      fields: [
+                        { label: "Código", value: lot.producto.codigo ?? "—" },
+                        { label: "Ubicación", value: lot.producto.ubicacion ?? "—" },
+                        { label: "N.º de lote", value: lot.numeroLote },
+                        { label: "Vencimiento", value: formatDate(lot.fechaVencimiento) },
+                        { label: "Proveedor", value: lot.proveedor ?? "—" },
+                        { label: "Disponible", value: lot.cantidadDisponible.toLocaleString("es-BO") },
+                        { label: "Recibido", value: lot.cantidadInicial.toLocaleString("es-BO") },
+                        { label: "Estado del lote", value: lot.estado },
+                      ],
+                    })}
+                  >
                     <td className="px-5 py-3.5">
                       <span className="block font-medium text-slate-800">{lot.producto.nombre}</span>
                       <span className="text-xs text-slate-500">{lot.producto.codigo ?? "Sin código"}</span>
@@ -167,6 +207,25 @@ export default function LotsPage() {
             </p>
           )}
         </section>
+      )}
+      {lotContextMenu.contextMenu}
+      {editingProductId !== null && (
+        <ProductEditDialogLauncher
+          productId={editingProductId}
+          onClose={() => {
+            setEditingProductId(null);
+            setLoading(true);
+            setRefreshVersion((version) => version + 1);
+          }}
+        />
+      )}
+      {detailsTarget && (
+        <ProductDetailsDialog
+          name={detailsTarget.name}
+          description="Información del producto y del lote seleccionado."
+          fields={detailsTarget.fields}
+          onClose={() => setDetailsTarget(null)}
+        />
       )}
     </div>
   );

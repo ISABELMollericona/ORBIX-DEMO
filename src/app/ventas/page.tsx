@@ -4,12 +4,20 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   Barcode,
   Banknote,
+  Eye,
+  MapPin,
   Minus,
+  Pencil,
   Plus,
   QrCode,
   Search,
+  Store,
   X,
 } from "lucide-react";
+import { ModalDialog } from "@/components/modal-dialog";
+import { ProductDetailsDialog } from "@/components/product-details-dialog";
+import { ProductEditDialogLauncher } from "@/components/product-edit-dialog-launcher";
+import { useRowContextMenu } from "@/components/row-context-menu";
 import { SalesTable, type SalesTableColumn } from "./sales-table";
 
 type Product = {
@@ -19,6 +27,7 @@ type Product = {
   nombre: string;
   nombreGenerico: string | null;
   presentacion: string | null;
+  ubicacion: string | null;
   peso: number | null;
   volumen: number | null;
   precioVenta: number;
@@ -39,8 +48,27 @@ type CartLine = {
   discountMode: "PORCENTAJE" | "MONTO";
   discountValue: number;
 };
+type SalesConfiguration = {
+  productDiscountEnabled: boolean;
+  purchasePriceEnabled: boolean;
+};
 type Customer = { id: number; nombre: string; tipoDocumento: string; nitCi: string | null };
+type ProductAvailability = {
+  producto: { id: number; nombre: string; codigo: string | null; codigoBarras: string | null; precioVenta: number };
+  ubicaciones: Array<{
+    id: number;
+    nombre: string;
+    tipo: string;
+    disponible: number;
+    lotes: Array<{ id: number; numero: string; vence: string | null; cantidad: number }>;
+  }>;
+  stockTotal: number;
+};
 const money = new Intl.NumberFormat("es-BO", { style: "currency", currency: "BOB" });
+const defaultSalesConfiguration: SalesConfiguration = {
+  productDiscountEnabled: false,
+  purchasePriceEnabled: false,
+};
 
 export default function PointOfSalePage() {
   const [query, setQuery] = useState("");
@@ -48,8 +76,10 @@ export default function PointOfSalePage() {
   const [customerQuery, setCustomerQuery] = useState("");
   const [products, setProducts] = useState<Product[]>([]);
   const [cart, setCart] = useState<CartLine[]>([]);
+  const [selectedCatalogProduct, setSelectedCatalogProduct] = useState<Product | null>(null);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
+  const [salesConfiguration, setSalesConfiguration] = useState(defaultSalesConfiguration);
   const [defaultQuantity, setDefaultQuantity] = useState(1);
   const [discountMode, setDiscountMode] = useState<"PORCENTAJE" | "MONTO">("PORCENTAJE");
   const [discountValue, setDiscountValue] = useState("");
@@ -60,19 +90,28 @@ export default function PointOfSalePage() {
   const [selling, setSelling] = useState(false);
   const [error, setError] = useState("");
   const [receipt, setReceipt] = useState<{ id: number; total: number; credit: boolean } | null>(null);
+  const [detailsProduct, setDetailsProduct] = useState<Product | null>(null);
+  const [editingProductId, setEditingProductId] = useState<number | null>(null);
+  const [availabilityProduct, setAvailabilityProduct] = useState<Product | null>(null);
+  const [availability, setAvailability] = useState<ProductAvailability | null>(null);
+  const [availabilityLoading, setAvailabilityLoading] = useState(false);
+  const [availabilityError, setAvailabilityError] = useState("");
   const searchInput = useRef<HTMLInputElement>(null);
+  const availabilityRequestId = useRef(0);
 
   const subtotal = useMemo(
     () =>
       cart.reduce((sum, line) => {
         const grossCents = Math.round(line.product.precioVenta * 100) * line.quantity;
         const discountCents =
-          line.discountMode === "PORCENTAJE"
-            ? Math.round(grossCents * Math.min(line.discountValue, 100) / 100)
-            : Math.round(Math.min(line.discountValue, grossCents / 100) * 100);
+          !salesConfiguration.productDiscountEnabled
+            ? 0
+            : line.discountMode === "PORCENTAJE"
+              ? Math.round(grossCents * Math.min(line.discountValue, 100) / 100)
+              : Math.round(Math.min(line.discountValue, grossCents / 100) * 100);
         return sum + Math.max(0, Math.round(grossCents - discountCents));
       }, 0) / 100,
-    [cart],
+    [cart, salesConfiguration.productDiscountEnabled],
   );
   const quantityTotal = useMemo(() => cart.reduce((sum, line) => sum + line.quantity, 0), [cart]);
   const discountAmount = useMemo(() => {
@@ -100,7 +139,7 @@ export default function PointOfSalePage() {
     const filter = query.trim().toLowerCase();
     return filter
       ? products.filter((product) =>
-          [product.nombre, product.codigo, product.codigoBarras]
+          [product.nombre, product.codigo, product.codigoBarras, product.ubicacion]
             .some((value) => value?.toLowerCase().includes(filter)),
         )
       : products;
@@ -119,6 +158,7 @@ export default function PointOfSalePage() {
     },
     { id: "accion", title: "ACCIÓN TERAP.", width: 110, render: () => "-" },
     { id: "presentacion", title: "PRESENTACIÓN", width: 150, render: (product) => product.presentacion || "-" },
+    { id: "ubicacion", title: "UBICACIÓN", width: 130, render: (product) => product.ubicacion || "-", className: "text-center" },
     { id: "laboratorio", title: "LABORATORIO", width: 135, render: () => "-" },
     { id: "marca", title: "MARCA", width: 110, render: (product) => product.marca || "-" },
     { id: "precio", title: "PRECIO", width: 95, render: (product) => money.format(product.precioVenta), className: "text-right font-bold" },
@@ -142,91 +182,112 @@ export default function PointOfSalePage() {
 
   const detailColumns: SalesTableColumn<CartLine>[] = [
     { id: "codigo", title: "CÓDIGO", width: 75, render: ({ product }) => product.codigo || "-" },
-    { id: "nombre", title: "NOMBRE COMERCIAL", width: 175, render: ({ product }) => product.nombre, className: "font-semibold" },
-    { id: "forma", title: "FORMA FARM.", width: 105, render: () => "-" },
+    { id: "nombre", title: "NOMBRE COMERCIAL", width: 145, render: ({ product }) => product.nombre, className: "font-semibold" },
+    { id: "forma", title: "FORMA FARM.", width: 90, render: () => "-" },
     {
       id: "concentracion",
       title: "CONCENTRACIÓN",
-      width: 115,
+      width: 90,
       render: ({ product }) => product.peso ? `${product.peso} g` : product.volumen ? `${product.volumen} ml` : "-",
     },
-    { id: "marca", title: "MARCA", width: 110, render: ({ product }) => product.marca || "-" },
+    { id: "marca", title: "MARCA", width: 90, render: ({ product }) => product.marca || "-" },
     {
       id: "cantidad",
       title: "CANTIDAD",
-      width: 150,
+      width: 110,
       render: ({ product, quantity }) => (
-        <div className="flex items-center gap-1">
-          <button type="button" onClick={() => changeQuantity(product.id, quantity - (product.granel ? 0.1 : 1))} className="grid size-7 place-items-center rounded-full border border-slate-200"><Minus size={12} /></button>
+        <div className="flex items-center gap-0.5">
+          <button type="button" onClick={() => changeQuantity(product.id, quantity - (product.granel ? 0.1 : 1))} className="grid size-5 place-items-center rounded-full border border-slate-200"><Minus size={10} /></button>
           <input
             type="number"
             min="0.001"
             step="0.001"
             value={quantity}
             onChange={(event) => changeQuantity(product.id, Number(event.target.value))}
-            className="w-14 rounded border border-slate-200 px-1 py-1 text-center"
+            className="w-10 rounded border border-slate-200 px-0.5 py-1 text-center"
             aria-label={`Cantidad de ${product.nombre}`}
           />
-          <button type="button" onClick={() => changeQuantity(product.id, quantity + (product.granel ? 0.1 : 1))} className="grid size-7 place-items-center rounded-full border border-slate-200"><Plus size={12} /></button>
+          <button type="button" onClick={() => changeQuantity(product.id, quantity + (product.granel ? 0.1 : 1))} className="grid size-5 place-items-center rounded-full border border-slate-200"><Plus size={10} /></button>
         </div>
       ),
     },
-    { id: "precio", title: "PRECIO UNIT.", width: 100, render: ({ product }) => money.format(product.precioVenta), className: "text-right" },
-    {
-      id: "descuento",
-      title: "DESCUENTO",
-      width: 155,
-      render: ({ product, discountMode: lineMode, discountValue: lineValue }) => (
-        <div className="flex items-center gap-1">
-          <div className="flex overflow-hidden rounded border border-slate-200">
-            <button
-              type="button"
-              onClick={() => setCart((current) => current.map((line) => line.product.id === product.id ? { ...line, discountMode: "PORCENTAJE" } : line))}
-              className={`px-2 py-1 ${lineMode === "PORCENTAJE" ? "bg-blue-600 text-white" : "bg-white"}`}
-            >
-              %
-            </button>
-            <button
-              type="button"
-              onClick={() => setCart((current) => current.map((line) => line.product.id === product.id ? { ...line, discountMode: "MONTO" } : line))}
-              className={`px-2 py-1 ${lineMode === "MONTO" ? "bg-blue-600 text-white" : "bg-white"}`}
-            >
-              Bs
-            </button>
-          </div>
-          <input
-            type="number"
-            min="0"
-            step="0.01"
-            value={lineValue}
-            onChange={(event) => setCart((current) => current.map((line) => line.product.id === product.id ? { ...line, discountValue: Math.max(0, Number(event.target.value) || 0) } : line))}
-            className="w-16 rounded border border-slate-200 px-1 py-1 text-right"
-            aria-label={`Descuento de ${product.nombre}`}
-          />
-        </div>
-      ),
-    },
-    { id: "costo", title: "PRECIO DE COMPRA", width: 125, render: ({ product, quantity }) => money.format(product.precioCompra * quantity), className: "text-right" },
+    { id: "precio", title: "PRECIO UNIT.", width: 88, render: ({ product }) => money.format(product.precioVenta), className: "text-right" },
+    ...(salesConfiguration.productDiscountEnabled
+      ? [{
+          id: "descuento",
+          title: "DESCUENTO",
+          width: 160,
+          render: ({ product, discountMode: lineMode, discountValue: lineValue }: CartLine) => (
+            <div className="flex items-center gap-1">
+              <div className="flex overflow-hidden rounded border border-slate-200">
+                <button
+                  type="button"
+                  title="Descuento en porcentaje"
+                  aria-label="Descuento en porcentaje"
+                  aria-pressed={lineMode === "PORCENTAJE"}
+                  onClick={() => setCart((current) => current.map((line) => line.product.id === product.id ? { ...line, discountMode: "PORCENTAJE" } : line))}
+                  className={`px-1 py-1 ${lineMode === "PORCENTAJE" ? "bg-[var(--orbix-brand)] text-white" : "bg-white"}`}
+                >
+                  %
+                </button>
+                <button
+                  type="button"
+                  title="Descuento en bolivianos"
+                  aria-label="Descuento en bolivianos"
+                  aria-pressed={lineMode === "MONTO"}
+                  onClick={() => setCart((current) => current.map((line) => line.product.id === product.id ? { ...line, discountMode: "MONTO" } : line))}
+                  className={`px-1 py-1 ${lineMode === "MONTO" ? "bg-[var(--orbix-brand)] text-white" : "bg-white"}`}
+                >
+                  Bs
+                </button>
+              </div>
+              <span className="text-[10px] font-medium text-slate-500">Valor</span>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                placeholder="0"
+                value={lineValue || ""}
+                onFocus={(event) => event.currentTarget.select()}
+                onChange={(event) => setCart((current) => current.map((line) => line.product.id === product.id ? { ...line, discountValue: Math.max(0, Number(event.target.value) || 0) } : line))}
+                className="w-14 rounded border border-slate-300 bg-white px-1 py-1 text-right focus:border-[var(--orbix-brand)] focus:outline-none focus:ring-1 focus:ring-[var(--orbix-brand)]"
+                aria-label={`Valor del descuento de ${product.nombre}`}
+              />
+            </div>
+          ),
+        } satisfies SalesTableColumn<CartLine>]
+      : []),
+    ...(salesConfiguration.purchasePriceEnabled
+      ? [{
+          id: "costo",
+          title: "PRECIO DE COMPRA",
+          width: 100,
+          render: ({ product, quantity }: CartLine) => money.format(product.precioCompra * quantity),
+          className: "text-right",
+        }]
+      : []),
     {
       id: "subtotal",
       title: "SUB TOTAL",
-      width: 100,
+      width: 90,
       render: (line) => {
         const gross = line.product.precioVenta * line.quantity;
-        const discount = line.discountMode === "PORCENTAJE"
-          ? gross * Math.min(line.discountValue, 100) / 100
-          : Math.min(line.discountValue, gross);
+        const discount = !salesConfiguration.productDiscountEnabled
+          ? 0
+          : line.discountMode === "PORCENTAJE"
+            ? gross * Math.min(line.discountValue, 100) / 100
+            : Math.min(line.discountValue, gross);
         return money.format(gross - discount);
       },
       className: "text-right font-bold text-emerald-700",
     },
-    { id: "vencimiento", title: "VENCIMIENTO", width: 115, render: ({ product }) => product.vencimiento || "-", className: "text-center" },
-    { id: "lote", title: "LOTE", width: 95, render: ({ product }) => product.lote || "-", className: "text-center" },
-    { id: "stock", title: "STOCK", width: 90, render: ({ product }) => product.controlInventario ? product.disponible : "Sin control", className: "text-center" },
+    { id: "vencimiento", title: "VENCIMIENTO", width: 88, render: ({ product }) => product.vencimiento || "-", className: "text-center" },
+    { id: "lote", title: "LOTE", width: 78, render: ({ product }) => product.lote || "-", className: "text-center" },
+    { id: "stock", title: "STOCK", width: 55, render: ({ product }) => product.controlInventario ? product.disponible : "Sin control", className: "text-center" },
     {
       id: "acciones",
       title: "ACCIONES",
-      width: 75,
+      width: 55,
       render: ({ product }) => (
         <button type="button" onClick={() => changeQuantity(product.id, 0)} className="rounded bg-rose-600 px-2 py-1 font-bold text-white" aria-label={`Eliminar ${product.nombre}`}>X</button>
       ),
@@ -238,9 +299,14 @@ export default function PointOfSalePage() {
     setError("");
     try {
       const response = await fetch(`/api/ventas/productos?q=${encodeURIComponent(search)}`, { cache: "no-store" });
-      const result = (await response.json()) as { error?: string; products?: Product[] };
+      const result = (await response.json()) as {
+        error?: string;
+        products?: Product[];
+        salesConfig?: SalesConfiguration;
+      };
       if (!response.ok) throw new Error(result.error || "No se pudieron cargar los productos.");
       setProducts(result.products ?? []);
+      if (result.salesConfig) setSalesConfiguration(result.salesConfig);
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "No se pudieron cargar los productos.");
     } finally {
@@ -250,7 +316,39 @@ export default function PointOfSalePage() {
 
   function searchProducts(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setSelectedCatalogProduct(null);
     void loadProducts(query.trim());
+  }
+
+  async function addBarcodeProduct(value: string) {
+    const barcode = value.trim();
+    if (!barcode) return;
+    const loadedProduct = products.find((product) => product.codigoBarras === barcode);
+    if (loadedProduct) {
+      addToCart(loadedProduct);
+      setBarcodeQuery("");
+      return;
+    }
+
+    setLoading(true);
+    setError("");
+    try {
+      const response = await fetch(`/api/ventas/productos?barcode=${encodeURIComponent(barcode)}`, { cache: "no-store" });
+      const result = (await response.json()) as { error?: string; products?: Product[] };
+      if (!response.ok) throw new Error(result.error || "No se pudo buscar el código de barras.");
+      const product = result.products?.find((item) => item.codigoBarras === barcode);
+      if (!product) {
+        setError(`No se encontró un producto con el código de barras ${barcode}.`);
+        return;
+      }
+      setProducts((current) => current.some((item) => item.id === product.id) ? current : [...current, product]);
+      addToCart(product);
+      setBarcodeQuery("");
+    } catch (barcodeError) {
+      setError(barcodeError instanceof Error ? barcodeError.message : "No se pudo buscar el código de barras.");
+    } finally {
+      setLoading(false);
+    }
   }
 
   async function searchCustomers(event: FormEvent<HTMLFormElement>) {
@@ -271,7 +369,22 @@ export default function PointOfSalePage() {
   }
 
   function addToCart(product: Product, quantity = defaultQuantity) {
-    if (product.controlInventario && product.disponible <= 0) return;
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      setError("Ingresa una cantidad válida para agregar el producto.");
+      return;
+    }
+    if (!product.granel && !Number.isInteger(quantity)) {
+      setError(`${product.nombre} solo se vende en unidades enteras.`);
+      return;
+    }
+    const currentQuantity = cart.find((line) => line.product.id === product.id)?.quantity ?? 0;
+    if (product.controlInventario && currentQuantity + quantity > product.disponible) {
+      setError(product.disponible <= 0
+        ? `${product.nombre} no tiene existencia disponible en esta sucursal.`
+        : `Existencia insuficiente para ${product.nombre}. Disponible: ${product.disponible}.`);
+      return;
+    }
+    setError("");
     setCart((current) => {
       const existing = current.find((line) => line.product.id === product.id);
       if (existing) {
@@ -285,12 +398,70 @@ export default function PointOfSalePage() {
 
   function changeQuantity(productId: number, quantity: number) {
     quantity = Math.round(quantity * 1000) / 1000;
+    const line = cart.find((item) => item.product.id === productId);
+    if (line && quantity > 0) {
+      if (!line.product.granel && !Number.isInteger(quantity)) {
+        setError(`${line.product.nombre} solo se vende en unidades enteras.`);
+        return;
+      }
+      if (line.product.controlInventario && quantity > line.product.disponible) {
+        setError(`Existencia insuficiente para ${line.product.nombre}. Disponible: ${line.product.disponible}.`);
+        return;
+      }
+    }
+    setError("");
     setCart((current) =>
       quantity <= 0
         ? current.filter((line) => line.product.id !== productId)
         : current.map((line) => (line.product.id === productId ? { ...line, quantity } : line)),
     );
   }
+
+  function addSelectedProduct() {
+    if (!selectedCatalogProduct) {
+      setError("Selecciona un producto del catálogo antes de agregarlo.");
+      return;
+    }
+    addToCart(selectedCatalogProduct);
+  }
+
+  async function openAvailability(product: Product) {
+    const requestId = ++availabilityRequestId.current;
+    setAvailabilityProduct(product);
+    setAvailability(null);
+    setAvailabilityError("");
+    setAvailabilityLoading(true);
+    try {
+      const response = await fetch(`/api/ventas/productos/${product.id}/disponibilidad`, { cache: "no-store" });
+      const result = await response.json() as ProductAvailability & { error?: string };
+      if (!response.ok) throw new Error(result.error || "No se pudo consultar la disponibilidad.");
+      if (requestId === availabilityRequestId.current) setAvailability(result);
+    } catch (loadError) {
+      if (requestId === availabilityRequestId.current) {
+        setAvailabilityError(loadError instanceof Error ? loadError.message : "No se pudo consultar la disponibilidad.");
+      }
+    } finally {
+      if (requestId === availabilityRequestId.current) setAvailabilityLoading(false);
+    }
+  }
+
+  const productContextMenu = useRowContextMenu<Product>((product) => [
+    {
+      label: "Editar producto",
+      icon: <Pencil size={14} />,
+      onSelect: () => setEditingProductId(product.id),
+    },
+    {
+      label: "Ver detalles",
+      icon: <Eye size={14} />,
+      onSelect: () => setDetailsProduct(product),
+    },
+    {
+      label: "Ver disponibilidad en sucursales",
+      icon: <Store size={14} />,
+      onSelect: () => { void openAvailability(product); },
+    },
+  ]);
 
   function newSale() {
     setCart([]);
@@ -317,8 +488,8 @@ export default function PointOfSalePage() {
           items: cart.map(({ product, quantity, discountMode, discountValue }) => ({
             productId: product.id,
             quantity,
-            discountMode,
-            discountValue,
+            discountMode: salesConfiguration.productDiscountEnabled ? discountMode : "MONTO",
+            discountValue: salesConfiguration.productDiscountEnabled ? discountValue : 0,
           })),
           customerId: selectedCustomer?.id ?? null,
           method:
@@ -368,7 +539,10 @@ export default function PointOfSalePage() {
           <input
             ref={searchInput}
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setSelectedCatalogProduct(null);
+            }}
             placeholder="Buscar producto..."
             className="h-9 w-full rounded-md border border-slate-200 pl-3 pr-9 text-xs outline-none focus:border-[var(--orbix-brand)]"
           />
@@ -381,11 +555,7 @@ export default function PointOfSalePage() {
             onKeyDown={(event) => {
               if (event.key === "Enter") {
                 event.preventDefault();
-                const found = products.find((product) => product.codigoBarras === barcodeQuery.trim());
-                if (found) {
-                  addToCart(found);
-                  setBarcodeQuery("");
-                }
+                void addBarcodeProduct(barcodeQuery);
               }
             }}
             placeholder="Código de barras..."
@@ -404,6 +574,14 @@ export default function PointOfSalePage() {
             className="w-14 border-0 bg-white text-center text-xs font-bold text-emerald-800 outline-none"
           />
         </div>
+        <button
+          type="button"
+          onClick={addSelectedProduct}
+          disabled={!selectedCatalogProduct || loading}
+          className="flex h-9 items-center gap-1 rounded-md bg-[var(--orbix-brand)] px-3 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <Plus size={15} /> Agregar a venta
+        </button>
       </div>
 
       {error && <p role="alert" className="border-b border-rose-200 bg-rose-50 px-4 py-2 text-xs text-rose-800">{error}</p>}
@@ -424,7 +602,12 @@ export default function PointOfSalePage() {
           rowClassName={() => "cursor-pointer"}
           emptyMessage={loading ? "Cargando productos..." : "No se encontraron productos"}
           selectable
+          onRowClick={setSelectedCatalogProduct}
           onRowDoubleClick={(product) => addToCart(product)}
+          onRowContextMenu={(event, product) => {
+            setSelectedCatalogProduct(product);
+            productContextMenu.openContextMenu(event, product);
+          }}
         />
       </section>
 
@@ -615,6 +798,92 @@ export default function PointOfSalePage() {
             </div>
           </div>
         </div>
+      )}
+      {productContextMenu.contextMenu}
+      {editingProductId !== null && (
+        <ProductEditDialogLauncher
+          productId={editingProductId}
+          onClose={() => {
+            setEditingProductId(null);
+            void loadProducts(query.trim());
+          }}
+        />
+      )}
+      {detailsProduct && (
+        <ProductDetailsDialog
+          name={detailsProduct.nombre}
+          description="Datos del producto en el catálogo de ventas."
+          onClose={() => setDetailsProduct(null)}
+          fields={[
+            { label: "Código", value: detailsProduct.codigo ?? "—" },
+            { label: "Código de barras", value: detailsProduct.codigoBarras ?? "—" },
+            { label: "Nombre genérico", value: detailsProduct.nombreGenerico ?? "—" },
+            { label: "Presentación", value: detailsProduct.presentacion ?? "—" },
+            { label: "Marca", value: detailsProduct.marca ?? "—" },
+            { label: "Categoría", value: detailsProduct.categoria ?? "—" },
+            { label: "Precio de venta", value: money.format(detailsProduct.precioVenta) },
+            { label: "Stock en esta sucursal", value: detailsProduct.controlInventario ? String(detailsProduct.disponible) : "Sin control de inventario" },
+            { label: "Ubicación", value: detailsProduct.ubicacion ?? "—" },
+            { label: "Vencimiento próximo", value: detailsProduct.vencimiento ?? "—" },
+            { label: "Lote", value: detailsProduct.lote },
+          ]}
+        />
+      )}
+      {availabilityProduct && (
+        <ModalDialog
+          title={availability?.producto.nombre ?? `Disponibilidad: ${availabilityProduct.nombre}`}
+          description={availability
+            ? `Precio general ${money.format(availability.producto.precioVenta)} · Stock total ${availability.stockTotal.toLocaleString("es-BO")}. Los precios por ubicación no están diferenciados en ORBIX.`
+            : "Existencias y lotes en las sucursales a las que tienes acceso."}
+          size="lg"
+          scrollable
+          onClose={() => {
+            availabilityRequestId.current += 1;
+            setAvailabilityProduct(null);
+            setAvailability(null);
+            setAvailabilityLoading(false);
+            setAvailabilityError("");
+          }}
+        >
+          {availabilityLoading ? (
+            <p className="text-sm text-slate-500">Consultando sucursales…</p>
+          ) : availabilityError ? (
+            <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">
+              {availabilityError}
+            </p>
+          ) : availability ? (
+            <div className="space-y-3">
+              {availability.ubicaciones.map((location) => (
+                <section key={location.id} className="rounded-lg border border-slate-200 p-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <p className="font-semibold text-slate-800">
+                      {location.nombre}
+                      {location.tipo === "ALMACEN" ? <span className="ml-2 text-[10px] font-medium text-amber-700">Almacén</span> : null}
+                    </p>
+                    <p className="text-sm font-semibold tabular-nums text-emerald-800">
+                      {location.disponible.toLocaleString("es-BO")} disponible
+                    </p>
+                  </div>
+                  {location.lotes.length > 0 ? (
+                    <ul className="mt-2 divide-y divide-slate-100 text-xs text-slate-600">
+                      {location.lotes.map((lot) => (
+                        <li key={lot.id} className="flex items-center justify-between gap-2 py-1.5">
+                          <span className="flex items-center gap-1"><MapPin size={12} /> Lote {lot.numero}</span>
+                          <span>{lot.cantidad.toLocaleString("es-BO")} · vence {lot.vence ?? "sin fecha"}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="mt-1 text-xs text-slate-500">Sin lotes con existencia.</p>
+                  )}
+                </section>
+              ))}
+              {availability.ubicaciones.length === 0 && (
+                <p className="text-sm text-slate-500">No tienes sucursales disponibles para consultar.</p>
+              )}
+            </div>
+          ) : null}
+        </ModalDialog>
       )}
     </div>
   );

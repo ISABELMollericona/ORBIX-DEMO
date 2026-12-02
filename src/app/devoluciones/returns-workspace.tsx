@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { Archive, Check, X } from "lucide-react";
+import { Archive, Check, Trash2, X } from "lucide-react";
+import { ModalDialog } from "@/components/modal-dialog";
+import { useRowContextMenu } from "@/components/row-context-menu";
 
 type Invoice = {
   id: number;
@@ -46,13 +48,24 @@ export function ReturnsWorkspace() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const [rejectionTargetId, setRejectionTargetId] = useState<number | null>(null);
+  const [rejectionObservation, setRejectionObservation] = useState("");
+  const [confirmRemoveDetail, setConfirmRemoveDetail] = useState(false);
 
   const selectedInvoice = data.invoices.find((invoice) => String(invoice.id) === invoiceId);
   const returnableDetails = useMemo(
-    () => selectedInvoice?.detalles.filter((detail) => !detail.producto.granel && detail.cantidadDisponible > 0) ?? [],
+    () => selectedInvoice?.detalles.filter((detail) => detail.cantidadDisponible > 0) ?? [],
     [selectedInvoice],
   );
   const selectedDetail = returnableDetails.find((detail) => String(detail.id) === detailId);
+  const detailContextMenu = useRowContextMenu<typeof selectedDetail>((detail) => detail ? [
+    {
+      label: "Quitar producto de la solicitud",
+      icon: <Trash2 size={14} />,
+      destructive: true,
+      onSelect: () => setConfirmRemoveDetail(true),
+    },
+  ] : []);
 
   async function load() {
     const response = await fetch("/api/devoluciones", { cache: "no-store" });
@@ -112,9 +125,7 @@ export function ReturnsWorkspace() {
     }
   }
 
-  async function processReturn(id: number, action: "APROBAR" | "RECHAZAR") {
-    const observation = action === "RECHAZAR" ? window.prompt("Motivo del rechazo") : null;
-    if (action === "RECHAZAR" && (!observation || observation.trim().length < 2)) return;
+  async function processReturn(id: number, action: "APROBAR" | "RECHAZAR", observation: string | null = null) {
     setError("");
     setSuccess("");
     setSaving(true);
@@ -164,10 +175,31 @@ export function ReturnsWorkspace() {
                 <option value="">Seleccionar producto y lote</option>
                 {returnableDetails.map((detail) => <option key={detail.id} value={detail.id}>{detail.producto.nombre} · {detail.lote ? `Lote ${detail.lote.numeroLote}` : "Sin lote"} · disponibles {detail.cantidadDisponible}</option>)}
               </select>
+              {selectedDetail && (
+                <div
+                  onContextMenu={(event) => detailContextMenu.openContextMenu(event, selectedDetail)}
+                  className="mt-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700"
+                >
+                  <strong>{selectedDetail.producto.nombre}</strong>
+                  <span className="ml-2 text-slate-500">
+                    {selectedDetail.lote ? `Lote ${selectedDetail.lote.numeroLote}` : "Sin lote"} · disponibles {selectedDetail.cantidadDisponible}
+                  </span>
+                  <p className="mt-1 text-[10px] text-slate-500">Clic derecho para quitar este producto de la solicitud.</p>
+                </div>
+              )}
             </label>
             <label className="space-y-1 text-xs font-medium text-slate-600">
               Unidades
-              <input required type="number" min="1" max={selectedDetail?.cantidadDisponible ?? 1} step="1" value={quantity} onChange={(event) => setQuantity(event.target.value)} className="h-10 w-full rounded-xl border border-slate-200 px-3 text-sm" />
+              <input
+                required
+                type="number"
+                min={selectedDetail?.producto.granel ? "0.001" : "1"}
+                max={selectedDetail?.cantidadDisponible ?? 1}
+                step={selectedDetail?.producto.granel ? "0.001" : "1"}
+                value={quantity}
+                onChange={(event) => setQuantity(event.target.value)}
+                className="h-10 w-full rounded-xl border border-slate-200 px-3 text-sm"
+              />
             </label>
             <label className="space-y-1 text-xs font-medium text-slate-600">
               Motivo
@@ -175,7 +207,7 @@ export function ReturnsWorkspace() {
             </label>
             <div className="md:col-span-2">
               <button disabled={saving || !invoiceId || !detailId || !selectedDetail || Number(quantity) > (selectedDetail?.cantidadDisponible ?? 0)} className="h-10 rounded-xl bg-emerald-700 px-5 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50">{saving ? "Procesando…" : "Solicitar devolución"}</button>
-              <p className="mt-2 text-xs text-slate-500">Las devoluciones de productos a granel y facturas SIAT requieren flujos adicionales.</p>
+              <p className="mt-2 text-xs text-slate-500">Los productos a granel permiten cantidades decimales; las facturas SIAT requieren el flujo fiscal correspondiente.</p>
             </div>
           </form>
 
@@ -193,7 +225,7 @@ export function ReturnsWorkspace() {
                     {item.estado === "PENDIENTE" && (
                       <div className="flex gap-2">
                         <button disabled={saving} onClick={() => void processReturn(item.id, "APROBAR")} className="inline-flex h-9 items-center gap-1 rounded-lg bg-emerald-700 px-3 text-xs font-semibold text-white disabled:opacity-50"><Check size={14} />Aprobar y reembolsar</button>
-                        <button disabled={saving} onClick={() => void processReturn(item.id, "RECHAZAR")} className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 disabled:opacity-50"><X size={14} />Rechazar</button>
+                        <button disabled={saving} onClick={() => { setRejectionObservation(""); setRejectionTargetId(item.id); }} className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 disabled:opacity-50"><X size={14} />Rechazar</button>
                       </div>
                     )}
                   </article>
@@ -202,6 +234,50 @@ export function ReturnsWorkspace() {
             )}
           </section>
         </>
+      )}
+      {detailContextMenu.contextMenu}
+      {confirmRemoveDetail && selectedDetail && (
+        <ModalDialog
+          title="Quitar producto"
+          description={`¿Quitar ${selectedDetail.producto.nombre} de esta solicitud de devolución?`}
+          confirmLabel="Quitar"
+          destructive
+          onClose={() => setConfirmRemoveDetail(false)}
+          onConfirm={() => {
+            setDetailId("");
+            setQuantity("1");
+            setConfirmRemoveDetail(false);
+          }}
+        />
+      )}
+      {rejectionTargetId !== null && (
+        <ModalDialog
+          title="Rechazar devolución"
+          description="Indica el motivo del rechazo."
+          confirmLabel={saving ? "Procesando…" : "Rechazar"}
+          destructive
+          busy={saving}
+          confirmDisabled={rejectionObservation.trim().length < 2}
+          onClose={() => setRejectionTargetId(null)}
+          onConfirm={() => {
+            const id = rejectionTargetId;
+            const observation = rejectionObservation.trim();
+            setRejectionTargetId(null);
+            void processReturn(id, "RECHAZAR", observation);
+          }}
+        >
+          <label className="block text-sm font-medium text-slate-700">
+            Motivo
+            <textarea
+              autoFocus
+              maxLength={250}
+              value={rejectionObservation}
+              onChange={(event) => setRejectionObservation(event.target.value)}
+              className="mt-1.5 min-h-24 w-full rounded-xl border border-slate-200 p-3 text-sm"
+              placeholder="Escribe el motivo del rechazo"
+            />
+          </label>
+        </ModalDialog>
       )}
     </div>
   );

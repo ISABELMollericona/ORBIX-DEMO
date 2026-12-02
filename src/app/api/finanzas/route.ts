@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
+import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
 import { createMappedJournalEntry } from "@/lib/accounting";
@@ -23,11 +24,9 @@ export async function GET() {
     return NextResponse.json({ error: access.error }, { status: access.status });
   }
 
-  const memberships = await prisma.sucursalUsuario.findMany({
-    where: { usuarioId: access.userId, sucursal: { estado: 1 } },
-    select: { sucursal: { select: { id: true, nombre: true } } },
-  });
-  const branches = memberships.map(({ sucursal }) => sucursal);
+  const branchAccess = await getBranchAccess(access.userId);
+  if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
+  const branches = branchAccess.branches.map(({ id, nombre }) => ({ id, nombre }));
   const branchIds = branches.map(({ id }) => id);
   if (!branchIds.length) {
     return NextResponse.json({ branches, payables: [], payments: [], receivables: [], collections: [] });
@@ -195,6 +194,8 @@ export async function POST(request: Request) {
   if ("error" in access) {
     return NextResponse.json({ error: access.error }, { status: access.status });
   }
+  const branchAccess = await getBranchAccess(access.userId);
+  if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
 
   let body: unknown;
   try {
@@ -250,16 +251,9 @@ export async function POST(request: Request) {
         });
         if (!purchase || !purchase.sucursalId) throw new PaymentError("La compra vinculada ya no está disponible.", 409);
 
-        const membership = await transaction.sucursalUsuario.findUnique({
-          where: {
-            sucursalId_usuarioId: {
-              sucursalId: purchase.sucursalId,
-              usuarioId: access.userId,
-            },
-          },
-          select: { sucursalId: true },
-        });
-        if (!membership) throw new PaymentError("No tienes acceso a esta sucursal.", 403);
+        if (!branchAccess.branchIds.includes(purchase.sucursalId)) {
+          throw new PaymentError("No tienes acceso a esta sucursal.", 403);
+        }
         const balanceCents = Math.round(Number(account.saldo) * 100);
         if (amountCents > balanceCents) throw new PaymentError("El pago supera el saldo pendiente.", 400);
 

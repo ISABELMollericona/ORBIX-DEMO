@@ -2,23 +2,37 @@ import { NextResponse } from "next/server";
 import { getCurrentUserId } from "@/lib/current-user";
 import { requireAdmin } from "@/lib/require-admin";
 import { prisma } from "@/lib/prisma";
+import { defaultBrandColor, isOrbixBrandColor } from "@/lib/brand-color";
+import { isDatabaseUnavailableError } from "@/lib/database-errors";
 
 const settingKey = "orbix_primary_color";
-const defaultPrimaryColor = "#a3182f";
 const colorPattern = /^#[0-9a-fA-F]{6}$/;
+
+function failureResponse(error: unknown, message: string) {
+  console.error(message, error);
+  const unavailable = isDatabaseUnavailableError(error);
+  return NextResponse.json(
+    {
+      error: unavailable
+        ? "No se pudo conectar con Neon. Inténtalo nuevamente."
+        : message,
+    },
+    { status: unavailable ? 503 : 500 },
+  );
+}
 
 export async function GET() {
   if (!process.env.DATABASE_URL) {
     return NextResponse.json({
-      primaryColor: defaultPrimaryColor,
+      primaryColor: defaultBrandColor,
       canCustomize: false,
     });
   }
 
-  const userId = await getCurrentUserId();
-  if (!userId) return NextResponse.json({ error: "No autorizado." }, { status: 401 });
-
   try {
+    const userId = await getCurrentUserId();
+    if (!userId) return NextResponse.json({ error: "No autorizado." }, { status: 401 });
+
     const user = await prisma.usuario.findFirst({
       where: { id: userId, estado: "ACTIVO", rol: { estado: 1 } },
       select: { rol: { select: { esAdmin: true } } },
@@ -29,29 +43,33 @@ export async function GET() {
       where: { clave: settingKey },
       select: { valor: true },
     });
-    if (setting && !colorPattern.test(setting.valor)) {
-      console.error("El color de marca guardado para ORBIX no es válido.");
-      return NextResponse.json(
-        { error: "El color de marca guardado no es válido." },
-        { status: 500 },
-      );
+    if (setting && (!colorPattern.test(setting.valor) || !isOrbixBrandColor(setting.valor))) {
+      await prisma.configuracion.update({
+        where: { clave: settingKey },
+        data: { valor: defaultBrandColor },
+      });
+      return NextResponse.json({
+        primaryColor: defaultBrandColor,
+        canCustomize: user.rol.esAdmin,
+      });
     }
 
     return NextResponse.json({
-      primaryColor: setting?.valor ?? defaultPrimaryColor,
+      primaryColor: setting?.valor ?? defaultBrandColor,
       canCustomize: user.rol.esAdmin,
     });
   } catch (error) {
-    console.error("No se pudo cargar la apariencia de ORBIX.", error);
-    return NextResponse.json(
-      { error: "No se pudo cargar la apariencia del sistema." },
-      { status: 500 },
-    );
+    return failureResponse(error, "No se pudo cargar la apariencia del sistema.");
   }
 }
 
 export async function PUT(request: Request) {
-  const access = await requireAdmin();
+  let access: Awaited<ReturnType<typeof requireAdmin>>;
+  try {
+    access = await requireAdmin();
+  } catch (error) {
+    return failureResponse(error, "No se pudo verificar el permiso para guardar la apariencia.");
+  }
   if ("error" in access) {
     return NextResponse.json({ error: access.error }, { status: access.status });
   }
@@ -67,10 +85,11 @@ export async function PUT(request: Request) {
     typeof body !== "object" ||
     !("primaryColor" in body) ||
     typeof body.primaryColor !== "string" ||
-    !colorPattern.test(body.primaryColor)
+    !colorPattern.test(body.primaryColor) ||
+    !isOrbixBrandColor(body.primaryColor)
   ) {
     return NextResponse.json(
-      { error: "Selecciona un color hexadecimal válido." },
+      { error: "Selecciona uno de los esquemas de color disponibles." },
       { status: 400 },
     );
   }
@@ -89,10 +108,6 @@ export async function PUT(request: Request) {
     });
     return NextResponse.json({ primaryColor });
   } catch (error) {
-    console.error("No se pudo guardar el color de marca de ORBIX.", error);
-    return NextResponse.json(
-      { error: "No se pudo guardar el color de marca." },
-      { status: 500 },
-    );
+    return failureResponse(error, "No se pudo guardar el color de marca.");
   }
 }

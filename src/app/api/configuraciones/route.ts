@@ -1,31 +1,202 @@
 import { NextResponse } from "next/server";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
 
-const editableKeys = [
-  "razon_social",
-  "nombre_comercial",
-  "nit",
-  "direccion",
-  "telefono",
-  "municipio",
-  "codigo_sucursal",
-  "codigo_punto_venta",
-  "correo_facturacion",
+const settings = {
+  razon_social: { group: "empresa", type: "text", defaultValue: "" },
+  nombre_comercial: { group: "empresa", type: "text", defaultValue: "" },
+  nit: { group: "empresa", type: "text", defaultValue: "" },
+  direccion: { group: "empresa", type: "text", defaultValue: "" },
+  telefono: { group: "empresa", type: "text", defaultValue: "" },
+  municipio: { group: "empresa", type: "text", defaultValue: "" },
+  codigo_sucursal: { group: "empresa", type: "number", defaultValue: "0" },
+  codigo_punto_venta: { group: "empresa", type: "number", defaultValue: "0" },
+  correo_facturacion: { group: "empresa", type: "text", defaultValue: "" },
+  correo_pruebas_habilitado: { group: "facturacion", type: "boolean", defaultValue: "0" },
+  correo_pruebas_destino: { group: "facturacion", type: "text", defaultValue: "" },
+  empresa_logo_path: { group: "empresa", type: "text", defaultValue: "" },
+  invoice_logo_path: { group: "empresa", type: "text", defaultValue: "" },
+  invoice_include_logo: { group: "facturacion", type: "boolean", defaultValue: "1" },
+  invoice_letter_background_path: { group: "facturacion", type: "text", defaultValue: "" },
+  invoice_decimal_places: { group: "facturacion", type: "number", defaultValue: "2" },
+  factura_descuento_por_producto: { group: "facturacion", type: "boolean", defaultValue: "0" },
+  factura_mostrar_precio_compra: { group: "facturacion", type: "boolean", defaultValue: "0" },
+  invoice_product_names_bold: { group: "facturacion", type: "boolean", defaultValue: "0" },
+  factura_buscar_cliente_nombre: { group: "facturacion", type: "boolean", defaultValue: "0" },
+  ventas_catalogo_tabla_resize: { group: "facturacion", type: "boolean", defaultValue: "0" },
+  siat_tipo_cambio: { group: "moneda", type: "number", defaultValue: "1" },
+  moneda_simbolo: { group: "moneda", type: "text", defaultValue: "Bs" },
+  moneda_nombre: { group: "moneda", type: "text", defaultValue: "Bolivianos" },
+  moneda_codigo: { group: "moneda", type: "text", defaultValue: "BOB" },
+  iva_porcentaje: { group: "impuestos", type: "number", defaultValue: "13" },
+  it_porcentaje: { group: "impuestos", type: "number", defaultValue: "3" },
+  mostrar_impuestos_ticket: { group: "impuestos", type: "boolean", defaultValue: "1" },
+  stock_minimo_alerta: { group: "inventario", type: "number", defaultValue: "5" },
+  ui_guardar_resize_columnas: { group: "interfaz", type: "boolean", defaultValue: "1" },
+} as const;
+
+type SettingKey = keyof typeof settings;
+const imageSettingKeys = [
+  "empresa_logo_path",
+  "invoice_logo_path",
+  "invoice_letter_background_path",
 ] as const;
+
+const legacyAliases: Partial<Record<SettingKey, readonly string[]>> = {
+  razon_social: ["empresa_nombre"],
+  nombre_comercial: ["empresa_nombre_negocio"],
+  nit: ["empresa_nit"],
+  direccion: ["empresa_direccion"],
+  telefono: ["empresa_telefono"],
+  municipio: ["empresa_ciudad"],
+  correo_facturacion: ["empresa_email"],
+  codigo_sucursal: ["siat_codigo_sucursal", "empresa_sucursal"],
+  codigo_punto_venta: ["siat_codigo_punto_venta"],
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function isSettingKey(key: string): key is SettingKey {
+  return Object.prototype.hasOwnProperty.call(settings, key);
+}
+
+function isValidValue(key: SettingKey, value: unknown): value is string {
+  if (typeof value !== "string" || value.trim().length > 500) return false;
+  if (
+    (key === "correo_facturacion" || key === "correo_pruebas_destino") &&
+    value.trim() !== "" &&
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim())
+  ) {
+    return false;
+  }
+  if (key === "nit" && value.trim() !== "" && !/^\d+$/.test(value.trim())) return false;
+  const setting = settings[key];
+  if (setting.type === "boolean") return value === "0" || value === "1";
+  if (setting.type !== "number") {
+    if (key === "moneda_codigo") return value === "BOB" || value === "USD";
+    return true;
+  }
+
+  if (value.trim() === "") return false;
+  const number = Number(value);
+  if (!Number.isFinite(number)) return false;
+  if (key === "codigo_sucursal" || key === "codigo_punto_venta" || key === "invoice_decimal_places" || key === "stock_minimo_alerta") {
+    if (!Number.isSafeInteger(number)) return false;
+  }
+  if (key === "codigo_sucursal" || key === "codigo_punto_venta") return number >= 0 && number <= 9999;
+  if (key === "invoice_decimal_places") return number >= 0 && number <= 4;
+  if (key === "siat_tipo_cambio") {
+    return /^\d+(?:\.\d{1,2})?$/.test(value) && number > 0 && number <= 10000;
+  }
+  if (key === "iva_porcentaje" || key === "it_porcentaje") {
+    return /^\d+(?:\.\d{1,2})?$/.test(value) && number >= 0 && number <= 100;
+  }
+  return number >= 0 && number <= 100000;
+}
 
 export async function GET() {
   const access = await requirePermission("configuraciones", "VER");
   if ("error" in access) {
     return NextResponse.json({ error: access.error }, { status: access.status });
   }
-  const rows = await prisma.configuracion.findMany({
-    where: { clave: { in: [...editableKeys] } },
-    orderBy: { clave: "asc" },
-  });
-  const values = Object.fromEntries(editableKeys.map((key) => [key, ""]));
-  for (const row of rows) values[row.clave] = row.valor;
-  return NextResponse.json({ values });
+  try {
+    const keys = [...Object.keys(settings), ...Object.values(legacyAliases).flatMap((aliases) => aliases ?? [])];
+    const [rows, siatConfig, imageRows] = await Promise.all([
+      prisma.configuracion.findMany({
+        where: { clave: { in: keys } },
+        select: { clave: true, valor: true },
+      }),
+      prisma.siatConfig.findFirst({
+        orderBy: { id: "asc" },
+        select: {
+          nit: true,
+          razonSocial: true,
+          nombreEmpresa: true,
+          municipio: true,
+          direccion: true,
+          telefono: true,
+          codigoSucursal: true,
+          codigoPuntoVenta: true,
+        },
+      }),
+      prisma.configuracion.findMany({
+        where: { clave: { in: imageSettingKeys.map((key) => `config-image:${key}`) } },
+        select: { clave: true },
+      }),
+    ]);
+  const storedValues = new Map(rows.map(({ clave, valor }) => [clave, valor]));
+  const values: Record<string, string> = Object.fromEntries(
+    Object.entries(settings).map(([key, setting]) => [key, setting.defaultValue]),
+  );
+  const siatFallback: Partial<Record<SettingKey, string | null>> = {
+    razon_social: siatConfig?.razonSocial ?? siatConfig?.nombreEmpresa,
+    nit: siatConfig?.nit,
+    direccion: siatConfig?.direccion,
+    telefono: siatConfig?.telefono,
+    municipio: siatConfig?.municipio,
+    codigo_sucursal: siatConfig?.codigoSucursal,
+    codigo_punto_venta: siatConfig?.codigoPuntoVenta,
+  };
+  for (const key of Object.keys(settings)) {
+    if (!isSettingKey(key)) continue;
+    if (storedValues.has(key)) {
+      values[key] = storedValues.get(key) ?? "";
+      continue;
+    }
+    const alias = legacyAliases[key]?.find((legacyKey) => storedValues.has(legacyKey));
+    if (alias) {
+      values[key] = storedValues.get(alias) ?? "";
+      continue;
+    }
+    values[key] = siatFallback[key] ?? values[key];
+  }
+  const images = Object.fromEntries(
+    imageSettingKeys.map((key) => [
+      key,
+      imageRows.some((row) => row.clave === `config-image:${key}`),
+    ]),
+  );
+    return NextResponse.json({ values, images });
+  } catch (error) {
+    console.error("No se pudieron cargar las configuraciones.", error);
+    return NextResponse.json(
+      { error: "No se pudieron cargar las configuraciones." },
+      { status: 500 },
+    );
+  }
+}
+
+export async function POST() {
+  const access = await requirePermission("configuraciones", "EDITAR");
+  if ("error" in access) {
+    return NextResponse.json({ error: access.error }, { status: access.status });
+  }
+
+  try {
+    await prisma.$transaction(
+      Object.entries(settings).map(([key, setting]) =>
+        prisma.configuracion.createMany({
+          data: [{
+            clave: key,
+            valor: setting.defaultValue,
+            grupo: setting.group,
+            tipo: setting.type,
+          }],
+          skipDuplicates: true,
+        }),
+      ),
+    );
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    console.error("No se pudieron inicializar las configuraciones.", error);
+    return NextResponse.json(
+      { error: "No se pudieron inicializar las configuraciones." },
+      { status: 500 },
+    );
+  }
 }
 
 export async function PUT(request: Request) {
@@ -33,28 +204,65 @@ export async function PUT(request: Request) {
   if ("error" in access) {
     return NextResponse.json({ error: access.error }, { status: access.status });
   }
+
   let body: unknown;
   try {
     body = await request.json();
   } catch {
-    return NextResponse.json({ error: "Solicitud invalida." }, { status: 400 });
+    return NextResponse.json({ error: "Solicitud JSON inválida." }, { status: 400 });
   }
-  if (!body || typeof body !== "object") {
-    return NextResponse.json({ error: "Solicitud invalida." }, { status: 400 });
+  if (!isRecord(body)) {
+    return NextResponse.json({ error: "Solicitud JSON inválida." }, { status: 400 });
   }
-  const operations = editableKeys.flatMap((key) => {
-    const value = (body as Record<string, unknown>)[key];
-    if (typeof value !== "string") return [];
-    const trimmed = value.trim();
-    if (trimmed.length > 500) return [];
-    return [
-      prisma.configuracion.upsert({
-        where: { clave: key },
-        update: { valor: trimmed },
-        create: { clave: key, valor: trimmed, grupo: "empresa", tipo: "text" },
-      }),
-    ];
-  });
-  await prisma.$transaction(operations);
-  return NextResponse.json({ ok: true });
+
+  const entries = Object.entries(body);
+  if (entries.length === 0 || entries.some(([key]) => !isSettingKey(key))) {
+    return NextResponse.json({ error: "La solicitud contiene configuraciones no reconocidas." }, { status: 400 });
+  }
+  const validEntries: Array<{ key: SettingKey; value: string }> = [];
+  for (const [key, value] of entries) {
+    if (!isSettingKey(key) || !isValidValue(key, value)) {
+      return NextResponse.json({ error: `Revisa el valor de "${key}".` }, { status: 400 });
+    }
+    validEntries.push({ key, value });
+  }
+
+  try {
+    await prisma.$transaction(async (transaction) => {
+      await Promise.all(validEntries.map(({ key, value }) => {
+        const definition = settings[key];
+        return transaction.configuracion.upsert({
+          where: { clave: key },
+          update: { valor: value, grupo: definition.group, tipo: definition.type },
+          create: { clave: key, valor: value, grupo: definition.group, tipo: definition.type },
+        });
+      }));
+
+      const valuesByKey = new Map(validEntries.map(({ key, value }) => [key, value]));
+      const siatCompanyData: Prisma.SiatConfigUpdateManyMutationInput = {};
+      const razonSocial = valuesByKey.get("razon_social")?.trim();
+      const nit = valuesByKey.get("nit")?.trim();
+      const municipio = valuesByKey.get("municipio")?.trim();
+      const direccion = valuesByKey.get("direccion")?.trim();
+      const telefono = valuesByKey.get("telefono")?.trim();
+      if (razonSocial) {
+        siatCompanyData.razonSocial = razonSocial;
+        siatCompanyData.nombreEmpresa = razonSocial;
+      }
+      if (nit) siatCompanyData.nit = nit;
+      if (municipio) siatCompanyData.municipio = municipio;
+      if (direccion) siatCompanyData.direccion = direccion;
+      if (telefono) siatCompanyData.telefono = telefono;
+      if (Object.keys(siatCompanyData).length > 0) {
+        await transaction.siatConfig.updateMany({ data: siatCompanyData });
+      }
+    });
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    console.error("No se pudieron guardar las configuraciones.", error);
+    return NextResponse.json(
+      { error: "No se pudieron guardar las configuraciones." },
+      { status: 500 },
+    );
+  }
 }

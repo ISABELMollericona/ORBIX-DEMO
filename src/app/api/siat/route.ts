@@ -7,7 +7,7 @@ const credentialFields = ["cuis", "cufd", "codigoControl", "codigoSistema"] as c
 type CredentialField = (typeof credentialFields)[number];
 
 export async function GET() {
-  const access = await requirePermission("siat", "VER");
+  const access = await requirePermission(["configuraciones", "siat"], "VER");
   if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
   const [config, homologations] = await Promise.all([
     prisma.siatConfig.findFirst({ orderBy: { id: "asc" } }),
@@ -45,7 +45,7 @@ export async function GET() {
 }
 
 export async function PUT(request: Request) {
-  const access = await requirePermission("siat", "EDITAR");
+  const access = await requirePermission(["configuraciones", "siat"], "EDITAR");
   if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
   let body: unknown;
   try { body = await request.json(); } catch { return NextResponse.json({ error: "Solicitud inválida." }, { status: 400 }); }

@@ -1,317 +1,439 @@
-import { redirect } from "next/navigation";
-import type { ReactNode } from "react";
-import { BarChart3, ReceiptText, ShoppingBag, TrendingUp } from "lucide-react";
-import { prisma } from "@/lib/prisma";
-import { requirePermission } from "@/lib/require-permission";
+"use client";
 
-export const dynamic = "force-dynamic";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { BarChart3, Box, ChevronDown, FileText, ShoppingBag, Truck, Users, X } from "lucide-react";
 
-const money = new Intl.NumberFormat("es-BO", {
-  style: "currency",
-  currency: "BOB",
-});
+type Branch = { id: number; nombre: string };
+type SalesDetail = {
+  id: number;
+  codigo: string | null;
+  nombre: string;
+  presentacion: string | null;
+  marca: string;
+  cantidad: number;
+  precioUnitario: number;
+  totalVenta: number;
+  descuentoPorcentaje: number;
+  descuentoMonto: number;
+  total: number;
+};
+type ReportData = {
+  branches: Branch[];
+  sales: {
+    count: number;
+    total: number;
+    invoices: Array<{
+      id: number;
+      numeroFactura: string | null;
+      fecha: string;
+      nombreCliente: string | null;
+      nitCi: string | null;
+      metodoPago: string;
+      estado: string;
+      montoTotal: number;
+      responsable: string;
+      detalles: SalesDetail[];
+    }>;
+  };
+  purchases: { count: number; total: number; paid: number; balance: number; records: Array<{ id: number; nroFactura: string | null; createdAt: string; razonSocial: string | null; estado: string; totalPagar: number; totalPagado: number; totalSaldo: number }> };
+  inventory: { products: number; units: number; costValue: number; lowStock: number; outOfStock: number; rows: Array<{ id: number; nombre: string; codigo: string | null; units: number; minimum: number; costValue: number; state: string }> };
+  receivables: { count: number; debt: number; paid: number; balance: number; rows: Array<{ id: number; invoice: string; customer: string; date: string; debt: number; paid: number; balance: number; dueDate: string | null; status: string }> };
+  payables: { count: number; debt: number; paid: number; balance: number; rows: Array<{ id: number; purchase: string; supplier: string; date: string; debt: number; paid: number; balance: number; dueDate: string | null; status: string }> };
+};
 
-export default async function ReportsPage() {
-  if (!process.env.DATABASE_URL) {
-    return (
-      <div className="space-y-7">
-        <PageHeader />
-        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900">
-          Conecta PostgreSQL en Neon para consultar ventas y compras reales.
-        </div>
-      </div>
-    );
+const money = new Intl.NumberFormat("es-BO", { style: "currency", currency: "BOB" });
+const quantity = new Intl.NumberFormat("es-BO", { maximumFractionDigits: 2 });
+const moduleOptions = [
+  { id: "ventas", label: "Ventas", icon: BarChart3 },
+  { id: "compras", label: "Compras", icon: ShoppingBag },
+  { id: "inventario", label: "Inventario", icon: Box },
+  { id: "cuentas-cobrar", label: "Cuentas por cobrar", icon: Users },
+  { id: "cuentas-pagar", label: "Cuentas por pagar", icon: Truck },
+] as const;
+
+function getBoliviaDateValue(daysAgo = 0) {
+  const parts = new Intl.DateTimeFormat("en", {
+    timeZone: "America/La_Paz",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+  const value = (type: string) => parts.find((part) => part.type === type)?.value ?? "0";
+  const date = new Date(Date.UTC(Number(value("year")), Number(value("month")) - 1, Number(value("day"))));
+  date.setUTCDate(date.getUTCDate() - daysAgo);
+  return date.toISOString().slice(0, 10);
+}
+
+export default function ReportsCenterPage() {
+  const [data, setData] = useState<ReportData | null>(null);
+  const [active, setActive] = useState("ventas");
+  const [openTabs, setOpenTabs] = useState(["ventas"]);
+  const [activeSalesReport, setActiveSalesReport] = useState<"general" | "detallado" | null>("detallado");
+  const [openSalesReports, setOpenSalesReports] = useState<Array<"general" | "detallado">>(["general", "detallado"]);
+  const [branch, setBranch] = useState("");
+  const [from, setFrom] = useState(() => getBoliviaDateValue(90));
+  const [to, setTo] = useState(() => getBoliviaDateValue());
+  const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    const params = new URLSearchParams();
+    if (branch) params.set("branch", branch);
+    if (from) params.set("from", from);
+    if (to) params.set("to", to);
+    if (search) params.set("search", search);
+    try {
+      const response = await fetch(`/api/reportes?${params.toString()}`, { cache: "no-store" });
+      const result = await response.json() as ReportData & { error?: string };
+      if (!response.ok) throw new Error(result.error || "No se pudo cargar el informe.");
+      setData(result);
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : "No se pudo cargar el informe.");
+    } finally {
+      setLoading(false);
+    }
+  }, [branch, from, to, search]);
+
+  useEffect(() => {
+    const timeout = window.setTimeout(() => { void load(); }, 0);
+    return () => window.clearTimeout(timeout);
+  }, [load]);
+
+  function openTab(id: string) {
+    setActive(id);
+    setOpenTabs((current) => current.includes(id) ? current : [...current, id]);
+    if (id === "ventas") {
+      setOpenSalesReports((current) => current.length ? current : ["general", "detallado"]);
+      setActiveSalesReport((current) => current ?? "detallado");
+    }
+    setMenuOpen(false);
   }
 
-  const access = await requirePermission("reportes", "VER");
-  if ("error" in access) {
-    if (access.status === 401) redirect("/login");
-    return (
-      <div role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-800">
-        {access.error}
-      </div>
-    );
+  function closeSalesReport(id: "general" | "detallado") {
+    const remaining = openSalesReports.filter((report) => report !== id);
+    setOpenSalesReports(remaining);
+    if (activeSalesReport === id) setActiveSalesReport(remaining[0] ?? null);
   }
-  const { userId } = access;
-  const user = await prisma.usuario.findFirst({
-    where: { id: userId, estado: "ACTIVO" },
-    select: { id: true },
-  });
-  if (!user) redirect("/login");
 
-  const memberships = await prisma.sucursalUsuario.findMany({
-    where: { usuarioId: userId, sucursal: { estado: 1 } },
-    select: { sucursalId: true },
-  });
-  const branchIds = memberships.map(({ sucursalId }) => sucursalId);
-  const startOfMonth = new Date();
-  startOfMonth.setDate(1);
-  startOfMonth.setHours(0, 0, 0, 0);
-  const startOfPreviousMonth = new Date(startOfMonth);
-  startOfPreviousMonth.setMonth(startOfPreviousMonth.getMonth() - 1);
-
-  const salesWhere = {
-    sucursalId: { in: branchIds },
-    fecha: { gte: startOfMonth },
-    estado: { not: "ANULADA" },
-  };
-  const [sales, purchases, previousSales, previousPurchases, topSelling, salesByPayment, salesByBranch, branches] = await Promise.all([
-    prisma.factura.aggregate({
-      where: salesWhere,
-      _sum: { montoTotal: true },
-      _count: { _all: true },
-    }),
-    prisma.compra.aggregate({
-      where: { sucursalId: { in: branchIds }, createdAt: { gte: startOfMonth }, estado: "ACTIVA" },
-      _sum: { totalPagar: true },
-      _count: { _all: true },
-    }),
-    prisma.factura.aggregate({
-      where: {
-        sucursalId: { in: branchIds },
-        fecha: { gte: startOfPreviousMonth, lt: startOfMonth },
-        estado: { not: "ANULADA" },
-      },
-      _sum: { montoTotal: true },
-      _count: { _all: true },
-    }),
-    prisma.compra.aggregate({
-      where: {
-        sucursalId: { in: branchIds },
-        createdAt: { gte: startOfPreviousMonth, lt: startOfMonth },
-        estado: "ACTIVA",
-      },
-      _sum: { totalPagar: true },
-      _count: { _all: true },
-    }),
-    prisma.detalleFactura.groupBy({
-      by: ["idProducto"],
-      where: {
-        factura: salesWhere,
-      },
-      _sum: { cantidad: true, subtotal: true },
-      orderBy: { _sum: { subtotal: "desc" } },
-      take: 10,
-    }),
-    prisma.factura.groupBy({
-      by: ["metodoPago"],
-      where: salesWhere,
-      _sum: { montoTotal: true },
-      _count: { _all: true },
-      orderBy: { _sum: { montoTotal: "desc" } },
-    }),
-    prisma.factura.groupBy({
-      by: ["sucursalId"],
-      where: salesWhere,
-      _sum: { montoTotal: true },
-      _count: { _all: true },
-      orderBy: { _sum: { montoTotal: "desc" } },
-    }),
-    prisma.sucursal.findMany({
-      where: { id: { in: branchIds } },
-      select: { id: true, nombre: true },
-    }),
-  ]);
-
-  const productIds = topSelling.map(({ idProducto }) => idProducto);
-  const productNames = productIds.length
-    ? await prisma.producto.findMany({
-        where: { id: { in: productIds } },
-        select: { id: true, nombre: true },
-      })
-    : [];
-  const nameById = new Map(productNames.map((product) => [product.id, product.nombre]));
-  const branchNameById = new Map(branches.map((branch) => [branch.id, branch.nombre]));
-  const paymentNames: Record<string, string> = {
-    EFECTIVO: "Efectivo",
-    TARJETA: "Tarjeta",
-    TRANSFERENCIA: "Transferencia",
-    DEPOSITO: "Depósito",
-    MIXTO: "Pago mixto",
-    CREDITO: "Crédito",
-  };
-
-  const cards = [
-    {
-      label: "Ventas del mes",
-      value: money.format(Number(sales._sum.montoTotal ?? 0)),
-      detail: `${sales._count._all} comprobantes`,
-      icon: TrendingUp,
-    },
-    {
-      label: "Compras del mes",
-      value: money.format(Number(purchases._sum.totalPagar ?? 0)),
-      detail: `${purchases._count._all} recepciones`,
-      icon: ShoppingBag,
-    },
-    {
-      label: "Margen bruto estimado",
-      value: money.format(
-        Number(sales._sum.montoTotal ?? 0) - Number(purchases._sum.totalPagar ?? 0),
-      ),
-      detail: "Ventas menos compras del mes",
-      icon: TrendingUp,
-    },
-    {
-      label: "Comparación con mes anterior",
-      value: money.format(
-        Number(sales._sum.montoTotal ?? 0) - Number(previousSales._sum.montoTotal ?? 0),
-      ),
-      detail: `Mes anterior: ${money.format(Number(previousSales._sum.montoTotal ?? 0))} ventas · ${money.format(Number(previousPurchases._sum.totalPagar ?? 0))} compras`,
-      icon: BarChart3,
-    },
-  ];
+  function exportCsv() {
+    if (!data) return;
+    let headers: string[] = [];
+    let rows: Array<Array<string | number>> = [];
+    if (active === "ventas") {
+      if (activeSalesReport === "detallado") {
+        headers = ["ID", "Fecha factura", "NIT", "Código", "Nombre comercial", "Presentación", "Marca", "Cantidad", "Precio venta", "Total venta", "Descuento %", "Descuento monto", "Total", "Responsable ventas"];
+        rows = data.sales.invoices.flatMap((invoice) => invoice.detalles.map((detail) => [
+          invoice.id,
+          invoice.fecha.slice(0, 10),
+          invoice.nitCi ?? "",
+          detail.codigo ?? "",
+          detail.nombre,
+          detail.presentacion ?? "",
+          detail.marca,
+          detail.cantidad,
+          detail.precioUnitario,
+          detail.totalVenta,
+          detail.descuentoPorcentaje,
+          detail.descuentoMonto,
+          detail.total,
+          invoice.responsable,
+        ]));
+      } else {
+        headers = ["Factura", "Fecha", "Cliente", "NIT", "Método", "Estado", "Total", "Responsable"];
+        rows = data.sales.invoices.map((row) => [
+          row.numeroFactura ?? String(row.id),
+          row.fecha.slice(0, 10),
+          row.nombreCliente ?? "Cliente general",
+          row.nitCi ?? "",
+          row.metodoPago,
+          row.estado,
+          row.montoTotal,
+          row.responsable,
+        ]);
+      }
+    } else if (active === "compras") {
+      headers = ["Compra", "Fecha", "Proveedor", "Estado", "Total", "Pagado", "Saldo"];
+      rows = data.purchases.records.map((row) => [row.nroFactura ?? String(row.id), row.createdAt.slice(0, 10), row.razonSocial ?? "Proveedor no disponible", row.estado, row.totalPagar, row.totalPagado, row.totalSaldo]);
+    } else if (active === "inventario") {
+      headers = ["Producto", "Código", "Existencia", "Mínimo", "Valor costo", "Estado"];
+      rows = data.inventory.rows.map((row) => [row.nombre, row.codigo ?? "", row.units, row.minimum, row.costValue, row.state]);
+    } else if (active === "cuentas-cobrar") {
+      headers = ["Factura", "Cliente", "Fecha", "Deuda", "Pagado", "Saldo", "Estado"];
+      rows = data.receivables.rows.map((row) => [row.invoice, row.customer, row.date.slice(0, 10), row.debt, row.paid, row.balance, row.status]);
+    } else {
+      headers = ["Compra", "Proveedor", "Fecha", "Deuda", "Pagado", "Saldo", "Estado"];
+      rows = data.payables.rows.map((row) => [row.purchase, row.supplier, row.date.slice(0, 10), row.debt, row.paid, row.balance, row.status]);
+    }
+    const escape = (value: string | number) => `"${String(value).replaceAll('"', '""')}"`;
+    const csv = "\uFEFF" + [headers, ...rows].map((row) => row.map(escape).join(",")).join("\n");
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = active === "ventas"
+      ? `orbix-ventas-${activeSalesReport ?? "informe"}.csv`
+      : `orbix-${active}.csv`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
 
   return (
-    <div className="space-y-7">
-      <PageHeader />
-      <section className="grid gap-4 sm:grid-cols-2">
-        {cards.map(({ label, value, detail, icon: Icon }) => (
-          <article key={label} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <div className="flex items-center justify-between">
-              <span className="text-sm font-medium text-slate-500">{label}</span>
-              <span className="grid size-9 place-items-center rounded-lg bg-emerald-50 text-emerald-700">
-                <Icon size={17} />
-              </span>
+    <div className="flex min-h-[calc(100vh-180px)] flex-col overflow-hidden rounded-lg border border-slate-300 bg-white shadow-sm">
+      <header className="flex items-center gap-2 bg-[var(--orbix-brand)] px-4 py-2.5 text-white">
+        <FileText size={18} />
+        <h1 className="text-sm font-semibold uppercase">{active === "ventas" ? "Reporte de ventas" : "Informes y reportes"}</h1>
+      </header>
+      <div className="flex items-end border-b border-slate-300 bg-slate-100 px-2 pt-1">
+        <div className="relative">
+          <button type="button" onClick={() => setMenuOpen((value) => !value)} className="flex h-9 items-center gap-2 rounded-t-md border border-b-0 border-slate-300 bg-white px-3 text-sm font-medium text-slate-700">
+            {moduleOptions.find((option) => option.id === active)?.label ?? "Reportes"} <ChevronDown size={14} />
+          </button>
+          {menuOpen && (
+            <div className="absolute left-0 top-full z-20 min-w-56 rounded-b-md border border-slate-300 bg-white py-1 shadow-lg">
+              {moduleOptions.map(({ id, label, icon: Icon }) => (
+                <button key={id} type="button" onClick={() => openTab(id)} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50">
+                  <Icon size={15} /> {label}
+                </button>
+              ))}
             </div>
-            <p className="mt-4 text-2xl font-bold tracking-tight text-slate-950">{value}</p>
-            <p className="mt-1 text-xs text-slate-500">{detail}</p>
-          </article>
-        ))}
-      </section>
-
-      <section className="grid gap-5 lg:grid-cols-2">
-        <BreakdownPanel
-          title="Ventas por forma de pago"
-          description="Comprobantes no anulados del mes"
-          emptyText="No hay ventas registradas en este período."
-          hasData={salesByPayment.length > 0}
-        >
-          {salesByPayment.map((row) => (
-            <BreakdownRow
-              key={row.metodoPago}
-              label={paymentNames[row.metodoPago] ?? row.metodoPago}
-              count={row._count._all}
-              amount={Number(row._sum.montoTotal ?? 0)}
-              total={Number(sales._sum.montoTotal ?? 0)}
-            />
-          ))}
-        </BreakdownPanel>
-        <BreakdownPanel
-          title="Ventas por sucursal"
-          description="Solo sucursales asignadas a tu usuario"
-          emptyText="No hay ventas registradas en tus sucursales."
-          hasData={salesByBranch.length > 0}
-        >
-          {salesByBranch.map((row) => (
-            <BreakdownRow
-              key={row.sucursalId ?? "sin-sucursal"}
-              label={row.sucursalId === null ? "Sin sucursal" : branchNameById.get(row.sucursalId) ?? `Sucursal #${row.sucursalId}`}
-              count={row._count._all}
-              amount={Number(row._sum.montoTotal ?? 0)}
-              total={Number(sales._sum.montoTotal ?? 0)}
-            />
-          ))}
-        </BreakdownPanel>
-      </section>
-
-      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-4">
-          <BarChart3 size={17} className="text-emerald-700" />
-          <div>
-            <h2 className="font-semibold text-slate-900">Productos con más ventas</h2>
-            <p className="mt-0.5 text-xs text-slate-500">Desde el inicio del mes · tus sucursales</p>
-          </div>
+          )}
         </div>
-        {topSelling.length === 0 ? (
-          <p className="px-5 py-10 text-center text-sm text-slate-500">Todavía no hay ventas para este período.</p>
-        ) : (
-          <div className="divide-y divide-slate-100">
-            {topSelling.map((line, index) => (
-              <div key={line.idProducto} className="flex items-center gap-4 px-5 py-3.5">
-                <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-slate-100 text-xs font-semibold text-slate-500">
-                  {index + 1}
-                </span>
-                <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-800">
-                  {nameById.get(line.idProducto) ?? `Producto #${line.idProducto}`}
-                </span>
-                <span className="hidden items-center gap-1 text-xs text-slate-500 sm:inline-flex">
-                  <ReceiptText size={13} />
-                  {Number(line._sum.cantidad ?? 0).toLocaleString("es-BO")} unidades
-                </span>
-                <span className="text-sm font-semibold tabular-nums text-slate-900">
-                  {money.format(Number(line._sum.subtotal ?? 0))}
-                </span>
-              </div>
-            ))}
+        <div className="ml-1 flex max-w-full overflow-x-auto">
+          {active === "ventas"
+            ? openSalesReports.map((report) => (
+                <div key={report} className={`flex h-9 shrink-0 items-center border border-b-0 ${activeSalesReport === report ? "border-slate-300 bg-white" : "border-transparent bg-slate-100"}`}>
+                  <button
+                    type="button"
+                    aria-current={activeSalesReport === report ? "page" : undefined}
+                    onClick={() => setActiveSalesReport(report)}
+                    className={`h-full whitespace-nowrap px-3 text-[11px] font-semibold uppercase ${activeSalesReport === report ? "text-slate-900" : "text-slate-500 hover:text-slate-800"}`}
+                  >
+                    Informe {report}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Cerrar informe ${report}`}
+                    onClick={() => closeSalesReport(report)}
+                    className="mr-1 rounded p-0.5 text-rose-600 hover:bg-rose-50"
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+              ))
+            : openTabs.map((tab) => {
+                const option = moduleOptions.find((item) => item.id === tab);
+                return (
+                  <button key={tab} type="button" onClick={() => setActive(tab)} className={`h-9 whitespace-nowrap border border-b-0 px-3 text-xs font-medium ${active === tab ? "border-slate-300 bg-white text-slate-900" : "border-transparent bg-slate-100 text-slate-500"}`}>
+                    {option?.label}
+                  </button>
+                );
+              })}
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-end gap-3 border-b border-slate-200 bg-white px-3 py-2.5">
+        <Filter label="Sucursal">
+          <select value={branch} onChange={(event) => setBranch(event.target.value)} className="h-8 min-w-44 rounded border border-slate-300 px-2 text-sm">
+            <option value="">Todas las sucursales</option>
+            {data?.branches.map((item) => <option key={item.id} value={item.id}>{item.nombre}</option>)}
+          </select>
+        </Filter>
+        <Filter label="Fecha inicial"><input type="date" value={from} onChange={(event) => setFrom(event.target.value)} className="h-8 rounded border border-slate-300 px-2 text-sm" /></Filter>
+        <Filter label="Fecha final"><input type="date" value={to} onChange={(event) => setTo(event.target.value)} className="h-8 rounded border border-slate-300 px-2 text-sm" /></Filter>
+        <Filter label="Buscar">
+          <div className="flex gap-1">
+            <input value={search} onChange={(event) => setSearch(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void load(); }} placeholder={active === "ventas" ? "Factura/Cliente..." : "Producto, factura, cliente..."} className="h-8 w-52 rounded border border-slate-300 px-2 text-sm" />
+            <button type="button" onClick={() => void load()} className="h-8 rounded bg-slate-700 px-3 text-xs font-semibold text-white">Buscar</button>
           </div>
+        </Filter>
+        <button type="button" onClick={exportCsv} disabled={!data || (active === "ventas" && !activeSalesReport)} className="ml-auto h-8 rounded border border-slate-300 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Exportar CSV</button>
+      </div>
+
+      <main className="min-h-0 flex-1 overflow-auto bg-slate-50 p-3">
+        {error && <p role="alert" className="mb-3 rounded border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</p>}
+        {loading ? (
+          <p className="rounded border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">Calculando informe…</p>
+        ) : data && (
+          <>
+            {active === "ventas" && activeSalesReport && <SalesReport data={data.sales} view={activeSalesReport} />}
+            {active === "ventas" && !activeSalesReport && (
+              <p className="rounded border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
+                Selecciona “Ventas” en el menú para volver a abrir sus informes.
+              </p>
+            )}
+            {active === "compras" && <PurchasesReport data={data.purchases} />}
+            {active === "inventario" && <InventoryReport data={data.inventory} />}
+            {active === "cuentas-cobrar" && <ReceivablesReport data={data.receivables} />}
+            {active === "cuentas-pagar" && <PayablesReport data={data.payables} />}
+          </>
         )}
-      </section>
+      </main>
     </div>
   );
 }
 
-function BreakdownPanel({
-  title,
-  description,
-  emptyText,
-  hasData,
-  children,
-}: {
-  title: string;
-  description: string;
-  emptyText: string;
-  hasData: boolean;
-  children: ReactNode;
-}) {
+function Filter({ label, children }: { label: string; children: ReactNode }) {
+  return <label className="flex flex-col gap-1 text-xs font-medium text-slate-600">{label}{children}</label>;
+}
+
+function Metrics({ items }: { items: Array<{ label: string; value: string; danger?: boolean }> }) {
   return (
-    <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-      <header className="border-b border-slate-100 px-5 py-4">
-        <h2 className="font-semibold text-slate-900">{title}</h2>
-        <p className="mt-1 text-xs text-slate-500">{description}</p>
-      </header>
-      {hasData ? (
-        <div className="divide-y divide-slate-100">{children}</div>
-      ) : (
-        <p className="px-5 py-8 text-center text-sm text-slate-500">{emptyText}</p>
-      )}
+    <section className="mb-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+      {items.map((item) => (
+        <article key={item.label} className="rounded-lg border border-slate-200 bg-white p-3 shadow-sm">
+          <p className="text-xs text-slate-500">{item.label}</p>
+          <p className={`mt-1 text-xl font-bold ${item.danger ? "text-rose-700" : "text-slate-950"}`}>{item.value}</p>
+        </article>
+      ))}
     </section>
   );
 }
 
-function BreakdownRow({
-  label,
-  count,
-  amount,
-  total,
-}: {
-  label: string;
-  count: number;
-  amount: number;
-  total: number;
-}) {
-  const share = total > 0 ? (amount / total) * 100 : 0;
+function Table({ headers, rows, empty, dense = false }: { headers: string[]; rows: ReactNode[]; empty: string; dense?: boolean }) {
   return (
-    <div className="flex items-center gap-3 px-5 py-3.5">
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-medium text-slate-800">{label}</p>
-        <p className="mt-1 text-xs text-slate-500">{count} comprobantes · {share.toFixed(1)}%</p>
+    <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
+      <div className="overflow-x-auto">
+        <table className={`w-full text-left ${dense ? "min-w-[1550px] text-[10px]" : "min-w-[760px] text-sm"}`}>
+          <thead className={dense ? "bg-[var(--orbix-brand)] text-[9px] uppercase tracking-wide text-white" : "bg-slate-100 text-xs uppercase text-slate-600"}>
+            <tr>{headers.map((header) => <th key={header} className={`${dense ? "px-1.5 py-2" : "px-3 py-2.5"} font-semibold`}>{header}</th>)}</tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">{rows}</tbody>
+        </table>
       </div>
-      <span className="text-sm font-semibold tabular-nums text-slate-900">{money.format(amount)}</span>
+      {rows.length === 0 && <p className="py-10 text-center text-sm text-slate-500">{empty}</p>}
     </div>
   );
 }
 
-function PageHeader() {
+function SalesReport({ data, view }: { data: ReportData["sales"]; view: "general" | "detallado" }) {
+  if (view === "detallado") {
+    return (
+      <Table
+        dense
+        headers={["ID", "Fecha factura", "NIT", "Código", "Nombre comercial", "Presentación", "Marca", "Cantidad", "P. venta", "Total venta", "Desc. %", "Desc. monto", "Total", "Responsable ventas"]}
+        empty="No hay detalle de ventas en el período seleccionado."
+        rows={data.invoices.flatMap((invoice) => invoice.detalles.map((detail) => (
+          <tr key={`${invoice.id}-${detail.id}`} className="hover:bg-slate-50">
+            <td className="whitespace-nowrap px-1.5 py-2">{invoice.id}</td>
+            <td className="whitespace-nowrap px-1.5 py-2">{invoice.fecha.slice(0, 10)}</td>
+            <td className="whitespace-nowrap px-1.5 py-2">{invoice.nitCi ?? "—"}</td>
+            <td className="whitespace-nowrap px-1.5 py-2">{detail.codigo ?? "—"}</td>
+            <td className="max-w-56 truncate px-1.5 py-2 font-medium text-slate-800" title={detail.nombre}>{detail.nombre}</td>
+            <td className="max-w-36 truncate px-1.5 py-2" title={detail.presentacion ?? ""}>{detail.presentacion ?? "—"}</td>
+            <td className="max-w-28 truncate px-1.5 py-2" title={detail.marca}>{detail.marca || "—"}</td>
+            <td className="whitespace-nowrap px-1.5 py-2 text-right tabular-nums">{quantity.format(detail.cantidad)}</td>
+            <td className="whitespace-nowrap px-1.5 py-2 text-right tabular-nums">{money.format(detail.precioUnitario)}</td>
+            <td className="whitespace-nowrap px-1.5 py-2 text-right tabular-nums">{money.format(detail.totalVenta)}</td>
+            <td className="whitespace-nowrap px-1.5 py-2 text-right tabular-nums">{detail.descuentoPorcentaje.toFixed(2)}</td>
+            <td className="whitespace-nowrap px-1.5 py-2 text-right tabular-nums">{money.format(detail.descuentoMonto)}</td>
+            <td className="whitespace-nowrap px-1.5 py-2 text-right font-semibold tabular-nums">{money.format(detail.total)}</td>
+            <td className="whitespace-nowrap px-1.5 py-2">{invoice.responsable}</td>
+          </tr>
+        )))}
+      />
+    );
+  }
+
   return (
-    <header>
-      <p className="text-sm font-semibold uppercase tracking-[0.16em] text-emerald-700">
-        Análisis comercial
-      </p>
-      <h1 className="mt-2 text-3xl font-semibold tracking-tight text-slate-950">Reportes</h1>
-      <p className="mt-2 text-sm text-slate-500">
-        Actividad mensual y productos con más ventas en las sucursales asignadas.
-      </p>
-    </header>
+    <>
+      <Metrics items={[
+        { label: "Ventas registradas", value: quantity.format(data.count) },
+        { label: "Total vendido", value: money.format(data.total) },
+      ]} />
+      <Table
+        headers={["Factura", "Fecha", "NIT", "Cliente", "Método", "Total", "Estado", "Responsable"]}
+        empty="No hay ventas en el período."
+        rows={data.invoices.map((row) => (
+          <tr key={row.id}>
+            <td className="px-3 py-3 font-medium">#{row.numeroFactura ?? row.id}</td>
+            <td className="px-3 py-3">{row.fecha.slice(0, 10)}</td>
+            <td className="px-3 py-3">{row.nitCi ?? "—"}</td>
+            <td className="px-3 py-3">{row.nombreCliente ?? "Cliente general"}</td>
+            <td className="px-3 py-3">{row.metodoPago}</td>
+            <td className="px-3 py-3 text-right font-semibold">{money.format(row.montoTotal)}</td>
+            <td className="px-3 py-3">{row.estado}</td>
+            <td className="px-3 py-3">{row.responsable}</td>
+          </tr>
+        ))}
+      />
+    </>
+  );
+}
+
+function PurchasesReport({ data }: { data: ReportData["purchases"] }) {
+  return (
+    <>
+      <Metrics items={[{ label: "Compras", value: quantity.format(data.count) }, { label: "Total comprado", value: money.format(data.total) }, { label: "Pagado", value: money.format(data.paid) }, { label: "Saldo", value: money.format(data.balance), danger: data.balance > 0 }]} />
+      <Table headers={["Compra", "Fecha", "Proveedor", "Estado", "Total", "Pagado", "Saldo"]} empty="No hay compras en el período." rows={data.records.map((row) => (
+        <tr key={row.id}>
+          <td className="px-3 py-3 font-medium">#{row.nroFactura ?? row.id}</td>
+          <td className="px-3 py-3">{row.createdAt.slice(0, 10)}</td>
+          <td className="px-3 py-3">{row.razonSocial ?? "Proveedor no disponible"}</td>
+          <td className="px-3 py-3">{row.estado}</td>
+          <td className="px-3 py-3 text-right">{money.format(row.totalPagar)}</td>
+          <td className="px-3 py-3 text-right">{money.format(row.totalPagado)}</td>
+          <td className="px-3 py-3 text-right font-semibold">{money.format(row.totalSaldo)}</td>
+        </tr>
+      ))} />
+    </>
+  );
+}
+
+function InventoryReport({ data }: { data: ReportData["inventory"] }) {
+  return (
+    <>
+      <Metrics items={[{ label: "Productos", value: quantity.format(data.products) }, { label: "Unidades", value: quantity.format(data.units) }, { label: "Valor a costo", value: money.format(data.costValue) }, { label: "Sin stock", value: quantity.format(data.outOfStock), danger: data.outOfStock > 0 }]} />
+      <Table headers={["Producto", "Código", "Existencia", "Mínimo", "Valor costo", "Estado"]} empty="No hay productos con control de inventario." rows={data.rows.map((row) => (
+        <tr key={row.id}>
+          <td className="px-3 py-3 font-medium">{row.nombre}</td>
+          <td className="px-3 py-3">{row.codigo ?? "Sin código"}</td>
+          <td className="px-3 py-3 text-right">{quantity.format(row.units)}</td>
+          <td className="px-3 py-3 text-right">{quantity.format(row.minimum)}</td>
+          <td className="px-3 py-3 text-right">{money.format(row.costValue)}</td>
+          <td className="px-3 py-3">{row.state === "SIN_STOCK" ? "Sin stock" : row.state === "BAJO" ? "Stock bajo" : "Normal"}</td>
+        </tr>
+      ))} />
+    </>
+  );
+}
+
+function ReceivablesReport({ data }: { data: ReportData["receivables"] }) {
+  return (
+    <>
+      <Metrics items={[{ label: "Cuentas", value: quantity.format(data.count) }, { label: "Deuda", value: money.format(data.debt) }, { label: "Pagado", value: money.format(data.paid) }, { label: "Saldo pendiente", value: money.format(data.balance), danger: data.balance > 0 }]} />
+      <Table headers={["Factura", "Cliente", "Fecha", "Deuda", "Pagado", "Saldo", "Estado"]} empty="No hay cuentas por cobrar pendientes." rows={data.rows.map((row) => (
+        <tr key={row.id}>
+          <td className="px-3 py-3 font-medium">{row.invoice}</td>
+          <td className="px-3 py-3">{row.customer}</td>
+          <td className="px-3 py-3">{row.date.slice(0, 10)}</td>
+          <td className="px-3 py-3 text-right">{money.format(row.debt)}</td>
+          <td className="px-3 py-3 text-right">{money.format(row.paid)}</td>
+          <td className="px-3 py-3 text-right font-semibold">{money.format(row.balance)}</td>
+          <td className="px-3 py-3">{row.status}</td>
+        </tr>
+      ))} />
+    </>
+  );
+}
+
+function PayablesReport({ data }: { data: ReportData["payables"] }) {
+  return (
+    <>
+      <Metrics items={[{ label: "Cuentas", value: quantity.format(data.count) }, { label: "Deuda", value: money.format(data.debt) }, { label: "Pagado", value: money.format(data.paid) }, { label: "Saldo pendiente", value: money.format(data.balance), danger: data.balance > 0 }]} />
+      <Table headers={["Compra", "Proveedor", "Fecha", "Deuda", "Pagado", "Saldo", "Estado"]} empty="No hay cuentas por pagar pendientes." rows={data.rows.map((row) => (
+        <tr key={row.id}>
+          <td className="px-3 py-3 font-medium">{row.purchase}</td>
+          <td className="px-3 py-3">{row.supplier}</td>
+          <td className="px-3 py-3">{row.date.slice(0, 10)}</td>
+          <td className="px-3 py-3 text-right">{money.format(row.debt)}</td>
+          <td className="px-3 py-3 text-right">{money.format(row.paid)}</td>
+          <td className="px-3 py-3 text-right font-semibold">{money.format(row.balance)}</td>
+          <td className="px-3 py-3">{row.status}</td>
+        </tr>
+      ))} />
+    </>
   );
 }

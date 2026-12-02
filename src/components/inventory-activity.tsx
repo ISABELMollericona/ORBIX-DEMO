@@ -2,7 +2,11 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Activity, ArrowDownToLine, ArrowUpFromLine, Boxes } from "lucide-react";
+import { Activity, ArrowDownToLine, ArrowUpFromLine, Boxes, Eye, Pencil } from "lucide-react";
+import { ModuleToolbar } from "@/components/module-toolbar";
+import { ProductDetailsDialog, type ProductDetailField } from "@/components/product-details-dialog";
+import { ProductEditDialogLauncher } from "@/components/product-edit-dialog-launcher";
+import { useRowContextMenu } from "@/components/row-context-menu";
 
 type ActivityMode = "alerts" | "incomes" | "outflows";
 type Branch = { id: number; nombre: string };
@@ -38,7 +42,12 @@ type Movement = {
   stockAnterior: number | null;
   stockPosterior: number | null;
   createdAt: string;
-  producto: { nombre: string };
+  producto: { id: number; nombre: string };
+};
+type ProductContextTarget = {
+  id: number;
+  name: string;
+  fields: ProductDetailField[];
 };
 type InventoryResponse = {
   error?: string;
@@ -126,6 +135,23 @@ export function InventoryActivity({ mode }: { mode: ActivityMode }) {
   const [alertTab, setAlertTab] = useState<"stock" | "expiry">("stock");
   const [expiryPeriod, setExpiryPeriod] = useState(7);
   const [refreshVersion, setRefreshVersion] = useState(0);
+  const [panelVisible, setPanelVisible] = useState(true);
+  const [filtersCollapsed, setFiltersCollapsed] = useState(false);
+  const [detailsTarget, setDetailsTarget] = useState<ProductContextTarget | null>(null);
+  const [editingProductId, setEditingProductId] = useState<number | null>(null);
+  const inventoryContextMenu = useRowContextMenu<ProductContextTarget>((target) => [
+    {
+      label: "Editar producto",
+      icon: <Pencil size={14} />,
+      onSelect: () => setEditingProductId(target.id),
+    },
+    {
+      label: "Ver detalles",
+      icon: <Eye size={14} />,
+      onSelect: () => setDetailsTarget(target),
+    },
+  ]);
+  const [productPanelSearch, setProductPanelSearch] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -184,6 +210,10 @@ export function InventoryActivity({ mode }: { mode: ActivityMode }) {
   }, [branchId, config.movementType, expiryPeriod, mode, refreshVersion]);
 
   const lowStock = products.filter((product) => product.disponible <= product.minimo);
+  const panelProducts = products.filter((product) =>
+    `${product.nombre} ${product.codigo ?? ""} ${product.codigoBarras ?? ""}`
+      .toLocaleLowerCase("es").includes(productPanelSearch.trim().toLocaleLowerCase("es")),
+  );
   const today = getBoliviaDateValue(new Date());
   const periodLimit = new Date(Date.parse(`${today}T00:00:00Z`) + expiryPeriod * 86_400_000)
     .toISOString()
@@ -212,21 +242,42 @@ export function InventoryActivity({ mode }: { mode: ActivityMode }) {
           <h1 className="mt-2 text-3xl font-semibold tracking-tight text-slate-950">{config.title}</h1>
           <p className="mt-2 text-sm text-slate-500">{config.description}</p>
         </div>
-        {branches.length > 0 && (
-          <label className="min-w-56">
-            <span className="mb-1.5 block text-xs font-medium text-slate-600">Sucursal</span>
-            <select
-              value={branchId}
-              onChange={(event) => {
-                setLoading(true);
-                setBranchId(event.target.value);
-              }}
-              className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800"
-            >
-              {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.nombre}</option>)}
-            </select>
-          </label>
-        )}
+        <div className="flex flex-wrap items-end justify-end gap-3">
+          {!filtersCollapsed && branches.length > 0 && (
+            <label className="min-w-56">
+              <span className="mb-1.5 block text-xs font-medium text-slate-600">Sucursal</span>
+              <select
+                value={branchId}
+                onChange={(event) => {
+                  setLoading(true);
+                  setBranchId(event.target.value);
+                }}
+                className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800"
+              >
+                {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.nombre}</option>)}
+              </select>
+            </label>
+          )}
+          {mode !== "alerts" && (
+            <ModuleToolbar
+              links={[
+                { label: "Existencias", href: "/inventario" },
+                { label: "Ingresos", href: "/inventario/ingresos" },
+                { label: "Salidas", href: "/inventario/salidas" },
+                { label: "Informes / Kardex", href: "/inventario/reportes" },
+                { label: "Compras", href: "/compras" },
+                { label: "Pedidos", href: "/compras/pedidos" },
+                { label: "Proveedores", href: "/proveedores" },
+                { label: "Productos", href: "/productos" },
+              ]}
+              panelVisible={panelVisible}
+              onTogglePanel={() => setPanelVisible((visible) => !visible)}
+              collapsed={filtersCollapsed}
+              onToggleCollapse={() => setFiltersCollapsed((collapsed) => !collapsed)}
+              collapseLabel="filtros de inventario"
+            />
+          )}
+        </div>
       </header>
 
       {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</p>}
@@ -274,7 +325,20 @@ export function InventoryActivity({ mode }: { mode: ActivityMode }) {
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {lowStock.map((product) => (
-                        <tr key={product.id}>
+                        <tr
+                          key={product.id}
+                          onContextMenu={(event) => inventoryContextMenu.openContextMenu(event, {
+                            id: product.id,
+                            name: product.nombre,
+                            fields: [
+                              { label: "Código", value: product.codigo ?? "—" },
+                              { label: "Código de barras", value: product.codigoBarras ?? "—" },
+                              { label: "Ubicación", value: product.ubicacion ?? "—" },
+                              { label: "Disponible", value: product.disponible.toLocaleString("es-BO") },
+                              { label: "Stock mínimo", value: product.minimo.toLocaleString("es-BO") },
+                            ],
+                          })}
+                        >
                           <td className="px-5 py-3.5"><span className="block font-medium text-slate-800">{product.nombre}</span><span className="text-xs text-slate-500">{product.codigoBarras || product.codigo || "Sin código"}</span></td>
                           <td className="px-5 py-3.5 text-slate-600">{product.ubicacion || "—"}</td>
                           <td className="px-5 py-3.5 text-right tabular-nums text-slate-800">{product.disponible.toLocaleString("es-BO")}</td>
@@ -355,7 +419,21 @@ export function InventoryActivity({ mode }: { mode: ActivityMode }) {
                             {expiredLots.map((lot) => {
                               const days = getDaysRemaining(lot.fechaVencimiento!, today);
                               return (
-                                <tr key={lot.id}>
+                                <tr
+                                  key={lot.id}
+                                  onContextMenu={(event) => inventoryContextMenu.openContextMenu(event, {
+                                    id: lot.producto.id,
+                                    name: lot.producto.nombre,
+                                    fields: [
+                                      { label: "Ubicación", value: lot.producto.ubicacion ?? "—" },
+                                      { label: "Lote", value: lot.numeroLote },
+                                      { label: "Vencimiento", value: formatExpiryDate(lot.fechaVencimiento!) },
+                                      { label: "Disponible", value: lot.cantidadDisponible.toLocaleString("es-BO") },
+                                      { label: "Proveedor", value: lot.proveedor ?? "—" },
+                                      { label: "Estado", value: "Vencido" },
+                                    ],
+                                  })}
+                                >
                                   <td className="px-5 py-3.5 font-medium text-slate-800">{lot.producto.nombre}</td>
                                   <td className="px-5 py-3.5 text-slate-600">{lot.producto.ubicacion || "—"}</td>
                                   <td className="px-5 py-3.5">{lot.numeroLote}</td>
@@ -377,7 +455,21 @@ export function InventoryActivity({ mode }: { mode: ActivityMode }) {
                             {expiringLots.map((lot) => {
                               const days = getDaysRemaining(lot.fechaVencimiento!, today);
                               return (
-                                <tr key={lot.id}>
+                                <tr
+                                  key={lot.id}
+                                  onContextMenu={(event) => inventoryContextMenu.openContextMenu(event, {
+                                    id: lot.producto.id,
+                                    name: lot.producto.nombre,
+                                    fields: [
+                                      { label: "Ubicación", value: lot.producto.ubicacion ?? "—" },
+                                      { label: "Lote", value: lot.numeroLote },
+                                      { label: "Vencimiento", value: formatExpiryDate(lot.fechaVencimiento!) },
+                                      { label: "Disponible", value: lot.cantidadDisponible.toLocaleString("es-BO") },
+                                      { label: "Proveedor", value: lot.proveedor ?? "—" },
+                                      { label: "Estado", value: `Vence en ${days} días` },
+                                    ],
+                                  })}
+                                >
                                   <td className="px-5 py-3.5 font-medium text-slate-800">{lot.producto.nombre}</td>
                                   <td className="px-5 py-3.5 text-slate-600">{lot.producto.ubicacion || "—"}</td>
                                   <td className="px-5 py-3.5">{lot.numeroLote}</td>
@@ -404,34 +496,98 @@ export function InventoryActivity({ mode }: { mode: ActivityMode }) {
           )}
         </div>
       ) : (
-        <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-          <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-4">
-            <Icon size={17} className="text-emerald-700" />
-            <p className="text-sm font-medium text-slate-700">Últimos {movements.length} movimientos</p>
-            <span className="ml-auto text-xs text-slate-500">Máximo 100 registros recientes</span>
-          </div>
-          {movements.length ? (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[760px] text-left text-sm">
-                <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
-                  <tr><th className="px-5 py-3 font-medium">Fecha</th><th className="px-5 py-3 font-medium">Producto</th><th className="px-5 py-3 font-medium">Origen</th><th className="px-5 py-3 font-medium">Motivo</th><th className="px-5 py-3 text-right font-medium">Cantidad</th><th className="px-5 py-3 text-right font-medium">Existencia posterior</th></tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {movements.map((movement) => (
-                    <tr key={movement.id}>
-                      <td className="whitespace-nowrap px-5 py-3 text-slate-500">{dateTime.format(new Date(movement.createdAt))}</td>
-                      <td className="px-5 py-3 font-medium text-slate-800">{movement.producto.nombre}</td>
-                      <td className="px-5 py-3 text-slate-600">{movement.subtipo || movement.tipo}</td>
-                      <td className="max-w-[240px] truncate px-5 py-3 text-slate-500" title={movement.motivo || ""}>{movement.motivo || "—"}</td>
-                      <td className="px-5 py-3 text-right tabular-nums text-slate-700">{movement.cantidad.toLocaleString("es-BO")}</td>
-                      <td className="px-5 py-3 text-right tabular-nums text-slate-700">{movement.stockPosterior === null ? "—" : movement.stockPosterior.toLocaleString("es-BO")}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+        <div className="flex min-h-[520px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm xl:h-[calc(100vh-250px)] xl:min-h-[560px] xl:flex-row">
+          <section className="min-w-0 flex-1 overflow-hidden">
+            <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-4">
+              <Icon size={17} className="text-emerald-700" />
+              <p className="text-sm font-medium text-slate-700">Últimos {movements.length} movimientos</p>
+              <span className="ml-auto text-xs text-slate-500">Máximo 100 registros recientes</span>
             </div>
-          ) : <p className="px-5 py-10 text-center text-sm text-slate-500">No hay movimientos de este tipo registrados en esta sucursal.</p>}
-        </section>
+            {movements.length ? (
+              <div className="h-full overflow-auto">
+                <table className="w-full min-w-[760px] text-left text-sm">
+                  <thead className="sticky top-0 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                    <tr><th className="px-5 py-3 font-medium">Fecha</th><th className="px-5 py-3 font-medium">Producto</th><th className="px-5 py-3 font-medium">Origen</th><th className="px-5 py-3 font-medium">Motivo</th><th className="px-5 py-3 text-right font-medium">Cantidad</th><th className="px-5 py-3 text-right font-medium">Existencia posterior</th></tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {movements.map((movement) => (
+                      <tr
+                        key={movement.id}
+                        className="odd:bg-white even:bg-slate-50/60"
+                        onContextMenu={(event) => inventoryContextMenu.openContextMenu(event, {
+                          id: movement.producto.id,
+                          name: movement.producto.nombre,
+                          fields: [
+                            { label: "Movimiento", value: movement.subtipo || movement.tipo },
+                            { label: "Motivo", value: movement.motivo ?? "—" },
+                            { label: "Cantidad", value: movement.cantidad.toLocaleString("es-BO") },
+                            { label: "Existencia anterior", value: movement.stockAnterior?.toLocaleString("es-BO") ?? "—" },
+                            { label: "Existencia posterior", value: movement.stockPosterior?.toLocaleString("es-BO") ?? "—" },
+                            { label: "Fecha", value: dateTime.format(new Date(movement.createdAt)) },
+                          ],
+                        })}
+                      >
+                        <td className="whitespace-nowrap px-5 py-3 text-slate-500">{dateTime.format(new Date(movement.createdAt))}</td>
+                        <td className="px-5 py-3 font-medium text-slate-800">{movement.producto.nombre}</td>
+                        <td className="px-5 py-3 text-slate-600">{movement.subtipo || movement.tipo}</td>
+                        <td className="max-w-[240px] truncate px-5 py-3 text-slate-500" title={movement.motivo || ""}>{movement.motivo || "—"}</td>
+                        <td className="px-5 py-3 text-right tabular-nums text-slate-700">{movement.cantidad.toLocaleString("es-BO")}</td>
+                        <td className="px-5 py-3 text-right tabular-nums text-slate-700">{movement.stockPosterior === null ? "—" : movement.stockPosterior.toLocaleString("es-BO")}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : <p className="px-5 py-10 text-center text-sm text-slate-500">No hay movimientos de este tipo registrados en esta sucursal.</p>}
+          </section>
+          {panelVisible && (
+            <aside className="flex min-h-[240px] min-w-0 flex-col border-t border-slate-200 bg-slate-50/70 xl:w-[38%] xl:flex-none xl:border-l xl:border-t-0">
+              <div className="border-b border-slate-200 bg-white p-3">
+                <h2 className="text-sm font-semibold text-slate-800">Productos</h2>
+                <p className="mt-1 text-[10px] text-slate-500">{panelProducts.length} productos en esta sucursal</p>
+                <input
+                  value={productPanelSearch}
+                  onChange={(event) => setProductPanelSearch(event.target.value)}
+                  placeholder="Buscar por nombre o código…"
+                  aria-label="Buscar productos del inventario"
+                  className="mt-2 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs"
+                />
+              </div>
+              <div className="min-h-0 flex-1 overflow-auto">
+                <table className="w-full min-w-[420px] text-left text-xs">
+                  <thead className="sticky top-0 bg-emerald-700 text-white">
+                    <tr><th className="px-3 py-2.5">Producto</th><th className="px-3 py-2.5">Código</th><th className="px-3 py-2.5 text-right">Disponible</th><th className="px-3 py-2.5 text-right">Mínimo</th></tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {panelProducts.map((product) => (
+                      <tr
+                        key={product.id}
+                        className="odd:bg-white even:bg-slate-50/70"
+                        onContextMenu={(event) => inventoryContextMenu.openContextMenu(event, {
+                          id: product.id,
+                          name: product.nombre,
+                          fields: [
+                            { label: "Código", value: product.codigo ?? "—" },
+                            { label: "Código de barras", value: product.codigoBarras ?? "—" },
+                            { label: "Ubicación", value: product.ubicacion ?? "—" },
+                            { label: "Disponible", value: product.disponible.toLocaleString("es-BO") },
+                            { label: "Stock mínimo", value: product.minimo.toLocaleString("es-BO") },
+                          ],
+                        })}
+                      >
+                        <td className="px-3 py-2 font-medium text-slate-800">{product.nombre}</td>
+                        <td className="px-3 py-2 text-slate-500">{product.codigoBarras || product.codigo || "—"}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{product.disponible}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{product.minimo}</td>
+                      </tr>
+                    ))}
+                    {panelProducts.length === 0 && <tr><td colSpan={4} className="px-3 py-8 text-center text-slate-500">No se encontraron productos.</td></tr>}
+                  </tbody>
+                </table>
+              </div>
+            </aside>
+          )}
+        </div>
       )}
 
       <nav aria-label="Accesos de inventario" className="flex flex-wrap gap-3">
@@ -440,6 +596,25 @@ export function InventoryActivity({ mode }: { mode: ActivityMode }) {
         {mode === "incomes" && <Link href="/compras" className="inline-flex h-10 items-center rounded-xl bg-emerald-700 px-4 text-sm font-semibold text-white hover:bg-emerald-800">Registrar compra</Link>}
         {mode === "outflows" && <><Link href="/ventas" className="inline-flex h-10 items-center rounded-xl bg-emerald-700 px-4 text-sm font-semibold text-white hover:bg-emerald-800">Ir al punto de venta</Link><Link href="/traspasos" className="inline-flex h-10 items-center rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50">Gestionar traspasos</Link></>}
       </nav>
+      {inventoryContextMenu.contextMenu}
+      {editingProductId !== null && (
+        <ProductEditDialogLauncher
+          productId={editingProductId}
+          onClose={() => {
+            setEditingProductId(null);
+            setLoading(true);
+            setRefreshVersion((version) => version + 1);
+          }}
+        />
+      )}
+      {detailsTarget && (
+        <ProductDetailsDialog
+          name={detailsTarget.name}
+          description="Información del producto y del registro seleccionado."
+          fields={detailsTarget.fields}
+          onClose={() => setDetailsTarget(null)}
+        />
+      )}
     </div>
   );
 }

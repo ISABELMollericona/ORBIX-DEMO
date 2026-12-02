@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { BarChart3 } from "lucide-react";
+import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
 
@@ -20,12 +21,10 @@ export default async function AbcAnalysisPage({ searchParams }: { searchParams: 
 
   const { branchId: rawBranchId, days: rawDays } = await searchParams;
   const days = validPeriods.includes(Number(rawDays)) ? Number(rawDays) : 90;
-  const branches = await prisma.sucursalUsuario.findMany({
-    where: { usuarioId: access.userId, sucursal: { estado: 1 } },
-    orderBy: { sucursal: { nombre: "asc" } },
-    select: { sucursal: { select: { id: true, nombre: true } } },
-  }).then((memberships) => memberships.map(({ sucursal }) => sucursal));
-  const requestedBranchId = rawBranchId ? Number(rawBranchId) : branches[0]?.id;
+  const branchAccess = await getBranchAccess(access.userId);
+  if (!branchAccess) redirect("/login");
+  const branches = branchAccess.branches.map(({ id, nombre }) => ({ id, nombre }));
+  const requestedBranchId = rawBranchId ? Number(rawBranchId) : branchAccess.selectedBranchId ?? undefined;
   const branch = branches.find(({ id }) => id === requestedBranchId);
 
   if (!branch) {

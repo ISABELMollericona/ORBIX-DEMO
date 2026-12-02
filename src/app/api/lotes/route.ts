@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
 
@@ -21,21 +22,10 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: access.error }, { status: access.status });
   }
 
-  const { userId } = access;
-  const [user, memberships] = await Promise.all([
-    prisma.usuario.findFirst({
-      where: { id: userId, estado: "ACTIVO" },
-      select: { id: true },
-    }),
-    prisma.sucursalUsuario.findMany({
-      where: { usuarioId: userId, sucursal: { estado: 1 } },
-      orderBy: { sucursal: { nombre: "asc" } },
-      select: { sucursal: { select: { id: true, nombre: true } } },
-    }),
-  ]);
-  if (!user) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
+  const branchAccess = await getBranchAccess(access.userId);
+  if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
 
-  const branches = memberships.map(({ sucursal }) => sucursal);
+  const branches = branchAccess.branches.map(({ id, nombre }) => ({ id, nombre }));
   const params = new URL(request.url).searchParams;
   const rawBranchId = params.get("branchId");
   let selectedBranchId = branches[0]?.id ?? null;

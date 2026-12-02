@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
+import { getBranchAccess } from "@/lib/branch-access";
 import { requirePermission } from "@/lib/require-permission";
 import { prisma } from "@/lib/prisma";
 import { decrementBranchLotStocks, findBranchLotStocks } from "@/lib/inventory-lots";
@@ -56,20 +57,10 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Tipo de movimiento inválido." }, { status: 400 });
   }
 
-  const [user, memberships] = await Promise.all([
-    prisma.usuario.findFirst({
-      where: { id: userId, estado: "ACTIVO" },
-      select: { id: true },
-    }),
-    prisma.sucursalUsuario.findMany({
-      where: { usuarioId: userId, sucursal: { estado: 1 } },
-      orderBy: { sucursal: { nombre: "asc" } },
-      select: { sucursal: { select: { id: true, nombre: true } } },
-    }),
-  ]);
-  if (!user) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
+  const branchAccess = await getBranchAccess(userId);
+  if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
 
-  const branches = memberships.map(({ sucursal }) => sucursal);
+  const branches = branchAccess.branches.map(({ id, nombre }) => ({ id, nombre }));
   const requestedBranch = Number(new URL(request.url).searchParams.get("branchId"));
   const selectedBranchId =
     Number.isSafeInteger(requestedBranch) &&
@@ -121,7 +112,7 @@ export async function GET(request: Request) {
         stockAnterior: true,
         stockPosterior: true,
         createdAt: true,
-        producto: { select: { nombre: true } },
+        producto: { select: { id: true, nombre: true } },
       },
     }),
   ]);
@@ -167,22 +158,15 @@ export async function POST(request: Request) {
   }
 
   const { branchId, productId, countedQuantity, reason } = body;
+  const branchAccess = await getBranchAccess(access.userId);
+  if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
   try {
     const adjustment = await prisma.$transaction(
       async (transaction) => {
-        const [user, membership, branch, product] = await Promise.all([
+        const [user, branch, product] = await Promise.all([
           transaction.usuario.findFirst({
             where: { id: access.userId, estado: "ACTIVO" },
             select: { id: true },
-          }),
-          transaction.sucursalUsuario.findUnique({
-            where: {
-              sucursalId_usuarioId: {
-                sucursalId: branchId,
-                usuarioId: access.userId,
-              },
-            },
-            select: { sucursalId: true },
           }),
           transaction.sucursal.findFirst({
             where: { id: branchId, estado: 1 },
@@ -194,7 +178,7 @@ export async function POST(request: Request) {
           }),
         ]);
         if (!user) throw new InventoryAdjustmentError("El usuario ya no está activo.", 401);
-        if (!membership || !branch) {
+        if (!branchAccess.branchIds.includes(branchId) || !branch) {
           throw new InventoryAdjustmentError("No tienes acceso a esta sucursal.", 403);
         }
         if (!product) {

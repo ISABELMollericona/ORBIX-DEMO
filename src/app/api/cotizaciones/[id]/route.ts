@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
 
@@ -13,12 +14,10 @@ export async function GET(
   if (!Number.isSafeInteger(id) || id <= 0) {
     return NextResponse.json({ error: "Cotización inválida." }, { status: 400 });
   }
-  const memberships = await prisma.sucursalUsuario.findMany({
-    where: { usuarioId: access.userId, sucursal: { estado: 1 } },
-    select: { sucursalId: true },
-  });
+  const branchAccess = await getBranchAccess(access.userId);
+  if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
   const quote = await prisma.cotizacion.findFirst({
-    where: { id, sucursalId: { in: memberships.map((row) => row.sucursalId) } },
+    where: { id, sucursalId: { in: branchAccess.branchIds } },
     include: {
       detalles: {
         include: {
@@ -71,12 +70,10 @@ export async function POST(
   if (!Number.isSafeInteger(id) || id <= 0) {
     return NextResponse.json({ error: "Cotización inválida." }, { status: 400 });
   }
-  const memberships = await prisma.sucursalUsuario.findMany({
-    where: { usuarioId: access.userId, sucursal: { estado: 1 } },
-    select: { sucursalId: true },
-  });
+  const branchAccess = await getBranchAccess(access.userId);
+  if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
   const quote = await prisma.cotizacion.findFirst({
-    where: { id, sucursalId: { in: memberships.map((row) => row.sucursalId) }, estado: "VIGENTE" },
+    where: { id, sucursalId: { in: branchAccess.branchIds }, estado: "VIGENTE" },
   });
   if (!quote) return NextResponse.json({ error: "La cotización ya no está disponible." }, { status: 409 });
   await prisma.cotizacion.update({

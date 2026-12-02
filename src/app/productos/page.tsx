@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
+import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
 import { ProductsTable } from "./products-table";
@@ -23,15 +24,22 @@ type ProductRowData = {
   nombre: string;
   nombreGenerico: string | null;
   presentacion: string | null;
-  registroSanitario: string | null;
   alertaCaducidadDias: number | null;
   ubicacion: string | null;
   precioCompra: number;
   precioVenta: number;
+  margenUtilidad: number | null;
+  codigoProductoSin: number | null;
+  codigoActividadSin: string | null;
+  cantMinInventario: number | null;
+  cantMaxInventario: number | null;
+  cantMinPedido: number | null;
   idSubcategoria: number | null;
   idMarca: number | null;
   idUnidadMedida: number | null;
   estado: string;
+  createdAt: string;
+  updatedAt: string;
   granel: boolean;
   perecedero: boolean;
   controlInventario: boolean;
@@ -41,7 +49,18 @@ type ProductRowData = {
   unidadMedida: { nombre: string; abreviatura: string | null } | null;
 };
 
-export default async function ProductosPage() {
+export default async function ProductosPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ editarProducto?: string }>;
+}) {
+  const { editarProducto } = await searchParams;
+  const parsedEditProductId =
+    editarProducto && /^\d+$/.test(editarProducto) ? Number(editarProducto) : undefined;
+  const initialEditProductId =
+    parsedEditProductId && Number.isSafeInteger(parsedEditProductId) && parsedEditProductId > 0
+      ? parsedEditProductId
+      : undefined;
   const databaseConfigured = Boolean(process.env.DATABASE_URL);
   let branchName: string | null = null;
   let products: ProductRowData[] = [];
@@ -60,12 +79,8 @@ export default async function ProductosPage() {
       if (access.status === 401) redirect("/login");
       permissionError = access.error ?? "No tienes permiso para consultar el catálogo.";
     } else {
-      const [membership, availableCategories, availableSubcategories, availableBrands, availableUnits, createAccess, editAccess, deleteAccess] = await Promise.all([
-        prisma.sucursalUsuario.findFirst({
-          where: { usuarioId: access.userId, sucursal: { estado: 1 } },
-          orderBy: { sucursal: { nombre: "asc" } },
-          select: { sucursal: { select: { id: true, nombre: true } } },
-        }),
+      const [branchAccess, availableCategories, availableSubcategories, availableBrands, availableUnits, createAccess, editAccess, deleteAccess] = await Promise.all([
+        getBranchAccess(access.userId),
         prisma.categoria.findMany({
           orderBy: { nombre: "asc" },
           select: { id: true, nombre: true, estado: true },
@@ -83,12 +98,18 @@ export default async function ProductosPage() {
         requirePermission("productos", "EDITAR"),
         requirePermission("productos", "ELIMINAR"),
       ]);
-      branchName = membership?.sucursal.nombre ?? null;
-      const availableProducts = await loadProducts(membership?.sucursal.id ?? null);
+      if (!branchAccess) redirect("/login");
+      const selectedBranch = branchAccess.branches.find(({ id }) => id === branchAccess.selectedBranchId);
+      branchName = selectedBranch?.nombre ?? null;
+      const availableProducts = await loadProducts(selectedBranch?.id ?? null);
       products = availableProducts.map((product) => ({
         ...product,
         precioCompra: Number(product.precioCompra),
         precioVenta: Number(product.precioVenta),
+        margenUtilidad: product.margenUtilidad === null ? null : Number(product.margenUtilidad),
+        estado: product.estado === "1" ? "ACTIVO" : product.estado,
+        createdAt: product.createdAt.toISOString(),
+        updatedAt: product.updatedAt.toISOString(),
         disponible:
           "stock" in product
             ? product.stock.reduce((total, stock) => total + Number(stock.cantidadDisponible), 0)
@@ -134,6 +155,7 @@ export default async function ProductosPage() {
             canCreate={canCreate}
             canEdit={canEdit}
             canDeactivate={canDeactivate}
+            initialEditProductId={initialEditProductId}
           />
         </>
       )}
@@ -143,7 +165,6 @@ export default async function ProductosPage() {
 
 function loadProducts(branchId: number | null) {
   return prisma.producto.findMany({
-    where: { estado: "ACTIVO" },
     orderBy: { nombre: "asc" },
     select: {
       id: true,
@@ -152,15 +173,22 @@ function loadProducts(branchId: number | null) {
       nombre: true,
       nombreGenerico: true,
       presentacion: true,
-      registroSanitario: true,
       alertaCaducidadDias: true,
       ubicacion: true,
       precioVenta: true,
       precioCompra: true,
+      margenUtilidad: true,
+      codigoProductoSin: true,
+      codigoActividadSin: true,
+      cantMinInventario: true,
+      cantMaxInventario: true,
+      cantMinPedido: true,
       idSubcategoria: true,
       idMarca: true,
       idUnidadMedida: true,
       estado: true,
+      createdAt: true,
+      updatedAt: true,
       controlInventario: true,
       granel: true,
       perecedero: true,

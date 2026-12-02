@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
+import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
 import { decrementBranchLotStocks, findBranchLotStocks } from "@/lib/inventory-lots";
@@ -17,12 +18,9 @@ export async function GET() {
     return NextResponse.json({ error: access.error }, { status: access.status });
   }
 
-  const memberships = await prisma.sucursalUsuario.findMany({
-    where: { usuarioId: access.userId, sucursal: { estado: 1 } },
-    orderBy: { sucursal: { nombre: "asc" } },
-    select: { sucursal: { select: { id: true, nombre: true } } },
-  });
-  const branchIds = memberships.map(({ sucursal }) => sucursal.id);
+  const branchAccess = await getBranchAccess(access.userId);
+  if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
+  const branchIds = branchAccess.branchIds;
   const [products, transfers] = await Promise.all([
     prisma.producto.findMany({
       where: { estado: "ACTIVO", controlInventario: true },
@@ -61,10 +59,10 @@ export async function GET() {
         })
       : Promise.resolve([]),
   ]);
-  const branchNames = new Map(memberships.map(({ sucursal }) => [sucursal.id, sucursal.nombre]));
+  const branchNames = new Map(branchAccess.branches.map(({ id, nombre }) => [id, nombre]));
 
   return NextResponse.json({
-    branches: memberships.map(({ sucursal }) => sucursal),
+    branches: branchAccess.branches,
     products,
     transfers: transfers.map((transfer) => ({
       ...transfer,
@@ -85,6 +83,8 @@ export async function POST(request: Request) {
   if ("error" in access) {
     return NextResponse.json({ error: access.error }, { status: access.status });
   }
+  const branchAccess = await getBranchAccess(access.userId);
+  if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
 
   let body: unknown;
   try {
@@ -144,15 +144,10 @@ export async function POST(request: Request) {
   try {
     const transfer = await prisma.$transaction(
       async (transaction) => {
-        const [membership, destination, products] = await Promise.all([
-          transaction.sucursalUsuario.findUnique({
-            where: {
-              sucursalId_usuarioId: {
-                sucursalId: body.originId as number,
-                usuarioId: access.userId,
-              },
-            },
-            select: { sucursal: { select: { id: true, estado: true } } },
+        const [origin, destination, products] = await Promise.all([
+          transaction.sucursal.findFirst({
+            where: { id: body.originId as number, estado: 1 },
+            select: { id: true },
           }),
           transaction.sucursal.findFirst({
             where: { id: body.destinationId as number, estado: 1 },
@@ -163,7 +158,7 @@ export async function POST(request: Request) {
             select: { id: true, nombre: true, granel: true },
           }),
         ]);
-        if (!membership || membership.sucursal.estado !== 1) {
+        if (!branchAccess.branchIds.includes(body.originId as number) || !origin) {
           throw new TransferError("No tienes acceso a la sucursal de origen.", 403);
         }
         if (!destination) throw new TransferError("La sucursal de destino no está activa.", 400);
@@ -171,10 +166,10 @@ export async function POST(request: Request) {
           throw new TransferError("Uno o más productos no controlan inventario o no están disponibles.", 409);
         }
 
-        const originId = membership.sucursal.id;
+        const originId = origin.id;
         const created = await transaction.traspaso.create({
           data: {
-            sucursalOrigenId: originId,
+            sucursalOrigenId: origin.id,
             sucursalDestinoId: destination.id,
             estado: "EN_TRANSITO",
             observacion: observation,
@@ -324,6 +319,8 @@ export async function PATCH(request: Request) {
   if ("error" in access) {
     return NextResponse.json({ error: access.error }, { status: access.status });
   }
+  const branchAccess = await getBranchAccess(access.userId);
+  if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
 
   try {
     await prisma.$transaction(
@@ -336,22 +333,13 @@ export async function PATCH(request: Request) {
 
         const targetBranchId =
           action === "RECIBIR" ? transfer.sucursalDestinoId : transfer.sucursalOrigenId;
-        const [membership, branch] = await Promise.all([
-          transaction.sucursalUsuario.findUnique({
-            where: {
-              sucursalId_usuarioId: {
-                sucursalId: targetBranchId,
-                usuarioId: access.userId,
-              },
-            },
-            select: { sucursalId: true },
-          }),
-          transaction.sucursal.findUnique({
+        const branch = await transaction.sucursal.findUnique({
             where: { id: targetBranchId },
             select: { nombre: true },
-          }),
-        ]);
-        if (!membership) throw new TransferError("No tienes acceso a la sucursal que debe procesar el traspaso.", 403);
+          });
+        if (!branchAccess.branchIds.includes(targetBranchId)) {
+          throw new TransferError("No tienes acceso a la sucursal que debe procesar el traspaso.", 403);
+        }
         if (!branch) throw new TransferError("La sucursal del traspaso ya no existe.", 409);
 
         const nextState = action === "RECIBIR" ? "RECIBIDO" : "CANCELADO";

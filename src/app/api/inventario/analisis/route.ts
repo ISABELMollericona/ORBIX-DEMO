@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
 
@@ -10,20 +11,20 @@ export async function GET(request: Request) {
 
   const params = new URL(request.url).searchParams;
   const rawBranchId = params.get("branchId");
-  const [user, memberships] = await Promise.all([
-    prisma.usuario.findFirst({
-      where: { id: access.userId, estado: "ACTIVO" },
-      select: { id: true },
-    }),
-    prisma.sucursalUsuario.findMany({
-      where: { usuarioId: access.userId, sucursal: { estado: 1 } },
-      orderBy: { sucursal: { nombre: "asc" } },
-      select: { sucursal: { select: { id: true, nombre: true } } },
+  const [branchAccess, minimumStockSetting] = await Promise.all([
+    getBranchAccess(access.userId),
+    prisma.configuracion.findUnique({
+      where: { clave: "stock_minimo_alerta" },
+      select: { valor: true },
     }),
   ]);
-  if (!user) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
+  if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
+  const globalMinimum = minimumStockSetting ? Number(minimumStockSetting.valor) : 5;
+  if (!Number.isSafeInteger(globalMinimum) || globalMinimum < 0) {
+    return NextResponse.json({ error: "El mínimo general de inventario no es válido en Configuraciones." }, { status: 500 });
+  }
 
-  const branches = memberships.map(({ sucursal }) => sucursal);
+  const branches = branchAccess.branches.map(({ id, nombre }) => ({ id, nombre }));
   let selectedBranchId = branches[0]?.id ?? null;
   if (rawBranchId !== null) {
     const requestedBranchId = Number(rawBranchId);
@@ -79,7 +80,7 @@ export async function GET(request: Request) {
       (sum, stock) => sum + Number(stock.cantidadDisponible),
       0,
     );
-    const minimum = product.cantMinInventario ?? 0;
+    const minimum = product.cantMinInventario ?? globalMinimum;
     return {
       id: product.id,
       codigo: product.codigo,

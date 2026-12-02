@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
+import { isPedidoItemArray, isValidDateOnly, isValidOrderDiscount } from "@/lib/purchase-orders";
 
 class OrderMutationError extends Error {
   constructor(message: string, readonly status: number) {
@@ -56,8 +57,24 @@ export async function PUT(
   } catch {
     return NextResponse.json({ error: "Solicitud inválida." }, { status: 400 });
   }
-  if (!body || typeof body !== "object" || !("items" in body) || !Array.isArray(body.items)) {
+  if (!body || typeof body !== "object" || Array.isArray(body) || !("items" in body)) {
     return NextResponse.json({ error: "Incluye al menos un producto." }, { status: 400 });
+  }
+  const items = body.items;
+  if (!isPedidoItemArray(items)) {
+    return NextResponse.json({ error: "Incluye al menos un producto válido." }, { status: 400 });
+  }
+  if ("supplierId" in body &&
+      (typeof body.supplierId !== "number" || !Number.isSafeInteger(body.supplierId) || body.supplierId < 0)) {
+    return NextResponse.json({ error: "Proveedor inválido." }, { status: 400 });
+  }
+  if ("supplierName" in body &&
+      (typeof body.supplierName !== "string" || body.supplierName.trim().length > 200)) {
+    return NextResponse.json({ error: "El nombre del proveedor no es válido." }, { status: 400 });
+  }
+  if ("observation" in body &&
+      (typeof body.observation !== "string" || body.observation.length > 500)) {
+    return NextResponse.json({ error: "La observación no es válida." }, { status: 400 });
   }
   try {
     const result = await prisma.$transaction(async (transaction) => {
@@ -67,16 +84,28 @@ export async function PUT(
 
       let subtotalCents = 0;
       const details = [];
-      const items = body.items as unknown[];
+      const requestedSupplierId =
+        "supplierId" in body && typeof body.supplierId === "number"
+          ? body.supplierId
+          : null;
+      const supplier = requestedSupplierId && requestedSupplierId > 0
+        ? await transaction.proveedor.findFirst({
+            where: { id: requestedSupplierId, estado: "ACTIVO" },
+            select: { id: true },
+          })
+        : null;
+      if (requestedSupplierId && requestedSupplierId > 0 && !supplier) {
+        throw new OrderMutationError("El proveedor no está activo.", 404);
+      }
+      const productIds = [...new Set(items.map((item) => item.productId))];
+      const activeProducts = await transaction.producto.findMany({
+        where: { id: { in: productIds }, estado: "ACTIVO" },
+        select: { id: true },
+      });
+      if (activeProducts.length !== productIds.length) {
+        throw new OrderMutationError("Uno o más productos ya no están disponibles.", 409);
+      }
       for (const item of items) {
-        if (!item || typeof item !== "object" || !("productId" in item) || !("quantity" in item) || !("unitCost" in item)) {
-          throw new OrderMutationError("Hay una línea inválida.", 400);
-        }
-        if (typeof item.productId !== "number" || !Number.isSafeInteger(item.productId) || item.productId <= 0 ||
-            typeof item.quantity !== "number" || !Number.isSafeInteger(item.quantity) || item.quantity <= 0 ||
-            typeof item.unitCost !== "number" || !Number.isFinite(item.unitCost) || item.unitCost <= 0) {
-          throw new OrderMutationError("Hay una cantidad o costo inválido.", 400);
-        }
         const unitCents = Math.round(item.unitCost * 100);
         const quantity = item.quantity;
         subtotalCents += unitCents * quantity;
@@ -85,20 +114,28 @@ export async function PUT(
           cantidad: quantity,
           precioUnitario: new Prisma.Decimal((unitCents / 100).toFixed(2)),
           subtotal: new Prisma.Decimal((unitCents * quantity / 100).toFixed(2)),
-          fechaVencimiento: "expiryDate" in item && typeof item.expiryDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(item.expiryDate)
+          fechaVencimiento: item.expiryDate && isValidDateOnly(item.expiryDate)
             ? new Date(`${item.expiryDate}T12:00:00.000Z`)
             : null,
         });
       }
-      const supplierName = "supplierName" in body && typeof body.supplierName === "string" ? body.supplierName.trim().slice(0, 200) : order.proveedor;
-      const discount = "discount" in body && typeof body.discount === "number" ? body.discount : 0;
-      if (discount < 0 || Math.round(discount * 100) / 100 !== discount) throw new OrderMutationError("El descuento no es válido.", 400);
-      const payableCents = Math.max(0, subtotalCents - Math.round(discount * 100));
+      const supplierName = "supplierName" in body && typeof body.supplierName === "string"
+        ? body.supplierName.trim()
+        : order.proveedor;
+      const discount = "discount" in body ? body.discount : 0;
+      if (!isValidOrderDiscount(discount)) throw new OrderMutationError("El descuento no es válido.", 400);
+      if (!Number.isSafeInteger(subtotalCents) || subtotalCents > 999_999_999_999) {
+        throw new OrderMutationError("El total del pedido supera el límite permitido.", 400);
+      }
+      const discountCents = Math.round(discount * 100);
+      if (discountCents > subtotalCents) throw new OrderMutationError("El descuento no puede superar el subtotal del pedido.", 400);
+      const payableCents = subtotalCents - discountCents;
       await transaction.detallePedido.deleteMany({ where: { idPedido: id } });
       await transaction.detallePedido.createMany({ data: details.map((detail) => ({ ...detail, idPedido: id })) });
       await transaction.pedido.update({
         where: { id },
         data: {
+          ...(requestedSupplierId !== null ? { idProveedor: supplier?.id ?? null } : {}),
           proveedor: supplierName || order.proveedor,
           observacion: "observation" in body && typeof body.observation === "string" ? body.observation.trim().slice(0, 500) || null : order.observacion,
           descuento: new Prisma.Decimal((Math.round(discount * 100) / 100).toFixed(2)),
@@ -129,7 +166,11 @@ export async function POST(
   });
   if (!order) return NextResponse.json({ error: "Pedido no encontrado." }, { status: 404 });
   if (order.estado !== "PENDIENTE") return NextResponse.json({ error: "Solo se puede convertir un pedido pendiente." }, { status: 409 });
-  await prisma.pedido.update({ where: { id }, data: { estado: "CONVERTIDO" } });
+  const updated = await prisma.pedido.updateMany({
+    where: { id, estado: "PENDIENTE" },
+    data: { estado: "CONVERTIDO" },
+  });
+  if (updated.count !== 1) return NextResponse.json({ error: "El pedido ya fue procesado." }, { status: 409 });
   return NextResponse.json({
     success: true,
     purchaseDraft: {
@@ -156,11 +197,14 @@ export async function DELETE(
   const { id: idValue } = await context.params;
   const id = Number(idValue);
   if (!Number.isSafeInteger(id) || id <= 0) return NextResponse.json({ error: "Pedido inválido." }, { status: 400 });
-  const order = await prisma.pedido.findUnique({ where: { id } });
-  if (!order) return NextResponse.json({ error: "Pedido no encontrado." }, { status: 404 });
-  if (order.estado !== "PENDIENTE") {
+  const updated = await prisma.pedido.updateMany({
+    where: { id, estado: "PENDIENTE" },
+    data: { estado: "ANULADO" },
+  });
+  if (updated.count !== 1) {
+    const exists = await prisma.pedido.findUnique({ where: { id }, select: { id: true } });
+    if (!exists) return NextResponse.json({ error: "Pedido no encontrado." }, { status: 404 });
     return NextResponse.json({ error: "Solo se pueden anular pedidos pendientes." }, { status: 409 });
   }
-  await prisma.pedido.update({ where: { id }, data: { estado: "ANULADO" } });
   return NextResponse.json({ success: true, orderId: id });
 }

@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
+import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
 
@@ -15,12 +16,9 @@ export async function GET() {
   if ("error" in access) {
     return NextResponse.json({ error: access.error }, { status: access.status });
   }
-
-  const memberships = await prisma.sucursalUsuario.findMany({
-    where: { usuarioId: access.userId, sucursal: { estado: 1 } },
-    select: { sucursalId: true },
-  });
-  const branchIds = memberships.map(({ sucursalId }) => sucursalId);
+  const branchAccess = await getBranchAccess(access.userId);
+  if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
+  const branchIds = branchAccess.branchIds;
   if (!branchIds.length) return NextResponse.json({ invoices: [], returns: [] });
 
   const [invoices, returns] = await Promise.all([
@@ -62,6 +60,7 @@ export async function GET() {
         idProducto: true,
         idDetalleFactura: true,
         cantidad: true,
+        cantidadAprobada: true,
         motivo: true,
         estado: true,
         observacion: true,
@@ -95,13 +94,13 @@ export async function GET() {
     if (item.idDetalleFactura !== null) {
       reservedByDetail.set(
         item.idDetalleFactura,
-        (reservedByDetail.get(item.idDetalleFactura) ?? 0) + item.cantidad,
+        (reservedByDetail.get(item.idDetalleFactura) ?? 0) + Number(item.cantidad),
       );
     } else {
       const key = `${item.idFactura}:${item.idProducto}`;
       legacyReservedByProduct.set(
         key,
-        (legacyReservedByProduct.get(key) ?? 0) + item.cantidad,
+        (legacyReservedByProduct.get(key) ?? 0) + Number(item.cantidad),
       );
     }
   }
@@ -128,6 +127,8 @@ export async function GET() {
     })),
     returns: returns.map((item) => ({
       ...item,
+      cantidad: Number(item.cantidad),
+      cantidadAprobada: item.cantidadAprobada === null ? null : Number(item.cantidadAprobada),
       lote: item.detalleFactura?.lote ?? null,
     })),
   });
@@ -138,6 +139,8 @@ export async function POST(request: Request) {
   if ("error" in access) {
     return NextResponse.json({ error: access.error }, { status: access.status });
   }
+  const branchAccess = await getBranchAccess(access.userId);
+  if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
 
   let body: unknown;
   try {
@@ -158,7 +161,7 @@ export async function POST(request: Request) {
     body.detailId <= 0 ||
     !("quantity" in body) ||
     typeof body.quantity !== "number" ||
-    !Number.isSafeInteger(body.quantity) ||
+    !Number.isFinite(body.quantity) ||
     body.quantity <= 0 ||
     body.quantity > 1_000
   ) {
@@ -195,21 +198,14 @@ export async function POST(request: Request) {
         if (!invoice || !invoice.sucursalId) {
           throw new ReturnError("Solo se aceptan devoluciones de notas de venta vigentes.", 404);
         }
-        const hasBranchAccess = await transaction.sucursalUsuario.findUnique({
-          where: {
-            sucursalId_usuarioId: {
-              sucursalId: invoice.sucursalId,
-              usuarioId: access.userId,
-            },
-          },
-          select: { sucursalId: true },
-        });
-        if (!hasBranchAccess) throw new ReturnError("No tienes acceso a esta sucursal.", 403);
+        if (!branchAccess.branchIds.includes(invoice.sucursalId)) {
+          throw new ReturnError("No tienes acceso a esta sucursal.", 403);
+        }
 
         const line = invoice.detalles[0];
         if (!line) throw new ReturnError("El producto no pertenece a esta venta.", 400);
-        if (line.producto.granel) {
-          throw new ReturnError("Las devoluciones de productos a granel requieren una migración del esquema y aún no están habilitadas.", 400);
+        if (!line.producto.granel && !Number.isInteger(body.quantity as number)) {
+          throw new ReturnError("Este producto se devuelve en unidades enteras.", 400);
         }
 
         const [invoiceLines, productReturns, lineReturns, legacyReturns] = await Promise.all([
@@ -243,7 +239,7 @@ export async function POST(request: Request) {
             _sum: { cantidad: true },
           }),
         ]);
-        let legacyRemaining = legacyReturns._sum?.cantidad ?? 0;
+        let legacyRemaining = Number(legacyReturns._sum?.cantidad ?? 0);
         let legacyForLine = 0;
         for (const invoiceLine of invoiceLines) {
           const reserved = Math.min(Number(invoiceLine.cantidad), legacyRemaining);
@@ -251,13 +247,13 @@ export async function POST(request: Request) {
           legacyRemaining -= reserved;
         }
 
-        const alreadyRequested = productReturns._sum?.cantidad ?? 0;
+        const alreadyRequested = Number(productReturns._sum?.cantidad ?? 0);
         const soldTotal = invoiceLines.reduce((sum, invoiceLine) => sum + Number(invoiceLine.cantidad), 0);
         if (alreadyRequested + (body.quantity as number) > soldTotal) {
           throw new ReturnError("La cantidad solicitada supera las unidades todavía disponibles para devolución.", 409);
         }
         const lineReserved =
-          (lineReturns._sum?.cantidad ?? 0) + legacyForLine;
+          Number(lineReturns._sum?.cantidad ?? 0) + legacyForLine;
         if (lineReserved + (body.quantity as number) > Number(line.cantidad)) {
           throw new ReturnError("La cantidad solicitada supera las unidades disponibles de este lote.", 409);
         }
@@ -267,7 +263,7 @@ export async function POST(request: Request) {
             idFactura: invoice.id,
             idProducto: line.idProducto,
             idDetalleFactura: line.id,
-            cantidad: body.quantity as number,
+            cantidad: Number((body.quantity as number).toFixed(3)),
             motivo: reason,
             estado: "PENDIENTE",
             idUsuarioRegistra: access.userId,
@@ -293,6 +289,8 @@ export async function PATCH(request: Request) {
   if ("error" in access) {
     return NextResponse.json({ error: access.error }, { status: access.status });
   }
+  const branchAccess = await getBranchAccess(access.userId);
+  if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
 
   let body: unknown;
   try {
@@ -362,11 +360,9 @@ export async function PATCH(request: Request) {
         if (!requestReturn) throw new ReturnError("La solicitud ya fue procesada o no existe.", 409);
         const branchId = requestReturn.sucursalId;
         if (!branchId) throw new ReturnError("La devolución no tiene sucursal asociada.", 409);
-        const membership = await transaction.sucursalUsuario.findUnique({
-          where: { sucursalId_usuarioId: { sucursalId: branchId, usuarioId: access.userId } },
-          select: { sucursalId: true },
-        });
-        if (!membership) throw new ReturnError("No tienes acceso a esta sucursal.", 403);
+        if (!branchAccess.branchIds.includes(branchId)) {
+          throw new ReturnError("No tienes acceso a esta sucursal.", 403);
+        }
         if (body.action === "RECHAZAR") {
           const updated = await transaction.devolucionVenta.updateMany({
             where: { id: requestReturn.id, estado: "PENDIENTE" },
@@ -386,9 +382,6 @@ export async function PATCH(request: Request) {
           requestReturn.factura.tipoVenta !== "NOTA_VENTA"
         ) {
           throw new ReturnError("Solo se pueden aprobar devoluciones de notas de venta vigentes.", 409);
-        }
-        if (requestReturn.producto.granel) {
-          throw new ReturnError("Las devoluciones de productos a granel requieren una migración del esquema.", 400);
         }
         const cashier =
           requestReturn.factura.metodoPago === "EFECTIVO"
@@ -468,11 +461,13 @@ export async function PATCH(request: Request) {
             _sum: { cantidad: true },
           }),
         ]);
+        const returnQuantity = new Prisma.Decimal(requestReturn.cantidad);
+        const returnQuantityNumber = Number(returnQuantity);
         const soldTotal = saleLines.reduce((sum, line) => sum + Number(line.cantidad), 0);
-        if ((productReturns._sum?.cantidad ?? 0) + requestReturn.cantidad > soldTotal) {
+        if (Number(productReturns._sum?.cantidad ?? 0) + returnQuantityNumber > soldTotal) {
           throw new ReturnError("La cantidad aprobada supera las unidades disponibles de la venta.", 409);
         }
-        let legacyRemaining = legacyReturns._sum?.cantidad ?? 0;
+        let legacyRemaining = Number(legacyReturns._sum?.cantidad ?? 0);
         let legacyForLine = 0;
         for (const line of saleLines) {
           const reserved = Math.min(Number(line.cantidad), legacyRemaining);
@@ -480,14 +475,17 @@ export async function PATCH(request: Request) {
           legacyRemaining -= reserved;
         }
         if (
-          (lineReturns._sum?.cantidad ?? 0) + legacyForLine + requestReturn.cantidad >
+          Number(lineReturns._sum?.cantidad ?? 0) + legacyForLine + returnQuantityNumber >
           Number(saleLine.cantidad)
         ) {
           throw new ReturnError("La cantidad aprobada supera las unidades disponibles del lote original.", 409);
         }
 
         const refundCents =
-          Math.round(Number(saleLine.precioUnitario) * 100) * requestReturn.cantidad;
+          Math.round(
+            Math.round(Number(saleLine.precioUnitario) * 100) *
+            Number(returnQuantity),
+          );
         if (!Number.isSafeInteger(refundCents) || refundCents <= 0) {
           throw new ReturnError("El monto del reembolso no es válido.", 409);
         }
@@ -524,8 +522,8 @@ export async function PATCH(request: Request) {
             await transaction.stock.update({
               where: { id: stock.id },
               data: {
-                cantidadDisponible: { increment: requestReturn.cantidad },
-                stockTotal: { increment: requestReturn.cantidad },
+                cantidadDisponible: { increment: returnQuantity },
+                stockTotal: { increment: returnQuantity },
               },
             });
           } else {
@@ -533,8 +531,8 @@ export async function PATCH(request: Request) {
               data: {
                 idProducto: requestReturn.idProducto,
                 sucursalId: branchId,
-                cantidadDisponible: requestReturn.cantidad,
-                stockTotal: requestReturn.cantidad,
+                cantidadDisponible: returnQuantity,
+                stockTotal: returnQuantity,
               },
             });
           }
@@ -547,11 +545,11 @@ export async function PATCH(request: Request) {
             if (lotStock) {
               await transaction.stockLote.update({
                 where: { id: lotStock.id },
-                data: { cantidad: { increment: requestReturn.cantidad } },
+                data: { cantidad: { increment: returnQuantity } },
               });
             } else {
               await transaction.stockLote.create({
-                data: { idLote: lot.id, cantidad: requestReturn.cantidad },
+                data: { idLote: lot.id, cantidad: returnQuantity },
               });
             }
           }
@@ -565,9 +563,9 @@ export async function PATCH(request: Request) {
               idLote: lot?.id ?? null,
               numeroLote: lot?.numeroLote ?? null,
               fechaVencimientoLote: lot?.fechaVencimiento ?? null,
-              cantidad: requestReturn.cantidad,
+              cantidad: returnQuantity,
               stockAnterior: previous,
-              stockPosterior: previous.plus(requestReturn.cantidad),
+              stockPosterior: previous.plus(returnQuantity),
               documentoReferencia: `DEVOLUCION #${requestReturn.id}`,
               idUsuario: access.userId,
               sucursalId: branchId,
@@ -599,7 +597,7 @@ export async function PATCH(request: Request) {
           where: { id: requestReturn.id, estado: "PENDIENTE" },
           data: {
             estado: "COMPLETADA",
-            cantidadAprobada: requestReturn.cantidad,
+            cantidadAprobada: returnQuantityNumber,
             idUsuarioAutoriza: access.userId,
             fechaAutorizacion: new Date(),
             fechaCompletacion: new Date(),
