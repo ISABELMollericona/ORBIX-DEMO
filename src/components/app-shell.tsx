@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import Image from "next/image";
-import { usePathname, useSearchParams } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { LogoutButton } from "@/components/logout-button";
 import {
   Activity,
@@ -194,7 +194,7 @@ export function AppShell({
   databaseConfigured: boolean;
 }) {
   const pathname = usePathname();
-  const searchParams = useSearchParams();
+  const [search, setSearch] = useState("");
   const [mobileOpen, setMobileOpen] = useState(false);
   const sidebarCollapsed = useSyncExternalStore(subscribeToSidebar, getSidebarSnapshot, () => false);
   const [allowedModules, setAllowedModules] = useState<string[] | null>(null);
@@ -204,6 +204,7 @@ export function AppShell({
   const [themeLoaded, setThemeLoaded] = useState(false);
   const [themeError, setThemeError] = useState("");
   const [windowMaximized, setWindowMaximized] = useState(false);
+  const searchParams = new URLSearchParams(search);
   const windowControlsAvailable = useSyncExternalStore(
     subscribeToNothing,
     getWindowControlsSnapshot,
@@ -243,6 +244,15 @@ export function AppShell({
     ? openGroupsState.groups
     : [...new Set([...openGroupsState.groups, ...activeGroups])];
   const mainRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    function syncSearch() {
+      setSearch(window.location.search);
+    }
+    syncSearch();
+    window.addEventListener("popstate", syncSearch);
+    return () => window.removeEventListener("popstate", syncSearch);
+  }, [pathname]);
 
   useEffect(() => {
     const fontSizes = {
@@ -617,7 +627,11 @@ export function AppShell({
                       <Link
                         key={href}
                         href={href}
-                        onClick={() => setMobileOpen(false)}
+                        onClick={() => {
+                          setMobileOpen(false);
+                          const query = href.split("?", 2)[1]?.split("#", 1)[0] ?? "";
+                          setSearch(query ? `?${query}` : "");
+                        }}
                         aria-current={active ? "page" : undefined}
                         title={sidebarIsCollapsed ? label : undefined}
                         className={`flex h-10 items-center rounded-lg text-[13px] font-medium transition ${
