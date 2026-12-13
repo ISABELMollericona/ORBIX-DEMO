@@ -202,7 +202,7 @@ export async function GET(request: Request) {
     }),
     prisma.movimientoBancario.groupBy({
       by: ["estadoConciliacion", "tipo"],
-      where,
+      where: { ...where, estadoConciliacion: undefined },
       _count: { _all: true },
       _sum: { monto: true },
     }),
@@ -252,6 +252,79 @@ export async function GET(request: Request) {
   });
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// Como el ReconciliadorBancarioService de CHAVIX: primero monto exacto a ±3 días; si no,
+// monto a ±5 % y ±5 días (queda como variación). Depósitos con facturas y retiros con compras.
+// A diferencia de CHAVIX solo toca movimientos pendientes y documentos sin vincular.
+async function findMatch(movement: { tipo: string; monto: Prisma.Decimal; fecha: Date; sucursalId: number }) {
+  for (const { days, margin } of [{ days: 3, margin: 0 }, { days: 5, margin: 0.05 }]) {
+    const day = Date.parse(`${movement.fecha.toISOString().slice(0, 10)}T00:00:00-04:00`);
+    const dates = { gte: new Date(day - days * DAY_MS), lt: new Date(day + (days + 1) * DAY_MS) };
+    const amount = { gte: movement.monto.mul(1 - margin), lte: movement.monto.mul(1 + margin) };
+    if (movement.tipo === "DEPOSITO") {
+      const invoice = await prisma.factura.findFirst({
+        where: { sucursalId: movement.sucursalId, estado: { not: "ANULADA" }, montoTotal: amount, fecha: dates, movimientoBancario: { is: null } },
+        orderBy: { id: "asc" },
+        select: { id: true, montoTotal: true },
+      });
+      if (invoice) return { idFactura: invoice.id, idCompra: null, documentAmount: invoice.montoTotal };
+    } else {
+      const purchase = await prisma.compra.findFirst({
+        where: { sucursalId: movement.sucursalId, estado: "ACTIVA", totalPagar: amount, createdAt: dates, movimientoBancario: { is: null } },
+        orderBy: { id: "asc" },
+        select: { id: true, totalPagar: true },
+      });
+      if (purchase) return { idFactura: null, idCompra: purchase.id, documentAmount: purchase.totalPagar };
+    }
+  }
+  return null;
+}
+
+async function reconcilePeriod(userId: number, branchIds: number[], from: Date, until: Date) {
+  const movements = await prisma.movimientoBancario.findMany({
+    where: { sucursalId: { in: branchIds }, fecha: { gte: from, lt: until }, estadoConciliacion: "PENDIENTE", idFactura: null, idCompra: null },
+    orderBy: [{ fecha: "asc" }, { id: "asc" }],
+    take: 500,
+    select: { id: true, tipo: true, monto: true, fecha: true, sucursalId: true },
+  });
+  const summary = { total: movements.length, reconciled: 0, variances: 0, pending: 0 };
+  for (const movement of movements) {
+    const match = await findMatch({ ...movement, sucursalId: movement.sucursalId! });
+    if (!match) {
+      summary.pending += 1;
+      continue;
+    }
+    const difference = movement.monto.minus(match.documentAmount);
+    const exact = difference.isZero();
+    try {
+      const updated = await prisma.movimientoBancario.updateMany({
+        where: { id: movement.id, estadoConciliacion: "PENDIENTE", idFactura: null, idCompra: null },
+        data: {
+          idFactura: match.idFactura,
+          idCompra: match.idCompra,
+          conciliado: exact,
+          estadoConciliacion: exact ? "CONCILIADA" : "VARIACION_PENDIENTE",
+          diferencia: difference,
+          observacion: exact ? null : `Diferencia de monto: ${difference.toFixed(2)}`,
+          idUsuario: userId,
+        },
+      });
+      if (updated.count !== 1) continue;
+      if (exact) summary.reconciled += 1;
+      else summary.variances += 1;
+    } catch (error) {
+      // Otro usuario vinculó el mismo documento entre la búsqueda y el guardado.
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002")) throw error;
+      summary.pending += 1;
+    }
+  }
+  await prisma.auditoriaSystem.create({
+    data: { tabla: "movimientos_bancarios", accion: "RECONCILIAR", idUsuario: userId, datosDespues: { desde: from.toISOString().slice(0, 10), ...summary } },
+  });
+  return summary;
+}
+
 export async function POST(request: Request) {
   let body: unknown;
   try {
@@ -263,13 +336,27 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "La acción solicitada no es válida." }, { status: 400 });
   }
   const action = body.action;
-  if (action !== "IMPORTAR" && action !== "VINCULAR" && action !== "ACEPTAR_VARIACION" && action !== "DESVINCULAR") {
+  if (action !== "IMPORTAR" && action !== "RECONCILIAR" && action !== "VINCULAR" && action !== "ACEPTAR_VARIACION" && action !== "DESVINCULAR") {
     return NextResponse.json({ error: "La acción solicitada no es válida." }, { status: 400 });
   }
   const access = await requirePermission("finanzas", action === "IMPORTAR" ? "CREAR" : "EDITAR");
   if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
   const branchAccess = await getBranchAccess(access.userId);
   if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
+
+  if (action === "RECONCILIAR") {
+    const from = parseIsoQuery(typeof body.from === "string" ? body.from : null);
+    const to = parseIsoQuery(typeof body.to === "string" ? body.to : null);
+    if (!from || !to || to < from || to.getTime() - from.getTime() > 366 * DAY_MS) {
+      return NextResponse.json({ error: "Indica Fecha Inicio y Fecha Fin válidas (máximo 367 días)." }, { status: 400 });
+    }
+    const branchIds = typeof body.branchId === "number"
+      ? branchAccess.branchIds.filter((id) => id === body.branchId)
+      : branchAccess.branchIds;
+    if (!branchIds.length) return NextResponse.json({ error: "No tienes acceso a esta sucursal." }, { status: 403 });
+    const summary = await reconcilePeriod(access.userId, branchIds, from, new Date(to.getTime() + DAY_MS));
+    return NextResponse.json({ summary });
+  }
 
   if (action === "IMPORTAR") {
     if (

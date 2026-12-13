@@ -1,743 +1,511 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
-import {
-  AlertTriangle,
-  ChevronLeft,
-  ChevronRight,
-  Download,
-  Eye,
-  FilePlus2,
-  LoaderCircle,
-  Search,
-  Send,
-  X,
-} from "lucide-react";
-import { ModuleToolbar } from "@/components/module-toolbar";
+import { printPage } from "@/lib/desktop";
+import { useCallback, useEffect, useState } from "react";
+import { useTouchLayout } from "@/lib/use-touch-layout";
+import { stackLabels } from "@/app/reportes/stack-labels";
+import { ClipboardList, Lightbulb, Menu, Printer, Scissors } from "lucide-react";
 
-type Note = {
-  id: number;
-  tipo: "CREDITO" | "DEBITO";
-  nroNota: string | null;
-  nombreRazonSocial: string | null;
-  nitCiCex: string | null;
-  glosaObservacion: string | null;
-  estado: string;
-  estadoSiat: string | null;
-  cuf: string | null;
-  fechaNota: string | null;
-  createdAt: string;
-  importeFactura: number | null;
-  descuentoGeneral: number | null;
-  totalFactura: number | null;
-  importeDevolucion: number | null;
-  descuentoDevolucion: number | null;
-  totalDevolucion: number | null;
-  factura: {
-    id: number;
-    numeroFactura: string | null;
-    fecha: string;
-    nombreCliente: string | null;
-    nitCi: string | null;
-    montoTotal: number;
-    sucursal: string | null;
-  } | null;
-};
-type Invoice = {
-  id: number;
-  numeroFactura: string | null;
-  fecha: string;
-  nitCi: string | null;
-  nombreCliente: string | null;
-  total: number;
+type Item = {
+  productId: number;
+  nombre: string;
+  marca: string;
+  unidad: string;
+  cantidad: number;
+  precio: number;
   descuento: number;
-  montoTotal: number;
-  sucursalId: number | null;
-  siatFactura: { cuf: string | null; estado: string } | null;
+  subtotal: number;
+  vencimiento: string | null;
+  existencia: number;
 };
-type NotesData = {
-  records: Note[];
-  invoices: Invoice[];
-  total: number;
-  page: number;
-  pageSize: number;
-  pages: number;
-  siat: { configured: boolean; emissionAvailable: boolean };
+type ReturnLine = Item & { devolver: string };
+type Sale = { id: number; facturaNo: string; fecha: string; nit: string | null; nombre: string | null; importe: number; descuento: number; total: number; items: Item[] };
+type PanelRow = { id: number; nroNota?: string | null; fechaEmision?: string; facturaNo: string | null; fechaFactura: string | null; nit: string | null; nombre: string | null; total?: number };
+type SavedNote = {
+  id: number;
+  nroNota: string | null;
+  nitCiCex: string | null;
+  nombreRazonSocial: string | null;
+  fechaFactura: string | null;
+  facturaNo: string | null;
+  fechaNota: string | null;
+  glosaObservacion: string | null;
+  importeFactura: string | null;
+  descuentoGeneral: string | null;
+  totalFactura: string | null;
+  descuentoDevolucion: string | null;
+  detalles: { id: number; seccion: string; idProducto: number | null; descripcion: string | null; cantidad: string; precioUnitario: string; subtotal: string }[];
 };
-type Filters = { buscar: string; tipo: string; estado: string; desde: string; hasta: string };
-type NoteForm = {
-  tipo: "CREDITO" | "DEBITO";
-  idFactura: string;
-  importeDevolucion: string;
-  descuentoDevolucion: string;
-  glosaObservacion: string;
-};
-type NotesPanelTab = "notas" | "facturas";
 
-const emptyFilters: Filters = { buscar: "", tipo: "", estado: "", desde: "", hasta: "" };
-const emptyForm: NoteForm = {
-  tipo: "CREDITO",
-  idFactura: "",
-  importeDevolucion: "",
-  descuentoDevolucion: "0",
-  glosaObservacion: "",
-};
-const money = new Intl.NumberFormat("es-BO", { style: "currency", currency: "BOB" });
-const dateTime = new Intl.DateTimeFormat("es-BO", {
-  day: "2-digit",
-  month: "2-digit",
-  year: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-  timeZone: "America/La_Paz",
-});
-const csvCell = (value: string | number) => `"${String(value).replace(/"/g, '""')}"`;
+const siatPending = "El envío de notas ante el SIN todavía no está conectado en ORBIX.";
+const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/La_Paz" }).format(new Date());
+const daysAgo = (days: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/La_Paz" }).format(new Date(Date.now() - days * 86_400_000));
+const day = (value: string | null | undefined) => (value ? new Date(value).toLocaleDateString("es-BO", { timeZone: "America/La_Paz" }) : "");
+const itemColumns = ["Nombre Comercial", "Marca", "Cantidad", "Unidad Medida", "Precio Unit.", "Dto.(%)", "Dto.", "Sub Total", "Vencimiento", "Existencia"];
+const lineDiscountPercent = (item: Item) => (item.cantidad * item.precio > 0 ? (item.descuento / (item.cantidad * item.precio)) * 100 : 0);
+const returnSubtotal = (line: ReturnLine) => (line.cantidad > 0 ? Math.round((line.subtotal * Number(line.devolver || 0) * 100) / line.cantidad) / 100 : 0);
 
-function noteStatusClass(status: string) {
-  if (status === "ACTIVA") return "bg-emerald-100 text-emerald-800";
-  if (status === "PENDIENTE_SIAT" || status.startsWith("PENDIENTE")) return "bg-amber-100 text-amber-900";
-  if (status === "ANULADA" || status === "RECHAZADA") return "bg-rose-100 text-rose-800";
-  return "bg-slate-100 text-slate-700";
-}
+const laPazDate = (value: string | null | undefined) => (value ? new Intl.DateTimeFormat("en-CA", { timeZone: "America/La_Paz" }).format(new Date(value)) : "");
+// El vencimiento es una fecha sin hora: se muestra en UTC para que no retroceda un día.
+const expiry = (value: string | null | undefined) => (value ? new Date(value).toLocaleDateString("es-BO", { timeZone: "UTC" }) : "");
+const emptyHeader = () => ({ nit: "", nombre: "", fechaFactura: "", fechaNota: today(), glosa: "", facturaNo: "", notaNo: "" });
 
-function noteStatusLabel(status: string) {
-  const labels: Record<string, string> = {
-    BORRADOR: "Borrador",
-    PENDIENTE_SIAT: "Pendiente SIAT",
-    ACTIVA: "Registrada",
-    ANULADA: "Anulada",
-    RECHAZADA: "Rechazada",
-  };
-  return labels[status] ?? status.replaceAll("_", " ");
-}
-
-export default function NotesPage() {
-  const [draftFilters, setDraftFilters] = useState<Filters>(emptyFilters);
-  const [filters, setFilters] = useState<Filters>(emptyFilters);
-  const [page, setPage] = useState(1);
-  const [refreshKey, setRefreshKey] = useState(0);
-  const [data, setData] = useState<NotesData | null>(null);
-  const [loadedQuery, setLoadedQuery] = useState("");
-  const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
-  const [form, setForm] = useState<NoteForm>(emptyForm);
+export default function CreditDebitNotesPage() {
+  const [header, setHeader] = useState(emptyHeader);
+  const [invoiceId, setInvoiceId] = useState<number | null>(null);
+  const [totals, setTotals] = useState({ importe: 0, descuento: 0, total: 0 });
+  const [items, setItems] = useState<Item[]>([]);
+  const [returns, setReturns] = useState<ReturnLine[]>([]);
+  const [discount, setDiscount] = useState("0.00");
+  const [savedId, setSavedId] = useState<number | null>(null);
+  const [panelOpen, setPanelOpen] = useState(false);
+  const layout = useTouchLayout();
+  const touch = layout !== "desktop";
+  // En el celular no hay selector de columna: se busca en todas.
+  const phone = layout === "mobile";
+  const [panelTab, setPanelTab] = useState<"nota" | "venta">("nota");
+  const [panelRows, setPanelRows] = useState<PanelRow[]>([]);
+  const [filters, setFilters] = useState(() => ({ periodo: "personalizado", desde: daysAgo(90), hasta: today(), campo: "", buscar: "" }));
+  const [exchangeRate, setExchangeRate] = useState(6.96);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
   const [saving, setSaving] = useState(false);
-  const [createOpen, setCreateOpen] = useState(false);
-  const [selectedNote, setSelectedNote] = useState<Note | null>(null);
-  const [panelVisible, setPanelVisible] = useState(true);
-  const [panelTab, setPanelTab] = useState<NotesPanelTab>("notas");
-  const [panelSearch, setPanelSearch] = useState("");
-
-  const query = useMemo(() => {
-    const params = new URLSearchParams({ pagina: String(page) });
-    for (const [key, value] of Object.entries(filters)) {
-      if (value.trim()) params.set(key, value.trim());
-    }
-    return params.toString();
-  }, [filters, page]);
-  const requestKey = `${query}:${refreshKey}`;
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
 
   useEffect(() => {
-    let active = true;
-    void fetch(`/api/notas-credito-debito?${query}`, { cache: "no-store" })
-      .then(async (response) => {
-        const result = await response.json() as NotesData & { error?: string };
-        if (!response.ok) throw new Error(result.error || "No se pudieron cargar las notas.");
-        return result;
-      })
-      .then((result) => {
-        if (!active) return;
-        setData(result);
-        setError("");
-      })
-      .catch((loadError: unknown) => {
-        if (!active) return;
-        setData(null);
-        setError(loadError instanceof Error ? loadError.message : "No se pudieron cargar las notas.");
-      })
-      .finally(() => {
-        if (active) setLoadedQuery(requestKey);
-      });
-    return () => { active = false; };
-  }, [query, requestKey]);
+    let current = true;
+    const timeout = window.setTimeout(() => {
+      const query = new URLSearchParams({ panel: panelTab, desde: filters.desde, hasta: filters.hasta, campo: phone ? "" : filters.campo, buscar: filters.buscar });
+      void fetch(`/api/notas-credito-debito?${query}`, { cache: "no-store" })
+        .then(async (response) => {
+          const result = await response.json() as { rows?: PanelRow[]; exchangeRate?: number; error?: string };
+          if (!response.ok) throw new Error(result.error || "No se pudieron cargar los datos.");
+          if (!current) return;
+          setPanelRows(result.rows ?? []);
+          setExchangeRate(result.exchangeRate ?? 6.96);
+        })
+        .catch((loadError: unknown) => {
+          if (current) setError(loadError instanceof Error ? loadError.message : "No se pudieron cargar los datos.");
+        });
+    }, 250);
+    return () => { current = false; window.clearTimeout(timeout); };
+  }, [panelTab, filters, reloadKey, phone]);
 
-  const loading = loadedQuery !== requestKey;
-  const selectedInvoice = data?.invoices.find((invoice) => String(invoice.id) === form.idFactura) ?? null;
+  const amount = returns.reduce((sum, line) => sum + returnSubtotal(line), 0);
+  const returnTotal = Math.max(0, amount - (Number(discount) || 0));
+  const returnQuantity = returns.reduce((sum, line) => sum + Number(line.devolver || 0), 0);
 
-  function applyFilters(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (draftFilters.desde && draftFilters.hasta && draftFilters.desde > draftFilters.hasta) {
-      setError("La fecha inicial no puede ser posterior a la fecha final.");
+  const newNote = useCallback(() => {
+    setHeader(emptyHeader());
+    setInvoiceId(null);
+    setTotals({ importe: 0, descuento: 0, total: 0 });
+    setItems([]);
+    setReturns([]);
+    setDiscount("0.00");
+    setSavedId(null);
+    setError("");
+    setNotice("");
+  }, []);
+
+  async function loadSale(id: number) {
+    setError("");
+    setNotice("");
+    const response = await fetch(`/api/notas-credito-debito?factura=${id}`, { cache: "no-store" });
+    const result = await response.json() as { sale?: Sale; error?: string };
+    if (!response.ok || !result.sale) {
+      setError(result.error || "No se pudo cargar la factura.");
+      return;
+    }
+    const sale = result.sale;
+    setHeader({ ...emptyHeader(), nit: sale.nit ?? "", nombre: sale.nombre ?? "", fechaFactura: laPazDate(sale.fecha), facturaNo: sale.facturaNo });
+    setInvoiceId(sale.id);
+    setTotals({ importe: sale.importe, descuento: sale.descuento, total: sale.total });
+    setItems(sale.items);
+    setReturns([]);
+    setDiscount("0.00");
+    setSavedId(null);
+  }
+
+  async function loadNote(id: number) {
+    setError("");
+    setNotice("");
+    const response = await fetch(`/api/notas-credito-debito?nota=${id}`, { cache: "no-store" });
+    const result = await response.json() as { note?: SavedNote; error?: string };
+    if (!response.ok || !result.note) {
+      setError(result.error || "No se pudo cargar la nota.");
+      return;
+    }
+    const note = result.note;
+    const toItem = (line: SavedNote["detalles"][number]): Item => ({
+      productId: line.idProducto ?? -line.id,
+      nombre: line.descripcion ?? "",
+      marca: "",
+      unidad: "",
+      cantidad: Number(line.cantidad),
+      precio: Number(line.precioUnitario),
+      descuento: Math.max(0, Number(line.cantidad) * Number(line.precioUnitario) - Number(line.subtotal)),
+      subtotal: Number(line.subtotal),
+      vencimiento: null,
+      existencia: 0,
+    });
+    setHeader({
+      nit: note.nitCiCex ?? "",
+      nombre: note.nombreRazonSocial ?? "",
+      fechaFactura: laPazDate(note.fechaFactura),
+      fechaNota: note.fechaNota?.slice(0, 10) ?? "",
+      glosa: note.glosaObservacion ?? "",
+      facturaNo: note.facturaNo ?? "",
+      notaNo: note.nroNota ?? "",
+    });
+    setInvoiceId(null);
+    setTotals({ importe: Number(note.importeFactura ?? 0), descuento: Number(note.descuentoGeneral ?? 0), total: Number(note.totalFactura ?? 0) });
+    setItems(note.detalles.filter((line) => line.seccion === "FACTURA").map(toItem));
+    setReturns(note.detalles.filter((line) => line.seccion === "DEVOLUCION").map((line) => ({ ...toItem(line), devolver: line.cantidad })));
+    setDiscount(Number(note.descuentoDevolucion ?? 0).toFixed(2));
+    setSavedId(note.id);
+  }
+
+  function addReturn(item: Item) {
+    if (savedId !== null) return;
+    if (returns.some((line) => line.productId === item.productId)) {
+      setError("Este artículo ya está en la devolución.");
       return;
     }
     setError("");
-    setPage(1);
-    setFilters({ ...draftFilters });
+    setReturns((current) => [...current, { ...item, devolver: String(item.cantidad) }]);
+    setNotice(`${item.nombre} agregado`);
   }
 
-  function updateFilter(key: keyof Filters, value: string) {
-    setDraftFilters((current) => ({ ...current, [key]: value }));
+  function lookupCustomer() {
+    const nit = header.nit.trim();
+    if (!nit || savedId !== null) return;
+    void fetch(`/api/clientes?column=nitCi&q=${encodeURIComponent(nit)}`, { cache: "no-store" })
+      .then((response) => response.json() as Promise<{ customers?: { nitCi: string | null; nombre: string }[] }>)
+      .then((result) => {
+        const customer = result.customers?.find((candidate) => candidate.nitCi?.toLowerCase() === nit.toLowerCase());
+        if (customer) setHeader((current) => ({ ...current, nombre: customer.nombre }));
+      })
+      .catch(() => undefined);
   }
 
-  function openCreate(invoiceId?: number) {
-    setForm({ ...emptyForm, idFactura: invoiceId ? String(invoiceId) : "" });
+  async function save() {
+    setNotice("");
+    if (savedId !== null) {
+      setError("Esta nota ya está guardada.");
+      return;
+    }
+    const missing = !header.nit.trim() ? "Por favor ingrese NIT/CI/CEX"
+      : !header.nombre.trim() ? "Por favor ingrese Nombre/Razón Social"
+        : !header.facturaNo.trim() ? "Por favor ingrese Número de Factura"
+          : !header.fechaNota ? "Por favor ingrese Fecha de Nota"
+            : invoiceId === null ? "Cargue una factura para generar la nota."
+              : !returns.some((line) => Number(line.devolver) > 0) ? "Debe especificar al menos una cantidad en los artículos de devolución."
+                : "";
+    if (missing) {
+      setError(missing);
+      return;
+    }
     setError("");
-    setSuccess("");
-    setCreateOpen(true);
-  }
-
-  function updateForm<Key extends keyof NoteForm>(key: Key, value: NoteForm[Key]) {
-    setForm((current) => ({ ...current, [key]: value }));
-  }
-
-  async function saveNote(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
     setSaving(true);
-    setError("");
-    setSuccess("");
     try {
       const response = await fetch("/api/notas-credito-debito", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          ...form,
-          idFactura: Number(form.idFactura),
-          importeDevolucion: Number(form.importeDevolucion),
-          descuentoDevolucion: Number(form.descuentoDevolucion || 0),
+          idFactura: invoiceId,
+          nit: header.nit,
+          nombre: header.nombre,
+          fechaNota: header.fechaNota,
+          glosa: header.glosa,
+          descuento: Number(discount) || 0,
+          items: returns.map((line) => ({ productId: line.productId, cantidad: Number(line.devolver) })),
         }),
       });
-      const result = await response.json() as { error?: string; message?: string };
-      if (!response.ok) throw new Error(result.error || "No se pudo registrar la nota.");
-      setCreateOpen(false);
-      setSuccess(result.message || "Nota registrada como pendiente de emisión SIAT.");
-      setPage(1);
-      setRefreshKey((value) => value + 1);
+      const result = await response.json() as { note?: { id: number; nroNota: string }; message?: string; error?: string };
+      if (!response.ok || !result.note) throw new Error(result.error || "No se pudo guardar la nota.");
+      setSavedId(result.note.id);
+      setHeader((current) => ({ ...current, notaNo: result.note!.nroNota }));
+      setNotice(result.message ?? "");
+      setReloadKey((value) => value + 1);
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : "No se pudo registrar la nota.");
+      setError(saveError instanceof Error ? saveError.message : "No se pudo guardar la nota.");
     } finally {
       setSaving(false);
     }
   }
 
-  function exportCsv() {
-    if (!data?.records.length) return;
+  function exportExcel() {
+    setMenuOpen(false);
     const rows = [
-      ["ID", "Tipo", "N.º nota", "Factura", "Cliente", "NIT/CI", "Fecha", "Importe factura", "Importe nota", "Estado", "Estado SIAT", "CUF"],
-      ...data.records.map((note) => [
-        note.id,
-        note.tipo,
-        note.nroNota ?? `Nota #${note.id}`,
-        note.factura?.numeroFactura ?? "—",
-        note.nombreRazonSocial ?? "Consumidor final",
-        note.nitCiCex ?? "",
-        dateTime.format(new Date(note.fechaNota ?? note.createdAt)),
-        note.totalFactura ?? 0,
-        note.totalDevolucion ?? 0,
-        noteStatusLabel(note.estado),
-        note.estadoSiat ?? "Sin envío",
-        note.cuf ?? "",
-      ]),
+      ["NIT/CI/CEX", header.nit],
+      ["Nombre/Razón Social", header.nombre],
+      ["Factura No", header.facturaNo],
+      ["Nota No", header.notaNo],
+      [],
+      ["Nombre Comercial", "Cantidad", "Precio Unit.", "Sub Total"],
+      ...returns.map((line) => [line.nombre, line.devolver, line.precio.toFixed(2), returnSubtotal(line).toFixed(2)]),
+      [],
+      ["Total Bs", returnTotal.toFixed(2)],
     ];
-    const blob = new Blob(["\uFEFF", rows.map((row) => row.map(csvCell).join(",")).join("\r\n")], {
-      type: "text/csv;charset=utf-8",
-    });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `notas-credito-debito-pagina-${page}.csv`;
-    anchor.click();
-    URL.revokeObjectURL(url);
+    const csv = rows.map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(",")).join("\r\n");
+    const url = URL.createObjectURL(new Blob(["﻿", csv], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `nota-credito-${header.notaNo || "borrador"}.csv`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  const noteCount = data?.records.length ?? 0;
-  const creditCount = data?.records.filter((note) => note.tipo === "CREDITO").length ?? 0;
-  const debitCount = data?.records.filter((note) => note.tipo === "DEBITO").length ?? 0;
-  const pendingCount = data?.records.filter((note) => note.estado === "PENDIENTE_SIAT").length ?? 0;
-  const creditLimit = selectedInvoice?.montoTotal ?? 0;
-  const enteredAmount = Number(form.importeDevolucion);
-  const enteredDiscount = Number(form.descuentoDevolucion || 0);
-  const noteTotal = Math.max(0, enteredAmount - enteredDiscount);
-  const panelQuery = panelSearch.trim().toLocaleLowerCase("es");
-  const panelNotes = (data?.records ?? []).filter((note) =>
-    `${note.id} ${note.nroNota ?? ""} ${note.factura?.numeroFactura ?? ""} ${note.nombreRazonSocial ?? ""} ${note.nitCiCex ?? ""}`
-      .toLocaleLowerCase("es").includes(panelQuery),
+  function printNote() {
+    setMenuOpen(false);
+    window.setTimeout(() => void printPage(), 50);
+  }
+
+  function changePeriod(periodo: string) {
+    const end = today();
+    const range = periodo === "hoy" ? { desde: end, hasta: end }
+      : periodo === "semana" ? { desde: daysAgo((new Date(`${end}T12:00:00Z`).getUTCDay() + 6) % 7), hasta: end }
+        : periodo === "mes" ? { desde: `${end.slice(0, 8)}01`, hasta: end }
+          : {};
+    setFilters((current) => ({ ...current, periodo, ...range }));
+  }
+
+  const input = "h-8 w-full rounded border border-slate-300 bg-white px-2 text-xs read-only:bg-slate-100";
+  const field = (label: string, key: keyof ReturnType<typeof emptyHeader>, props: { type?: string; readOnly?: boolean; onBlur?: () => void } = {}) => (
+    <label className="grid grid-cols-[130px_minmax(0,1fr)] items-center gap-2 text-xs font-medium text-slate-600 ga-field">
+      {label}
+      <input {...props} value={header[key]} onChange={(event) => setHeader((current) => ({ ...current, [key]: event.target.value }))} className={input} />
+    </label>
   );
-  const panelInvoices = (data?.invoices ?? []).filter((invoice) =>
-    `${invoice.numeroFactura ?? ""} ${invoice.nombreCliente ?? ""} ${invoice.nitCi ?? ""}`
-      .toLocaleLowerCase("es").includes(panelQuery),
+  const table = (rows: (Item | ReturnLine)[], editable: boolean) => (
+    <div className="max-h-56 min-h-28 overflow-auto rounded border border-slate-200 ga-scroll">
+      <table className="w-full min-w-[820px] text-left text-[11px] ga-stack" style={stackLabels(touch ? [...itemColumns, "Acción"] : itemColumns)}>
+        <thead className="sticky top-0 bg-[var(--orbix-brand)] text-[10px] text-white">
+          <tr>{itemColumns.map((column) => <th key={column} className="px-2 py-1.5 font-semibold">{column}</th>)}{touch && <th className="px-2 py-1.5 font-semibold">Acción</th>}</tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr
+              key={row.productId}
+              onDoubleClick={editable ? undefined : () => addReturn(row)}
+              onContextMenu={editable && savedId === null ? (event) => {
+                event.preventDefault();
+                setReturns((current) => current.filter((line) => line.productId !== row.productId));
+              } : undefined}
+              className={`border-b border-slate-100 ${editable ? "" : "cursor-pointer hover:bg-[var(--orbix-brand-soft)]"}`}
+            >
+              <td className="px-2 py-1">{row.nombre}</td>
+              <td className="px-2 py-1">{row.marca}</td>
+              <td className="px-2 py-1">
+                {editable ? (
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    aria-label={`Cantidad a devolver de ${row.nombre}`}
+                    readOnly={savedId !== null}
+                    value={(row as ReturnLine).devolver}
+                    onChange={(event) => setReturns((current) => current.map((line) => (line.productId === row.productId ? { ...line, devolver: event.target.value } : line)))}
+                    className="h-6 w-20 rounded border border-slate-300 px-1 text-right"
+                  />
+                ) : row.cantidad.toFixed(2)}
+              </td>
+              <td className="px-2 py-1">{row.unidad}</td>
+              <td className="px-2 py-1 text-right">{row.precio.toFixed(2)}</td>
+              <td className="px-2 py-1 text-right">{lineDiscountPercent(row).toFixed(2)}</td>
+              <td className="px-2 py-1 text-right">{row.descuento.toFixed(2)}</td>
+              <td className="px-2 py-1 text-right">{(editable && savedId === null ? returnSubtotal(row as ReturnLine) : row.subtotal).toFixed(2)}</td>
+              <td className="px-2 py-1">{expiry(row.vencimiento)}</td>
+              <td className="px-2 py-1 text-right">{row.existencia.toFixed(2)}</td>
+              {touch && (
+                <td className="px-2 py-1">
+                  {editable ? (
+                    savedId === null && (
+                      <button type="button" className="ga-row-button ga-row-button-bad" aria-label={`Quitar ${row.nombre}`} onClick={() => setReturns((current) => current.filter((line) => line.productId !== row.productId))}>Quitar</button>
+                    )
+                  ) : (
+                    <button type="button" className="ga-row-button" aria-label={`Agregar ${row.nombre} a la devolución`} onClick={() => addReturn(row)}>Agregar</button>
+                  )}
+                </td>
+              )}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 
   return (
-    <div className="space-y-4">
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--orbix-brand)]">Ventas</p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-950">Notas de crédito y débito</h1>
-          <p className="mt-1 text-xs text-slate-500">Consulta, preparación y seguimiento de notas asociadas a facturas aceptadas por SIAT.</p>
-        </div>
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <ModuleToolbar
-            links={[
-              { label: "Ventas", href: "/ventas" },
-              { label: "Cotizaciones", href: "/cotizaciones" },
-              { label: "Compras", href: "/compras" },
-              { label: "Productos", href: "/productos" },
-              { label: "Inventario", href: "/inventario" },
-              { label: "Informes / Kardex", href: "/inventario/reportes" },
-            ]}
-            panelVisible={panelVisible}
-            onTogglePanel={() => setPanelVisible((visible) => !visible)}
-          />
-          <button
-            type="button"
-            onClick={() => openCreate()}
-            className="inline-flex h-9 items-center gap-1.5 rounded-md bg-[var(--orbix-brand)] px-3 text-xs font-semibold text-white hover:opacity-90"
-          >
-            <FilePlus2 size={14} /> Nueva nota
-          </button>
-          <button
-            type="button"
-            disabled={!data?.records.length}
-            onClick={exportCsv}
-            className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-          >
-            <Download size={14} /> Exportar
-          </button>
-        </div>
-      </header>
-
-      {error && (
-        <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
-          {error}
-        </p>
-      )}
-      {success && (
-        <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
-          {success}
-        </p>
-      )}
-
-      <div className="flex flex-col gap-4 xl:h-[calc(100vh-220px)] xl:min-h-[560px] xl:flex-row">
-        <main className={`min-w-0 space-y-4 xl:overflow-y-auto ${panelVisible ? "flex-1 xl:w-[42%] xl:flex-none" : "w-full"}`}>
-          <div className="flex gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-950">
-            <AlertTriangle size={15} className="mt-0.5 shrink-0 text-amber-700" />
-            <p>
-              {data?.siat.configured
-                ? "Hay credenciales SIAT configuradas, pero el emisor de notas de crédito/débito aún no está integrado. Los registros nuevos quedarán pendientes y no se reportarán como emitidos."
-                : "Faltan credenciales SIAT y el emisor de notas de crédito/débito aún no está integrado. Los registros nuevos quedarán pendientes; no se realizará un envío fiscal."}
-            </p>
+    <>
+      <style jsx global>{`
+        @media print {
+          body * { visibility: hidden !important; }
+          .note-print, .note-print * { visibility: visible !important; }
+          .note-print { position: absolute !important; inset: 0 auto auto 0 !important; width: 100% !important; }
+          .note-no-print { display: none !important; }
+        }
+      `}</style>
+      <h1 className="sr-only">Notas de crédito / débito</h1>
+      <div className="flex items-start gap-3 ga-root ga-notes-root">
+        <section className="note-print min-w-0 flex-1 space-y-3 rounded-lg border border-slate-300 bg-white p-3">
+          <div className="note-no-print flex items-center justify-end gap-3 text-xs text-slate-600">
+            <label className="flex cursor-pointer items-center gap-2">
+              {panelOpen ? "Ocultar panel" : "Mostrar panel"}
+              <input type="checkbox" role="switch" checked={panelOpen} onChange={(event) => setPanelOpen(event.target.checked)} />
+            </label>
+            <div className="relative">
+              <button type="button" title="Opciones" aria-label="Opciones" aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)} className="h-7 rounded border border-slate-300 px-2 font-bold">⋯</button>
+              {menuOpen && (
+                <div role="menu" className="absolute right-0 top-full z-30 mt-1 w-56 rounded border border-slate-300 bg-white py-1 shadow-lg">
+                  <button type="button" role="menuitem" disabled title={siatPending} className="block w-full px-3 py-1.5 text-left text-slate-400">Verificar estado de nota</button>
+                  <button type="button" role="menuitem" onClick={printNote} className="block w-full px-3 py-1.5 text-left hover:bg-slate-50">Vista preliminar</button>
+                  <p className="px-3 py-1 font-semibold text-slate-500">Exportar</p>
+                  <button type="button" role="menuitem" onClick={printNote} className="block w-full px-5 py-1.5 text-left hover:bg-slate-50">PDF</button>
+                  <button type="button" role="menuitem" onClick={exportExcel} className="block w-full px-5 py-1.5 text-left hover:bg-slate-50">Excel</button>
+                  <button type="button" role="menuitem" disabled title={siatPending} className="block w-full px-3 py-1.5 text-left text-slate-400">Obtener enlace de envío</button>
+                </div>
+              )}
+            </div>
+            <span>T.C.: <strong>{exchangeRate.toFixed(2)}</strong></span>
           </div>
 
-          <section className="grid gap-2 sm:grid-cols-2 xl:grid-cols-2">
-          {[
-            ["Notas en esta página", String(noteCount)],
-            ["Créditos en página", String(creditCount)],
-            ["Débitos en página", String(debitCount)],
-            ["Pendientes en página", String(pendingCount)],
-          ].map(([label, value]) => (
-            <article key={label} className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 shadow-sm">
-              <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">{label}</p>
-              <p className="mt-1 text-lg font-semibold tabular-nums text-slate-900">{loading ? "…" : value}</p>
-            </article>
-          ))}
-          </section>
+          {error && <p role="alert" className="note-no-print rounded border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">{error}</p>}
+          {notice && <p role="status" className="note-no-print rounded border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">{notice}</p>}
 
-          <form onSubmit={applyFilters} className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
-        <div className="grid items-end gap-2 sm:grid-cols-2 lg:grid-cols-2">
-          <label className="text-[11px] font-medium text-slate-600">
-            Tipo de nota
-            <select
-              value={draftFilters.tipo}
-              onChange={(event) => updateFilter("tipo", event.target.value)}
-              className="mt-1 h-9 w-full rounded-md border border-slate-300 bg-white px-2 text-xs"
-            >
-              <option value="">Todos</option>
-              <option value="CREDITO">Crédito</option>
-              <option value="DEBITO">Débito</option>
-            </select>
-          </label>
-          <label className="text-[11px] font-medium text-slate-600">
-            Estado
-            <select
-              value={draftFilters.estado}
-              onChange={(event) => updateFilter("estado", event.target.value)}
-              className="mt-1 h-9 w-full rounded-md border border-slate-300 bg-white px-2 text-xs"
-            >
-              <option value="">Todos</option>
-              <option value="PENDIENTE_SIAT">Pendiente SIAT</option>
-              <option value="ACTIVA">Registrada</option>
-              <option value="ANULADA">Anulada</option>
-              <option value="RECHAZADA">Rechazada</option>
-              <option value="BORRADOR">Borrador</option>
-            </select>
-          </label>
-          <label className="text-[11px] font-medium text-slate-600">
-            Desde
-            <input
-              type="date"
-              value={draftFilters.desde}
-              max={draftFilters.hasta || undefined}
-              onChange={(event) => updateFilter("desde", event.target.value)}
-              className="mt-1 h-9 w-full rounded-md border border-slate-300 px-2 text-xs"
-            />
-          </label>
-          <label className="text-[11px] font-medium text-slate-600">
-            Hasta
-            <input
-              type="date"
-              value={draftFilters.hasta}
-              min={draftFilters.desde || undefined}
-              onChange={(event) => updateFilter("hasta", event.target.value)}
-              className="mt-1 h-9 w-full rounded-md border border-slate-300 px-2 text-xs"
-            />
-          </label>
-          <label className="text-[11px] font-medium text-slate-600">
-            Buscar nota / factura / cliente / NIT
-            <input
-              value={draftFilters.buscar}
-              maxLength={100}
-              onChange={(event) => updateFilter("buscar", event.target.value)}
-              placeholder="Escribe para buscar…"
-              className="mt-1 h-9 w-full rounded-md border border-slate-300 px-2.5 text-xs"
-            />
-          </label>
-          <button
-            type="submit"
-            className="inline-flex h-9 items-center justify-center gap-1.5 rounded-md bg-[var(--orbix-brand)] px-4 text-xs font-semibold text-white hover:opacity-90"
-          >
-            <Search size={14} /> Buscar
-          </button>
-        </div>
-          </form>
-        </main>
-
-        {panelVisible && (
-        <aside className="flex min-h-[520px] min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm xl:min-h-0 xl:w-[58%] xl:flex-none">
-          <div role="tablist" aria-label="Panel de notas" className="flex shrink-0 border-b border-slate-200 bg-slate-50">
-            {([
-              ["notas", "Notas"],
-              ["facturas", "Facturas"],
-            ] as const).map(([tab, label]) => (
-              <button
-                key={tab}
-                type="button"
-                role="tab"
-                aria-selected={panelTab === tab}
-                onClick={() => { setPanelTab(tab); setPanelSearch(""); }}
-                className={`flex-1 border-b-2 px-4 py-3 text-xs font-semibold ${panelTab === tab ? "border-[var(--orbix-brand)] bg-white text-[var(--orbix-brand)]" : "border-transparent text-slate-500 hover:bg-white hover:text-slate-800"}`}
-              >
-                {label}
-              </button>
-            ))}
+          <div className="grid gap-2 lg:grid-cols-2">
+            {field("NIT/CI/CEX:", "nit", { onBlur: lookupCustomer })}
+            {field("Factura No:", "facturaNo", { readOnly: true })}
+            {field("Nombre/Razón Social:", "nombre")}
+            {field("Fecha Factura:", "fechaFactura", { type: "date", readOnly: true })}
+            {field("Nota No:", "notaNo", { readOnly: true })}
+            {field("Fecha Nota:", "fechaNota", { type: "date" })}
+            {field("Glosa / Observación:", "glosa")}
           </div>
-          <div className="flex shrink-0 items-center gap-2 border-b border-slate-200 p-3">
-            <input
-              value={panelSearch}
-              onChange={(event) => setPanelSearch(event.target.value)}
-              aria-label={`Buscar ${panelTab}`}
-              placeholder={panelTab === "notas" ? "Buscar nota, factura o cliente…" : "Buscar factura o cliente…"}
-              className="h-9 min-w-0 flex-1 rounded-md border border-slate-300 px-3 text-xs"
-            />
-            {panelTab === "notas" && (
-              <span className="shrink-0 text-[10px] text-slate-500">{panelNotes.length} / {data?.total ?? 0}</span>
+
+          <h2 className="text-xs font-bold text-slate-800">DATOS FACTURA ORIGINAL</h2>
+          <p className="note-no-print flex items-center gap-1 text-[11px] text-slate-500 ga-hide-touch"><Lightbulb size={12} /> <strong>Tip:</strong> Haz <strong>doble clic</strong> en cualquier producto para agregarlo a la devolución</p>
+          {touch && <p className="note-no-print text-[11px] text-slate-500"><Lightbulb size={12} className="inline" /> <strong>Tip:</strong> Toca <strong>Agregar</strong> en un producto para incluirlo en la devolución</p>}
+          {table(items, false)}
+          <div className="flex flex-wrap justify-end gap-x-5 gap-y-1 text-[11px] text-slate-600">
+            <span>Adicional: 0.00</span>
+            <span>Dto.: {items.reduce((sum, item) => sum + item.descuento, 0).toFixed(2)}</span>
+            <span>Importe: {totals.importe.toFixed(2)}</span>
+            <span>Dto. Porcentaje: <strong>{(totals.importe > 0 ? (totals.descuento / totals.importe) * 100 : 0).toFixed(2)}</strong></span>
+            <span>Descuento General: <strong>{totals.descuento.toFixed(2)}</strong></span>
+            <span>Monto Gift Card: <strong>0.00</strong></span>
+            <span>Cantidad: <strong>{items.reduce((sum, item) => sum + item.cantidad, 0).toFixed(2)}</strong></span>
+            <span>Saldo: <strong>0.00</strong></span>
+            <span className="text-sm">Total Bs: <strong>{totals.total.toFixed(2)}</strong></span>
+          </div>
+
+          <h2 className="border-t border-slate-200 pt-2 text-xs font-bold text-slate-800">DATOS DE LA DEVOLUCIÓN O RESCISIÓN</h2>
+          <p className="note-no-print text-[11px] text-slate-500 ga-hide-touch"><strong>Editable:</strong> Modifica la <strong>Cantidad</strong> | <strong>Clic derecho</strong> para eliminar</p>
+          {touch && <p className="note-no-print text-[11px] text-slate-500"><strong>Editable:</strong> Modifica la <strong>Cantidad</strong> | Toca <strong>Quitar</strong> para eliminar</p>}
+          {table(returns, true)}
+          <div className="flex flex-wrap items-center justify-end gap-x-5 gap-y-1 text-[11px] text-slate-600">
+            <span>Dto.: {returns.reduce((sum, line) => sum + (line.cantidad > 0 ? (line.descuento * Number(line.devolver || 0)) / line.cantidad : 0), 0).toFixed(2)}</span>
+            <span>Importe: {amount.toFixed(2)}</span>
+            <span>Dto. Porcentaje: <strong>{(amount > 0 ? ((Number(discount) || 0) / amount) * 100 : 0).toFixed(2)}</strong></span>
+            <label className="flex items-center gap-1">
+              <Scissors size={12} /> Descuento
+              <input type="number" min="0" step="0.01" readOnly={savedId !== null} value={discount} onChange={(event) => setDiscount(event.target.value)} className="h-7 w-24 rounded border border-slate-300 px-2 text-right" />
+            </label>
+            <span>Cantidad: <strong>{returnQuantity.toFixed(2)}</strong></span>
+            <span>Saldo: <strong>{(Number(discount) || 0).toFixed(2)}</strong></span>
+            <span className="text-sm">Total Bs: <strong>{returnTotal.toFixed(2)}</strong></span>
+          </div>
+
+          <div className="note-no-print flex flex-wrap items-center gap-2 border-t border-slate-200 pt-2 ga-fill">
+            <button type="button" onClick={newNote} className="h-9 rounded-md border border-slate-300 px-3 text-xs font-semibold text-slate-700">+ Nuevo</button>
+            <button type="button" disabled={saving} onClick={() => void save()} className="inline-flex h-9 items-center gap-1.5 rounded-md bg-[var(--orbix-brand)] px-3 text-xs font-semibold text-white disabled:opacity-50"><ClipboardList size={14} /> {saving ? "Guardando…" : "Guardar"}</button>
+            <button type="button" onClick={printNote} className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-300 px-3 text-xs font-semibold text-slate-700"><Printer size={14} /> Imprimir</button>
+            {savedId !== null && (
+              <>
+                <button type="button" disabled title={siatPending} className="h-9 rounded-md border border-slate-200 px-3 text-xs font-semibold text-slate-400">Anular</button>
+                <button type="button" disabled title={siatPending} className="h-9 rounded-md border border-slate-200 px-3 text-xs font-semibold text-slate-400">Revertir</button>
+              </>
             )}
           </div>
-          {panelTab === "notas" && <section className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-3 py-2.5">
-          <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-700">Historial de notas</h2>
-          <span className="text-[11px] text-slate-500">
-            {loading ? "Consultando…" : `${panelNotes.length} de ${data?.total.toLocaleString("es-BO") ?? 0} registros`}
-          </span>
-        </div>
-        {loading ? (
-          <div className="flex h-48 items-center justify-center gap-2 text-xs text-slate-500">
-            <LoaderCircle size={15} className="animate-spin" /> Consultando notas…
-          </div>
-        ) : panelNotes.length === 0 ? (
-          <p className="px-4 py-12 text-center text-xs text-slate-500">
-            {data?.records.length ? "No hay notas que coincidan con la búsqueda." : "No hay notas para los filtros seleccionados. Las nuevas notas requieren una factura SIAT aceptada."}
-          </p>
-        ) : (
-          <div className="max-h-[calc(100vh-430px)] min-h-[260px] overflow-auto">
-            <table className="w-full min-w-[1330px] border-collapse text-left text-[11px]">
-              <thead className="sticky top-0 z-10 bg-[var(--orbix-brand)] text-[9px] uppercase tracking-wide text-white">
-                <tr>
-                  <th className="w-16 border-r border-white/20 px-2 py-2 text-center font-semibold">N.º</th>
-                  <th className="w-28 border-r border-white/20 px-2 py-2 font-semibold">Tipo</th>
-                  <th className="w-32 border-r border-white/20 px-2 py-2 font-semibold">N.º nota</th>
-                  <th className="w-32 border-r border-white/20 px-2 py-2 font-semibold">Factura origen</th>
-                  <th className="w-48 border-r border-white/20 px-2 py-2 font-semibold">Cliente</th>
-                  <th className="w-32 border-r border-white/20 px-2 py-2 font-semibold">NIT / CI</th>
-                  <th className="w-36 border-r border-white/20 px-2 py-2 font-semibold">Fecha</th>
-                  <th className="w-32 border-r border-white/20 px-2 py-2 text-right font-semibold">Factura (Bs)</th>
-                  <th className="w-32 border-r border-white/20 px-2 py-2 text-right font-semibold">Nota (Bs)</th>
-                  <th className="w-36 border-r border-white/20 px-2 py-2 font-semibold">Estado</th>
-                  <th className="w-36 border-r border-white/20 px-2 py-2 font-semibold">Estado SIAT</th>
-                  <th className="w-36 px-2 py-2 text-center font-semibold">Acciones</th>
-                </tr>
-              </thead>
-              <tbody>
-                {panelNotes.map((note, index) => (
-                  <tr
-                    key={note.id}
-                    className={`border-b border-slate-200 ${index % 2 ? "bg-slate-50" : "bg-white"} hover:bg-[var(--orbix-brand-soft)]`}
-                  >
-                    <td className="px-2 py-1.5 text-center text-slate-500">#{note.id}</td>
-                    <td className="px-2 py-1.5 font-medium text-slate-800">{note.tipo === "CREDITO" ? "Crédito" : "Débito"}</td>
-                    <td className="px-2 py-1.5 text-slate-800">{note.nroNota ?? `Nota #${note.id}`}</td>
-                    <td className="px-2 py-1.5 text-slate-700">{note.factura?.numeroFactura ?? "—"}</td>
-                    <td className="px-2 py-1.5 text-slate-700">{note.nombreRazonSocial ?? "Consumidor final"}</td>
-                    <td className="px-2 py-1.5 text-slate-600">{note.nitCiCex ?? "—"}</td>
-                    <td className="px-2 py-1.5 whitespace-nowrap text-slate-600">{dateTime.format(new Date(note.fechaNota ?? note.createdAt))}</td>
-                    <td className="px-2 py-1.5 text-right tabular-nums text-slate-700">{money.format(note.totalFactura ?? 0)}</td>
-                    <td className="px-2 py-1.5 text-right font-semibold tabular-nums text-slate-800">{money.format(note.totalDevolucion ?? 0)}</td>
-                    <td className="px-2 py-1.5">
-                      <span className={`inline-flex rounded px-1.5 py-0.5 text-[9px] font-semibold ${noteStatusClass(note.estado)}`}>
-                        {noteStatusLabel(note.estado)}
-                      </span>
-                    </td>
-                    <td className="px-2 py-1.5 text-slate-600">{note.estadoSiat?.replaceAll("_", " ") ?? "Sin envío"}</td>
-                    <td className="px-2 py-1.5">
-                      <div className="flex items-center justify-center gap-1">
-                        <button
-                          type="button"
-                          aria-label={`Ver nota ${note.id}`}
-                          onClick={() => setSelectedNote(note)}
-                          className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-200 text-slate-600 hover:bg-slate-100"
-                        >
-                          <Eye size={13} />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={!data?.siat.emissionAvailable || note.estado !== "PENDIENTE_SIAT"}
-                          title={data?.siat.configured
-                            ? "El emisor SIAT de notas aún no está integrado."
-                            : "Faltan credenciales SIAT y el emisor de notas aún no está integrado."}
-                          className="inline-flex h-7 items-center gap-1 rounded border border-slate-200 px-2 text-[10px] font-semibold text-slate-400 disabled:cursor-not-allowed"
-                        >
-                          <Send size={11} /> Emitir SIAT
-                        </button>
-                      </div>
-                    </td>
+        </section>
+
+        {panelOpen && (
+          <aside className="w-[360px] shrink-0 space-y-2 rounded-lg border border-slate-300 bg-white p-2 text-xs ga-notes-aside">
+            <div className="flex items-center gap-1" role="tablist">
+              {(["nota", "venta"] as const).map((tab) => (
+                <button key={tab} type="button" role="tab" aria-selected={panelTab === tab} onClick={() => { setPanelRows([]); setPanelTab(tab); }} className={`h-8 rounded px-3 font-semibold ${panelTab === tab ? "bg-[var(--orbix-brand-soft)] text-[var(--orbix-brand)]" : "text-slate-600"}`}>
+                  {tab === "nota" ? "Nota" : "Venta"}
+                </button>
+              ))}
+              <button type="button" title="Actualizar" aria-label="Actualizar" onClick={() => setReloadKey((value) => value + 1)} className="ml-auto grid size-8 place-items-center rounded border border-slate-200"><Menu size={14} /></button>
+            </div>
+            <label className="grid grid-cols-[90px_1fr] items-center gap-2 ga-field">Periodo:
+              <select value={filters.periodo} onChange={(event) => changePeriod(event.target.value)} className={input}>
+                <option value="personalizado">Personalizado</option>
+                <option value="hoy">Hoy</option>
+                <option value="semana">Esta semana</option>
+                <option value="mes">Este mes</option>
+              </select>
+            </label>
+            <label className="grid grid-cols-[90px_1fr] items-center gap-2 ga-field">Fecha inicial:
+              <input type="date" value={filters.desde} onChange={(event) => setFilters((current) => ({ ...current, desde: event.target.value, periodo: "personalizado" }))} className={input} />
+            </label>
+            <label className="grid grid-cols-[90px_1fr] items-center gap-2 ga-field">Fecha final:
+              <input type="date" value={filters.hasta} onChange={(event) => setFilters((current) => ({ ...current, hasta: event.target.value, periodo: "personalizado" }))} className={input} />
+            </label>
+            {!phone && <p className="text-slate-500">Selecciona la columna que deseas buscar</p>}
+            <div className="flex gap-1">
+              {!phone && <select aria-label="Columna para buscar" value={filters.campo} onChange={(event) => setFilters((current) => ({ ...current, campo: event.target.value }))} className={`${input} !w-28`}>
+                <option value="">--</option>
+                <option value="nro_nota">Nro. Nota</option>
+                <option value="nro_factura">Nro. Factura</option>
+                <option value="nit">NIT</option>
+                <option value="nombre">Nombre</option>
+              </select>}
+              <input aria-label="Buscar" placeholder={phone ? "Buscar nota, factura, NIT o nombre" : "Buscar"} value={filters.buscar} onChange={(event) => setFilters((current) => ({ ...current, buscar: event.target.value }))} className={input} />
+            </div>
+            <div className="max-h-[55vh] overflow-auto rounded border border-slate-200 ga-scroll">
+              <table className="w-full text-left text-[10px] ga-stack" style={stackLabels([...(panelTab === "nota" ? ["Nro. Nota", "Fecha Emisión", "Nro. Factura", "Fecha Factura", "NIT", "Nombre Fiscal"] : ["Nro. Factura", "Fecha Factura", "NIT", "Nombre Fiscal", "Total"]), "Acción"])}>
+                <thead className="sticky top-0 bg-[var(--orbix-brand)] text-white">
+                  <tr>
+                    {(panelTab === "nota" ? ["Nro. Nota", "Fecha Emisión", "Nro. Factura", "Fecha Factura", "NIT", "Nombre Fiscal"] : ["Nro. Factura", "Fecha Factura", "NIT", "Nombre Fiscal", "Total"]).map((column) => <th key={column} className="px-1.5 py-1">{column}</th>)}
+                    {touch && <th className="px-1.5 py-1">Acción</th>}
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-3 py-2">
-          <span className="text-[10px] text-slate-500">Cada página muestra hasta {data?.pageSize ?? 25} notas.</span>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled={page <= 1 || loading}
-              onClick={() => setPage((value) => Math.max(1, value - 1))}
-              className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 text-[10px] font-semibold text-slate-700 disabled:opacity-40"
-            >
-              <ChevronLeft size={13} /> Anterior
-            </button>
-            <span className="whitespace-nowrap text-[10px] text-slate-500">Página {data?.page ?? page} de {data?.pages ?? 1}</span>
-            <button
-              type="button"
-              disabled={page >= (data?.pages ?? 1) || loading}
-              onClick={() => setPage((value) => value + 1)}
-              className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 text-[10px] font-semibold text-slate-700 disabled:opacity-40"
-            >
-              Siguiente <ChevronRight size={13} />
-            </button>
-          </div>
-        </div>
-          </section>}
-          {panelTab === "facturas" && (
-            <div className="min-h-0 flex-1 overflow-auto">
-              <table className="w-full min-w-[760px] border-collapse text-left text-xs">
-                <thead className="sticky top-0 bg-[var(--orbix-brand)] text-[10px] uppercase tracking-wide text-white">
-                  <tr><th className="px-3 py-2.5">Factura</th><th className="px-3 py-2.5">Cliente</th><th className="px-3 py-2.5">NIT / CI</th><th className="px-3 py-2.5">Fecha</th><th className="px-3 py-2.5 text-right">Total (Bs)</th><th className="px-3 py-2.5 text-center">Acción</th></tr>
                 </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {panelInvoices.map((invoice, index) => (
-                    <tr key={invoice.id} className={index % 2 ? "bg-slate-50" : "bg-white"}>
-                      <td className="px-3 py-2 font-medium">{invoice.numeroFactura ?? `Factura #${invoice.id}`}</td>
-                      <td className="px-3 py-2">{invoice.nombreCliente ?? "Consumidor final"}</td>
-                      <td className="px-3 py-2">{invoice.nitCi ?? "—"}</td>
-                      <td className="px-3 py-2 whitespace-nowrap">{dateTime.format(new Date(invoice.fecha))}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{money.format(invoice.montoTotal)}</td>
-                      <td className="px-3 py-1.5 text-center">
-                        <button type="button" onClick={() => openCreate(invoice.id)} className="rounded-md bg-[var(--orbix-brand)] px-2.5 py-1.5 text-[10px] font-semibold text-white hover:opacity-90">Nueva nota</button>
-                      </td>
+                <tbody>
+                  {panelRows.map((row) => (
+                    <tr key={row.id} title="Doble clic para cargar" onDoubleClick={() => void (panelTab === "nota" ? loadNote(row.id) : loadSale(row.id))} className="cursor-pointer border-b border-slate-100 hover:bg-[var(--orbix-brand-soft)]">
+                      {panelTab === "nota" ? (
+                        <>
+                          <td className="px-1.5 py-1">{row.nroNota}</td>
+                          <td className="px-1.5 py-1">{day(row.fechaEmision)}</td>
+                          <td className="px-1.5 py-1">{row.facturaNo}</td>
+                          <td className="px-1.5 py-1">{day(row.fechaFactura)}</td>
+                          <td className="px-1.5 py-1">{row.nit}</td>
+                          <td className="px-1.5 py-1">{row.nombre}</td>
+                        </>
+                      ) : (
+                        <>
+                          <td className="px-1.5 py-1">{row.facturaNo}</td>
+                          <td className="px-1.5 py-1">{day(row.fechaFactura)}</td>
+                          <td className="px-1.5 py-1">{row.nit}</td>
+                          <td className="px-1.5 py-1">{row.nombre}</td>
+                          <td className="px-1.5 py-1 text-right">{row.total?.toFixed(2)}</td>
+                        </>
+                      )}
+                      {touch && (
+                        <td className="px-1.5 py-1">
+                          <button type="button" className="ga-row-button" onClick={() => void (panelTab === "nota" ? loadNote(row.id) : loadSale(row.id))}>Cargar</button>
+                        </td>
+                      )}
                     </tr>
                   ))}
-                  {panelInvoices.length === 0 && <tr><td colSpan={6} className="px-4 py-8 text-center text-slate-500">{data?.invoices.length ? "No hay facturas que coincidan." : "No hay facturas aceptadas disponibles."}</td></tr>}
                 </tbody>
               </table>
             </div>
-          )}
-        </aside>
+          </aside>
         )}
       </div>
-
-      {createOpen && (
-        <div
-          className="fixed inset-0 z-[70] grid place-items-center bg-slate-950/50 p-4"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget && !saving) setCreateOpen(false);
-          }}
-        >
-          <section role="dialog" aria-modal="true" aria-labelledby="create-note-title" className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-xl bg-white shadow-2xl">
-            <div className="flex items-start justify-between border-b border-slate-200 px-4 py-3">
-              <div>
-                <h2 id="create-note-title" className="text-base font-semibold text-slate-950">Preparar nota para SIAT</h2>
-                <p className="mt-1 text-xs text-slate-500">Solo se permite asociar facturas aceptadas por SIAT de tus sucursales.</p>
-              </div>
-              <button type="button" disabled={saving} onClick={() => setCreateOpen(false)} aria-label="Cerrar" className="rounded p-1 text-slate-500 hover:bg-slate-100 disabled:opacity-50">
-                <X size={17} />
-              </button>
-            </div>
-            <form onSubmit={saveNote} className="space-y-4 p-4">
-              {error && <p role="alert" className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">{error}</p>}
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="text-[11px] font-medium text-slate-600">
-                  Tipo de nota
-                  <select required value={form.tipo} onChange={(event) => updateForm("tipo", event.target.value === "DEBITO" ? "DEBITO" : "CREDITO")} className="mt-1 h-9 w-full rounded-md border border-slate-300 bg-white px-2 text-xs">
-                    <option value="CREDITO">Nota de crédito</option>
-                    <option value="DEBITO">Nota de débito</option>
-                  </select>
-                </label>
-                <label className="text-[11px] font-medium text-slate-600">
-                  Factura origen
-                  <select required value={form.idFactura} onChange={(event) => updateForm("idFactura", event.target.value)} className="mt-1 h-9 w-full rounded-md border border-slate-300 bg-white px-2 text-xs">
-                    <option value="">Seleccionar factura aceptada</option>
-                    {data?.invoices.map((invoice) => (
-                      <option key={invoice.id} value={invoice.id}>
-                        {invoice.numeroFactura ?? `Factura #${invoice.id}`} · {invoice.nombreCliente ?? "Consumidor final"} · {money.format(invoice.montoTotal)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="text-[11px] font-medium text-slate-600">
-                  Número de nota
-                  <input readOnly value="Se asigna al emitir por SIAT" className="mt-1 h-9 w-full rounded-md border border-slate-200 bg-slate-50 px-2 text-xs text-slate-500" />
-                </label>
-                <label className="text-[11px] font-medium text-slate-600">
-                  Fecha de factura
-                  <input readOnly value={selectedInvoice ? dateTime.format(new Date(selectedInvoice.fecha)) : ""} className="mt-1 h-9 w-full rounded-md border border-slate-200 bg-slate-50 px-2 text-xs text-slate-500" />
-                </label>
-                <label className="text-[11px] font-medium text-slate-600">
-                  Cliente / razón social
-                  <input readOnly value={selectedInvoice?.nombreCliente ?? ""} className="mt-1 h-9 w-full rounded-md border border-slate-200 bg-slate-50 px-2 text-xs text-slate-500" />
-                </label>
-                <label className="text-[11px] font-medium text-slate-600">
-                  NIT / CI
-                  <input readOnly value={selectedInvoice?.nitCi ?? ""} className="mt-1 h-9 w-full rounded-md border border-slate-200 bg-slate-50 px-2 text-xs text-slate-500" />
-                </label>
-              </div>
-              {data?.invoices.length === 0 && (
-                <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                  No hay facturas aceptadas por SIAT en las sucursales asignadas que puedan usarse como origen.
-                </p>
-              )}
-              {selectedInvoice && (
-                <div className="grid gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:grid-cols-4">
-                  <div><p className="text-[10px] uppercase text-slate-500">Importe factura</p><p className="mt-1 text-sm font-semibold">{money.format(selectedInvoice.total)}</p></div>
-                  <div><p className="text-[10px] uppercase text-slate-500">Descuento factura</p><p className="mt-1 text-sm font-semibold">{money.format(selectedInvoice.descuento)}</p></div>
-                  <div><p className="text-[10px] uppercase text-slate-500">Total factura</p><p className="mt-1 text-sm font-semibold">{money.format(selectedInvoice.montoTotal)}</p></div>
-                  <div><p className="text-[10px] uppercase text-slate-500">Total de la nota</p><p className="mt-1 text-sm font-semibold">{money.format(noteTotal)}</p></div>
-                </div>
-              )}
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="text-[11px] font-medium text-slate-600">
-                  Importe de la nota (Bs)
-                  <input
-                    required
-                    type="number"
-                    min="0.01"
-                    max={form.tipo === "CREDITO" ? creditLimit : 1_000_000}
-                    step="0.01"
-                    value={form.importeDevolucion}
-                    onChange={(event) => updateForm("importeDevolucion", event.target.value)}
-                    className="mt-1 h-9 w-full rounded-md border border-slate-300 px-2 text-xs"
-                  />
-                </label>
-                <label className="text-[11px] font-medium text-slate-600">
-                  Descuento de la nota (Bs)
-                  <input
-                    required
-                    type="number"
-                    min="0"
-                    max={enteredAmount || 1_000_000}
-                    step="0.01"
-                    value={form.descuentoDevolucion}
-                    onChange={(event) => updateForm("descuentoDevolucion", event.target.value)}
-                    className="mt-1 h-9 w-full rounded-md border border-slate-300 px-2 text-xs"
-                  />
-                </label>
-                <label className="text-[11px] font-medium text-slate-600 sm:col-span-2">
-                  Motivo / glosa
-                  <textarea
-                    required
-                    minLength={3}
-                    maxLength={500}
-                    value={form.glosaObservacion}
-                    onChange={(event) => updateForm("glosaObservacion", event.target.value)}
-                    className="mt-1 min-h-20 w-full rounded-md border border-slate-300 px-2.5 py-2 text-xs"
-                    placeholder="Describe el motivo de la nota"
-                  />
-                </label>
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3">
-                <p className="max-w-lg text-[10px] leading-4 text-amber-800">
-                  La emisión SIAT aún no está conectada. Esta acción guardará la nota como pendiente, sin CUF ni efecto de emisión fiscal.
-                </p>
-                <div className="flex gap-2">
-                  <button type="button" disabled={saving} onClick={() => setCreateOpen(false)} className="h-9 rounded-md border border-slate-300 px-3 text-xs font-semibold text-slate-700 disabled:opacity-50">Cancelar</button>
-                  <button
-                    type="submit"
-                    disabled={saving || !selectedInvoice || !form.glosaObservacion.trim() || !Number.isFinite(enteredAmount) || enteredAmount <= 0 || enteredAmount > (form.tipo === "CREDITO" ? creditLimit : 1_000_000) || Number(form.descuentoDevolucion) > enteredAmount}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-md bg-[var(--orbix-brand)] px-3 text-xs font-semibold text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {saving ? <LoaderCircle size={13} className="animate-spin" /> : null}
-                    {saving ? "Guardando…" : "Guardar pendiente SIAT"}
-                  </button>
-                </div>
-              </div>
-            </form>
-          </section>
-        </div>
-      )}
-
-      {selectedNote && (
-        <div
-          className="fixed inset-0 z-[70] grid place-items-center bg-slate-950/50 p-4"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setSelectedNote(null);
-          }}
-        >
-          <section role="dialog" aria-modal="true" aria-labelledby="note-detail-title" className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl bg-white shadow-2xl">
-            <div className="flex items-start justify-between border-b border-slate-200 px-4 py-3">
-              <div>
-                <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--orbix-brand)]">{selectedNote.tipo === "CREDITO" ? "Nota de crédito" : "Nota de débito"}</p>
-                <h2 id="note-detail-title" className="mt-1 text-base font-semibold text-slate-950">{selectedNote.nroNota ?? `Nota #${selectedNote.id}`}</h2>
-              </div>
-              <button type="button" onClick={() => setSelectedNote(null)} aria-label="Cerrar detalle" className="rounded p-1 text-slate-500 hover:bg-slate-100"><X size={17} /></button>
-            </div>
-            <div className="grid gap-3 p-4 text-xs sm:grid-cols-2">
-              <p><span className="text-slate-500">Factura origen:</span> <strong>{selectedNote.factura?.numeroFactura ?? "—"}</strong></p>
-              <p><span className="text-slate-500">Fecha:</span> <strong>{dateTime.format(new Date(selectedNote.fechaNota ?? selectedNote.createdAt))}</strong></p>
-              <p><span className="text-slate-500">Cliente:</span> <strong>{selectedNote.nombreRazonSocial ?? "Consumidor final"}</strong></p>
-              <p><span className="text-slate-500">NIT/CI:</span> <strong>{selectedNote.nitCiCex ?? "—"}</strong></p>
-              <p><span className="text-slate-500">Estado:</span> <strong>{noteStatusLabel(selectedNote.estado)}</strong></p>
-              <p><span className="text-slate-500">Estado SIAT:</span> <strong>{selectedNote.estadoSiat?.replaceAll("_", " ") ?? "Sin envío"}</strong></p>
-              <p><span className="text-slate-500">Importe factura:</span> <strong>{money.format(selectedNote.totalFactura ?? 0)}</strong></p>
-              <p><span className="text-slate-500">Importe nota:</span> <strong>{money.format(selectedNote.totalDevolucion ?? 0)}</strong></p>
-              <p className="sm:col-span-2"><span className="text-slate-500">CUF:</span> <strong className="break-all">{selectedNote.cuf ?? "Aún no asignado"}</strong></p>
-              <p className="sm:col-span-2"><span className="text-slate-500">Glosa:</span> <strong>{selectedNote.glosaObservacion ?? "—"}</strong></p>
-            </div>
-            <div className="flex justify-end border-t border-slate-200 px-4 py-3">
-              <button type="button" onClick={() => setSelectedNote(null)} className="h-9 rounded-md border border-slate-300 px-3 text-xs font-semibold text-slate-700">Cerrar</button>
-            </div>
-          </section>
-        </div>
-      )}
-    </div>
+    </>
   );
 }

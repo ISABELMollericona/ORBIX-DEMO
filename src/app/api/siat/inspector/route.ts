@@ -3,33 +3,15 @@ import { NextResponse } from "next/server";
 import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
+import { errorMessage, estadoGeneral, formatDateTime } from "@/lib/siat-inspector";
 
 const pageSize = 50;
-const allowedStates = ["PENDIENTE", "ENVIADA", "ACEPTADA", "RECHAZADA", "ERROR"];
+const allowedStates = ["PENDIENTE", "ENVIADA", "EN_PAQUETE", "ACEPTADA", "RECHAZADA", "VALIDADA", "ERROR"];
 
 function parseDate(value: string | null): Date | null {
   if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
   const date = new Date(`${value}T00:00:00.000Z`);
   return Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value ? null : date;
-}
-
-function summarizeResponse(value: Prisma.JsonValue | null): string | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  for (const key of ["mensaje", "message", "descripcion", "codigoDescripcion", "error"]) {
-    const item = value[key];
-    if (typeof item === "string" && item.trim()) return item.trim().slice(0, 300);
-  }
-  const messages = value.mensajesList;
-  if (Array.isArray(messages)) {
-    const text = messages
-      .map((item) => item && typeof item === "object" && !Array.isArray(item)
-        ? [item.descripcion, item.message, item.mensaje].find((entry) => typeof entry === "string")
-        : null)
-      .filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0)
-      .join(" · ");
-    return text ? text.slice(0, 300) : null;
-  }
-  return null;
 }
 
 export async function GET(request: Request) {
@@ -110,7 +92,7 @@ export async function GET(request: Request) {
   const [rows, groups, total] = await Promise.all([
     prisma.siatFactura.findMany({
       where: listWhere,
-      orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+      orderBy: [{ id: "desc" }],
       skip: (page - 1) * pageSize,
       take: pageSize,
       select: {
@@ -120,6 +102,7 @@ export async function GET(request: Request) {
         codigoRecepcion: true,
         estado: true,
         codigoEmision: true,
+        xmlGenerado: true,
         respuestaSiat: true,
         createdAt: true,
         updatedAt: true,
@@ -169,7 +152,11 @@ export async function GET(request: Request) {
       receptionCode: row.codigoRecepcion,
       state: row.estado,
       emissionCode: row.codigoEmision,
-      responseSummary: summarizeResponse(row.respuestaSiat),
+      responseSummary: errorMessage(row.estado, row.respuestaSiat),
+      generalState: estadoGeneral(row.estado),
+      sentAt: row.estado === "PENDIENTE" ? null : formatDateTime(row.updatedAt),
+      hasXml: Boolean(row.xmlGenerado),
+      hasResponse: row.respuestaSiat !== null,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     })),

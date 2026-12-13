@@ -1,0 +1,787 @@
+/*
+ * Vista móvil y tablet — grupo d.
+ * REGLA: todo va dentro de @media (max-width: 1023.98px) and (pointer: coarse) (o sus variantes móvil/tablet de responsive.css) o de @media print. Nada suelto.
+ */
+
+/* ───────── Móvil y tablet: tablas anchas con scroll táctil (lotes, inventario, alertas, cotizaciones) ───────── */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  main .gd-wide-table,
+  main div.overflow-x-auto:has(> table[class*="min-w-[760px]"]),
+  main div.overflow-x-auto:has(> table[class*="min-w-[1120px]"]) {
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+  }
+
+  main .gd-wide-table thead th,
+  main table[class*="min-w-[760px]"] thead th,
+  main table[class*="min-w-[1120px]"] thead th {
+    padding-top: 14px;
+    padding-bottom: 14px;
+    white-space: nowrap;
+  }
+
+  main table[class*="min-w-[760px]"] tbody td,
+  main table[class*="min-w-[1120px]"] tbody td {
+    padding-top: 14px;
+    padding-bottom: 14px;
+  }
+
+  /* Cotizaciones: las tablas conservan su ancho y se desplazan; el doble toque no amplía la página. */
+  main .gd-quote .gd-table tbody tr {
+    touch-action: manipulation;
+  }
+
+  main .gd-quote .gd-table thead th {
+    white-space: nowrap;
+  }
+
+  /* Formulario de conteo en una columna. */
+  main .gd-count-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  main .gd-count-form > button {
+    width: 100%;
+  }
+}
+
+/* ───────── Solo móvil: tarjetas ───────── */
+@media (max-width: 767.98px) and (pointer: coarse) {
+  /* La tabla se reemplaza por tarjetas (solo se renderizan en móvil). */
+  main .gd-wide-table:has(+ .gd-cards) {
+    display: none;
+  }
+
+  main .gd-cards {
+    margin: 0;
+    display: flex;
+    list-style: none;
+    flex-direction: column;
+    gap: 10px;
+    padding: 10px;
+  }
+
+  main .gd-card {
+    position: relative;
+    border: 1px solid #e2e8f0;
+    border-radius: 14px;
+    background: #fff;
+    padding: 12px;
+    box-shadow: 0 1px 2px rgb(2 6 23 / 6%);
+  }
+
+  main .gd-card-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  main .gd-card-title {
+    display: flex;
+    min-width: 0;
+    flex: 1;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  main .gd-card-title strong {
+    overflow-wrap: anywhere;
+    color: #0f172a;
+    font-size: 15px;
+    font-weight: 600;
+  }
+
+  main .gd-card-title span {
+    color: #64748b;
+    font-size: 12px;
+  }
+
+  main .gd-card-menu {
+    display: grid;
+    width: 44px;
+    height: 44px;
+    flex-shrink: 0;
+    place-items: center;
+    margin: -6px -6px 0 0;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: #475569;
+  }
+
+  main .gd-card-grid {
+    margin: 8px 0 0;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 12px;
+  }
+
+  main .gd-card-grid dt {
+    color: #64748b;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+
+  main .gd-card-grid dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+    color: #334155;
+    font-size: 14px;
+  }
+
+  main .gd-card-grid .gd-strong {
+    color: #0f172a;
+    font-weight: 700;
+  }
+
+  main .gd-span-2 {
+    grid-column: 1 / -1;
+  }
+
+  main .gd-badge {
+    display: inline-block;
+    border-radius: 999px;
+    padding: 3px 10px;
+    font-size: 11px;
+    font-weight: 700;
+  }
+
+  main .gd-badge-ok {
+    background: #ecfdf5;
+    color: #047857;
+  }
+
+  main .gd-badge-warn {
+    background: #fffbeb;
+    color: #b45309;
+  }
+
+  main .gd-badge-bad {
+    background: #ffe4e6;
+    color: #be123c;
+  }
+
+  main .gd-card-actions {
+    margin-top: 10px;
+    display: flex;
+    gap: 8px;
+  }
+
+  main .gd-card-action {
+    display: inline-flex;
+    min-height: 44px;
+    flex: 1;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid #cbd5e1;
+    border-radius: 10px;
+    background: #fff;
+    color: #334155;
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  main .gd-card > .gd-card-action {
+    width: 100%;
+    margin-top: 10px;
+  }
+
+  main .gd-card-action.gd-primary {
+    border-color: #047857;
+    background: #047857;
+    color: #fff;
+  }
+
+  main .gd-card-action.gd-danger {
+    border-color: #e11d48;
+    background: #e11d48;
+    color: #fff;
+  }
+
+  main .gd-card-tap {
+    display: flex;
+    width: 100%;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    border: 0;
+    background: transparent;
+    padding: 2px 0;
+    text-align: left;
+    color: #0f172a;
+  }
+
+  main .gd-card-tap span {
+    color: #64748b;
+    font-size: 12px;
+  }
+
+  main .gd-empty {
+    padding: 28px 12px;
+    text-align: center;
+    color: #64748b;
+    font-size: 14px;
+  }
+
+  /* Lotes: alerta de vencimiento por color. */
+  main .gd-lot-expired {
+    border-left: 5px solid #e11d48;
+    background: #fff1f2;
+  }
+
+  main .gd-lot-critical {
+    border-left: 5px solid #ea580c;
+    background: #fff7ed;
+  }
+
+  main .gd-lot-soon {
+    border-left: 5px solid #d97706;
+    background: #fffbeb;
+  }
+
+  main .gd-lot-ok {
+    border-left: 5px solid #10b981;
+  }
+
+  /* ── Filtros y botones a todo el ancho (lotes y alertas) ── */
+  main .gd-lots > header > div {
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  main .gd-lots > header > div > :first-child,
+  main .gd-lots > header > div > label {
+    grid-column: 1 / -1;
+  }
+
+  main .gd-lots > header button {
+    justify-content: center;
+  }
+
+  main .gd-lots > header label > select,
+  main .gd-alerts header label > select {
+    min-width: 0;
+    flex: 1;
+  }
+
+  main .gd-alerts header label {
+    width: 100%;
+  }
+
+  main .gd-lots .gd-filters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  main .gd-lots .gd-filters > * {
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+  }
+
+  main .gd-lots .gd-filters > :is(input:not([type="date"]), select, button) {
+    grid-column: 1 / -1;
+  }
+
+  /* Alertas: periodos, "Actualizar" y accesos sin huecos a la derecha. */
+  main .gd-alerts div:has(> span + button) {
+    width: 100%;
+  }
+
+  main .gd-alerts div:has(> span + button) > span {
+    flex-basis: 100%;
+  }
+
+  main .gd-alerts div:has(> span + button) > button {
+    flex: 1 1 28%;
+  }
+
+  main .gd-alerts div:has(> span + button) + button {
+    width: 100%;
+  }
+
+  main .gd-alerts nav > a {
+    flex: 1 1 100%;
+    justify-content: center;
+  }
+
+  /* ── Cotizaciones ── */
+  main .gd-quote {
+    height: calc(100dvh - 116px - var(--orbix-bottom-nav));
+    min-height: 0;
+  }
+
+  main .gd-quote > header {
+    padding: 6px 12px;
+  }
+
+  /* Las pestañas inferiores reemplazan el interruptor del panel. */
+  main .gd-quote > header label:has(input[role="switch"]) {
+    display: none;
+  }
+
+  main .gd-tabs {
+    display: flex;
+    flex-shrink: 0;
+    overflow-x: auto;
+    border-bottom: 1px solid #e2e8f0;
+    background: #f8fafc;
+  }
+
+  main .gd-tab {
+    position: relative;
+    display: flex;
+    min-height: 46px;
+    flex: 1 0 auto;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    white-space: nowrap;
+    border: 0;
+    border-bottom: 3px solid transparent;
+    background: transparent;
+    padding: 0 4px;
+    color: #64748b;
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  main .gd-tab[aria-selected="true"] {
+    border-bottom-color: var(--orbix-brand);
+    background: #fff;
+    color: var(--orbix-brand);
+  }
+
+  main .gd-tab-badge {
+    min-width: 20px;
+    border-radius: 999px;
+    background: var(--orbix-brand);
+    padding: 1px 6px;
+    color: #fff;
+    font-size: 11px;
+  }
+
+  /* Un solo panel visible: con el panel abierto se oculta la cotización. */
+  main .gd-body:has(> .gd-aside) > .gd-form {
+    display: none;
+  }
+
+  main .gd-aside {
+    max-height: none;
+    flex: 1;
+    border-top: 0;
+  }
+
+  main .gd-aside [role="tablist"] {
+    display: none;
+  }
+
+  main .gd-aside .gd-table {
+    display: none;
+  }
+
+  main .gd-aside > div:nth-of-type(2) > div {
+    flex-wrap: wrap;
+  }
+
+  /* Columna y búsqueda en la misma fila; "en resultados" debajo. */
+  main .gd-aside > div:nth-of-type(2) input {
+    flex: 1 1 0%;
+  }
+
+  main .gd-aside > div:nth-of-type(2) input + input {
+    flex-basis: 100%;
+  }
+
+  /* Cotización en curso: un solo scroll; total y Guardar quedan pegados abajo. */
+  main .gd-form {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  main .gd-form > div:first-child {
+    flex-shrink: 0;
+  }
+
+  main .gd-form > div:first-child .max-w-md {
+    max-width: none;
+  }
+
+  /* NIT y T.C. en una fila; el nombre debajo. */
+  main .gd-form > div:first-child > div:first-child > svg {
+    display: none;
+  }
+
+  main .gd-form > div:first-child label.w-36,
+  main .gd-form > div:first-child label.w-20 {
+    width: auto;
+    min-width: 0;
+    flex: 1;
+  }
+
+  main .gd-form > div:first-child label[class*="min-w-[180px]"] {
+    order: 1;
+    flex-basis: 100%;
+  }
+
+  main .gd-form > .gd-lines-wrap {
+    flex: 1 0 auto;
+    overflow: visible;
+  }
+
+  main .gd-form > .gd-foot {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    display: block;
+    flex-shrink: 0;
+    background: #fff;
+    box-shadow: 0 -4px 12px rgb(2 6 23 / 8%);
+  }
+
+  main .gd-foot button {
+    min-height: 46px;
+    white-space: nowrap;
+  }
+
+  /* Importe y descuento en una sola fila. */
+  main .gd-foot > div:first-child {
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+
+  main .gd-foot input {
+    width: 84px;
+    min-width: 0;
+  }
+
+  main .gd-foot > div:last-child > button:last-child {
+    min-width: 40%;
+  }
+
+  main .gd-form .gd-lines-wrap .gd-table {
+    display: none;
+  }
+
+  /* Líneas: cantidad con − / +. */
+  main .gd-line-row {
+    margin-top: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  main .gd-stepper {
+    display: flex;
+    align-items: center;
+    overflow: hidden;
+    border: 1px solid #cbd5e1;
+    border-radius: 12px;
+  }
+
+  main .gd-stepper button {
+    display: grid;
+    width: 44px;
+    height: 44px;
+    place-items: center;
+    border: 0;
+    background: #f1f5f9;
+    color: #0f172a;
+  }
+
+  main .gd-stepper button:disabled {
+    opacity: 0.4;
+  }
+
+  main .gd-stepper input {
+    width: 64px;
+    height: 44px;
+    border: 0;
+    border-right: 1px solid #e2e8f0;
+    border-left: 1px solid #e2e8f0;
+    border-radius: 0;
+    text-align: center;
+  }
+
+  main .gd-line-total {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    text-align: right;
+  }
+
+  main .gd-line-total strong {
+    color: #0f172a;
+    font-size: 16px;
+  }
+
+  main .gd-line-total span {
+    color: #64748b;
+    font-size: 11px;
+  }
+
+  main .gd-add-btn {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 4px;
+    border: 0;
+    border-radius: 10px;
+    background: var(--orbix-brand);
+    padding: 0 14px;
+    color: #fff;
+    font-size: 14px;
+    font-weight: 700;
+  }
+}
+
+/* Pantallas bajas (teléfono pequeño o acostado): la cotización crece y se desplaza la página. */
+@media (max-width: 767.98px) and (max-height: 599.98px) and (pointer: coarse) {
+  main .gd-quote {
+    height: auto;
+    overflow: visible;
+  }
+
+  main .gd-form,
+  main .gd-aside > div:last-child {
+    overflow: visible;
+  }
+
+  main .gd-form > .gd-foot {
+    position: static;
+  }
+}
+
+/* ───────── Solo tablet ───────── */
+@media (min-width: 768px) and (max-width: 1023.98px) and (pointer: coarse) {
+  /* Cotizaciones: apilado con altura libre; el panel es un cajón lateral. */
+  main .gd-quote {
+    height: auto;
+    min-height: 0;
+    overflow: visible;
+  }
+
+  main .gd-quote .gd-form .gd-lines-wrap {
+    min-height: 260px;
+    max-height: 55vh;
+  }
+
+  /* El cajón empieza bajo el encabezado, para poder cerrarlo con "Ocultar panel". */
+  main .gd-quote .gd-body {
+    position: relative;
+  }
+
+  main .gd-aside {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 30;
+    width: min(560px, 92vw);
+    max-height: none;
+    border-left: 1px solid #cbd5e1;
+    box-shadow: -12px 0 32px rgb(2 6 23 / 22%);
+  }
+
+  main .gd-aside .gd-table[class*="min-w-[640px]"] {
+    display: none;
+  }
+
+  main .gd-product-cards {
+    margin: 0;
+    display: grid;
+    list-style: none;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    padding: 10px;
+  }
+}
+
+/* ───────── Tablet: tablas completas, sin columnas cortadas ───────── */
+@media (min-width: 768px) and (max-width: 1023.98px) and (pointer: coarse) {
+  main .gd-wide-table > table,
+  main .gd-quote .gd-form .gd-lines-wrap .gd-table,
+  main .gd-quote .gd-aside .gd-table {
+    min-width: 0;
+    font-size: 12px;
+  }
+
+  main .gd-wide-table > table :is(th, td),
+  main .gd-quote .gd-table :is(th, td) {
+    padding: 10px 5px;
+    white-space: normal;
+    overflow-wrap: break-word;
+  }
+
+  main .gd-wide-table > table th,
+  main .gd-quote .gd-table th {
+    font-size: 10px;
+    letter-spacing: 0;
+  }
+
+  /* Líneas de la cotización: la cantidad no necesita 80px. */
+  main .gd-quote .gd-lines-wrap input[type="number"] {
+    width: 56px;
+    padding: 0 4px;
+  }
+
+  /* Acciones del historial, una debajo de otra. */
+  main .gd-quote .gd-aside .gd-table td > div {
+    flex-direction: column;
+  }
+}
+
+/* Tarjetas de producto del panel (también en tablet). */
+@media (min-width: 768px) and (max-width: 1023.98px) and (pointer: coarse) {
+  main .gd-product-cards .gd-card {
+    border: 1px solid #e2e8f0;
+    border-radius: 14px;
+    background: #fff;
+    padding: 12px;
+  }
+
+  /* En dos columnas "Agregar" va debajo del nombre, para no taparlo. */
+  main .gd-product-cards .gd-card-head {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  main .gd-product-cards .gd-card-title strong {
+    overflow-wrap: anywhere;
+  }
+
+  main .gd-product-cards .gd-add-btn {
+    justify-content: center;
+  }
+
+  main .gd-product-cards .gd-card-title {
+    display: flex;
+    min-width: 0;
+    flex: 1;
+    flex-direction: column;
+  }
+
+  main .gd-product-cards .gd-card-title span {
+    color: #64748b;
+    font-size: 12px;
+  }
+
+  main .gd-product-cards .gd-card-grid {
+    margin: 8px 0 0;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 12px;
+  }
+
+  main .gd-product-cards .gd-card-grid dt {
+    color: #64748b;
+    font-size: 11px;
+  }
+
+  main .gd-product-cards .gd-card-grid dd {
+    margin: 0;
+  }
+
+  main .gd-product-cards .gd-add-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    border: 0;
+    border-radius: 10px;
+    background: var(--orbix-brand);
+    padding: 0 14px;
+    color: #fff;
+    font-weight: 700;
+  }
+}
+
+/* ───────── Segunda pasada: toques mínimos de 44px ───────── */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  /* Cotizaciones: el botón "⋯" medía 39px de ancho. */
+  main .gd-quote > header button {
+    min-width: 44px;
+  }
+
+  /* Lotes (tabla en tablet): "Ver" era un enlace angosto. */
+  main .gd-lots .gd-wide-table td button {
+    min-width: 44px;
+  }
+}
+
+/* ───────── Tablet y celular acostado: las ventanas caben y se desplazan ─────────
+   En celular ya lo hace responsive.css; de 768px en adelante no había límite de alto. */
+@media (min-width: 768px) and (max-width: 1023.98px) and (pointer: coarse) {
+  main :is(.gd-inv, .gd-lots, .gd-alerts, .gd-quote) .orbix-modal-overlay .orbix-modal {
+    max-height: calc(100dvh - 32px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
+
+/* Cotizaciones: la papelera de cada línea (tabla en tablet) y el interruptor del panel eran muy chicos. */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  main .gd-quote .gd-lines-wrap td button {
+    min-width: 44px;
+  }
+
+  main .gd-quote > header label {
+    min-height: 44px;
+  }
+}
+
+/* Celular: accesos de Alertas a 44px, − / + sin encogerse y las 4 pestañas de Cotizaciones a la vista. */
+@media (max-width: 767.98px) and (pointer: coarse) {
+  main .gd-alerts nav > a {
+    min-height: 44px;
+  }
+
+  main .gd-stepper button {
+    flex-shrink: 0;
+  }
+}
+
+@media (max-width: 399.98px) and (pointer: coarse) {
+  main .gd-tab {
+    flex: 1 1 auto;
+    gap: 3px;
+    padding: 0 1px;
+    font-size: 10.5px;
+  }
+
+  main .gd-tab-badge {
+    min-width: 16px;
+    padding: 0 4px;
+    font-size: 10px;
+  }
+}
+
+/* Tablet y celular acostado: accesos de Alertas a 44px, unidad sin salirse de la tarjeta
+   y menú de fila dentro de la pantalla (el componente lo calcula con opciones de 38px). */
+@media (min-width: 768px) and (max-width: 1023.98px) and (pointer: coarse) {
+  main .gd-alerts nav > a {
+    min-height: 44px;
+  }
+
+  main .gd-product-cards .gd-card-grid dd {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  main :is(.gd-inv, .gd-lots, .gd-alerts, .gd-quote) .orbix-row-menu {
+    margin-top: -16px;
+  }
+}
+
+/* Tablet: en Lotes el buscador va en su fila y las dos fechas quedan juntas. */
+@media (min-width: 768px) and (max-width: 1023.98px) and (pointer: coarse) {
+  main .gd-lots .gd-filters > input:not([type="date"]) {
+    flex-basis: 100%;
+  }
+}

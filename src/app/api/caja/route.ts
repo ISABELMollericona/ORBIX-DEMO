@@ -4,10 +4,114 @@ import { getBranchAccess } from "@/lib/branch-access";
 import { requirePermission } from "@/lib/require-permission";
 import { prisma } from "@/lib/prisma";
 
-export async function GET() {
+const cents = (value: unknown) => Math.round(Number(value ?? 0) * 100);
+const isCancelled = (invoice: { estado: string }) => invoice.estado.startsWith("ANULADA");
+
+type SaleAmounts = { montoTotal: unknown; metodoPago: string; montoTransferencia: unknown };
+
+// Parte de una venta cobrada por banco/QR; el resto es efectivo (las ventas a crédito no ingresan dinero).
+function splitSale(invoice: SaleAmounts) {
+  const total = cents(invoice.montoTotal);
+  if (invoice.metodoPago === "CREDITO") return { total, cash: 0, bank: 0 };
+  const bank =
+    invoice.metodoPago === "EFECTIVO"
+      ? 0
+      : invoice.metodoPago === "MIXTO"
+        ? Math.min(total, cents(invoice.montoTransferencia))
+        : total;
+  return { total, cash: total - bank, bank };
+}
+
+function totalsOf(invoices: (SaleAmounts & { estado: string })[]) {
+  return invoices
+    .filter((invoice) => !isCancelled(invoice))
+    .map(splitSale)
+    .reduce<{ count: number; total: number; cash: number; bank: number }>(
+      (sum, sale) => ({
+        count: sum.count + 1,
+        total: sum.total + sale.total,
+        cash: sum.cash + sale.cash,
+        bank: sum.bank + sale.bank,
+      }),
+      { count: 0, total: 0, cash: 0, bank: 0 },
+    );
+}
+
+function openingOf(session: { montoApertura: unknown; bancoQrApertura: unknown }) {
+  const total = cents(session.montoApertura);
+  const bank = cents(session.bancoQrApertura);
+  return { total, cash: total - bank, bank };
+}
+
+const saleSelect = {
+  id: true,
+  numeroFactura: true,
+  fecha: true,
+  montoTotal: true,
+  montoTransferencia: true,
+  estado: true,
+  metodoPago: true,
+  nombreCliente: true,
+  nitCi: true,
+} as const;
+
+const isAmount = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1_000_000 && Math.round(value * 100) / 100 === value;
+
+const dayPattern = /^\d{4}-\d{2}-\d{2}$/;
+
+export async function GET(request: Request) {
   const access = await requirePermission("caja", "VER");
   if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
   const { userId } = access;
+  const params = new URL(request.url).searchParams;
+
+  if (params.has("detalle")) {
+    const detailId = Number(params.get("detalle"));
+    const branches = await getBranchAccess(userId);
+    if (!branches) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
+    const detail = Number.isSafeInteger(detailId) && detailId > 0
+      ? await prisma.cajaSesion.findFirst({
+          where: { id: detailId, OR: [{ idUsuario: userId }, { sucursalId: { in: branches.branchIds } }] },
+          include: {
+            usuario: { select: { nombre: true, apellidos: true } },
+            facturas: { orderBy: [{ fecha: "desc" }, { id: "desc" }], select: saleSelect },
+          },
+        })
+      : null;
+    if (!detail) return NextResponse.json({ error: "Sesión de caja no encontrada." }, { status: 404 });
+    const totals = totalsOf(detail.facturas);
+    return NextResponse.json({
+      detail: {
+        id: detail.id,
+        usuario: `${detail.usuario.nombre} ${detail.usuario.apellidos ?? ""}`.trim(),
+        estado: detail.estado,
+        fechaApertura: detail.fechaApertura,
+        fechaCierre: detail.fechaCierre,
+        montoApertura: Number(detail.montoApertura),
+        efectivoApertura: openingOf(detail).cash / 100,
+        bancoQrApertura: openingOf(detail).bank / 100,
+        totalVentas: totals.total / 100,
+        ventasEfectivo: totals.cash / 100,
+        ventasQr: totals.bank / 100,
+        montoCierre: Number(detail.montoCierre ?? 0),
+        efectivoCierre: Number(detail.efectivoCierre ?? 0),
+        bancoQrCierre: Number(detail.bancoQrCierre ?? 0),
+        diferencia: Number(detail.diferencia ?? 0),
+        ventas: detail.facturas.map((invoice) => ({
+          id: invoice.id,
+          numeroFactura: invoice.numeroFactura,
+          fecha: invoice.fecha,
+          montoTotal: Number(invoice.montoTotal),
+          estado: invoice.estado,
+        })),
+      },
+    });
+  }
+
+  const estado = params.get("estado");
+  const desde = params.get("desde") ?? "";
+  const hasta = params.get("hasta") ?? "";
 
   const [user, session, branchAccess] = await Promise.all([
     prisma.usuario.findFirst({
@@ -20,6 +124,7 @@ export async function GET() {
       select: {
         id: true,
         montoApertura: true,
+        bancoQrApertura: true,
         fechaApertura: true,
         sucursalId: true,
         sucursal: { select: { id: true, nombre: true } },
@@ -35,17 +140,7 @@ export async function GET() {
       ? prisma.factura.findMany({
           where: { idCajaSesion: session.id },
           orderBy: [{ fecha: "desc" }, { id: "desc" }],
-          take: 200,
-          select: {
-            id: true,
-            numeroFactura: true,
-            fecha: true,
-            montoTotal: true,
-            estado: true,
-            metodoPago: true,
-            nombreCliente: true,
-            nitCi: true,
-          },
+          select: saleSelect,
         })
       : Promise.resolve([]),
     session
@@ -61,51 +156,48 @@ export async function GET() {
         })
       : Promise.resolve([]),
     prisma.cajaSesion.findMany({
-      where: { idUsuario: userId, estado: "CERRADA" },
-      orderBy: [{ fechaCierre: "desc" }, { id: "desc" }],
-      take: 100,
+      where: {
+        OR: [{ idUsuario: userId }, { sucursalId: { in: branchAccess.branchIds } }],
+        ...(estado === "ABIERTA" || estado === "CERRADA" ? { estado } : {}),
+        fechaApertura: {
+          ...(dayPattern.test(desde) ? { gte: new Date(`${desde}T00:00:00-04:00`) } : {}),
+          ...(dayPattern.test(hasta) ? { lte: new Date(`${hasta}T23:59:59.999-04:00`) } : {}),
+        },
+      },
+      orderBy: [{ fechaApertura: "desc" }, { id: "desc" }],
+      take: 200,
       select: {
         id: true,
+        estado: true,
         fechaApertura: true,
         fechaCierre: true,
         montoApertura: true,
-        montoCierre: true,
-        diferencia: true,
-        totalIngresos: true,
-        totalEgresos: true,
+        efectivoCierre: true,
+        bancoQrCierre: true,
+        usuario: { select: { nombre: true, apellidos: true } },
         sucursal: { select: { nombre: true } },
+        facturas: { select: { montoTotal: true, estado: true, metodoPago: true, montoTransferencia: true } },
       },
     }),
   ]);
-  const validSales = saleRows.filter(
-    (invoice) => !invoice.estado.startsWith("ANULADA"),
-  );
-  const totalSalesCents = validSales.reduce(
-    (sum, invoice) => sum + Math.round(Number(invoice.montoTotal) * 100),
-    0,
-  );
-  const cashSalesCents = validSales
-    .filter((invoice) => invoice.metodoPago === "EFECTIVO")
-    .reduce((sum, invoice) => sum + Math.round(Number(invoice.montoTotal) * 100), 0);
-  const transferSalesCents = validSales
-    .filter((invoice) => invoice.metodoPago === "TRANSFERENCIA")
-    .reduce((sum, invoice) => sum + Math.round(Number(invoice.montoTotal) * 100), 0);
-  const cashIncomeCents = Math.round(
-    Number(cashMovements.find((movement) => movement.tipo === "INGRESO")?._sum.monto ?? 0) * 100,
-  );
-  const cashExpensesCents = Math.round(
-    Number(cashMovements.find((movement) => movement.tipo === "EGRESO")?._sum.monto ?? 0) * 100,
-  );
-  const expectedCashCents = session
-    ? Math.round(Number(session.montoApertura) * 100) + cashSalesCents + cashIncomeCents - cashExpensesCents
-    : 0;
-  const cancelledSales = saleRows.filter((invoice) => invoice.estado.startsWith("ANULADA"));
+  const totals = totalsOf(saleRows);
+  const cashIncomeCents = cents(cashMovements.find((movement) => movement.tipo === "INGRESO")?._sum.monto);
+  const cashExpensesCents = cents(cashMovements.find((movement) => movement.tipo === "EGRESO")?._sum.monto);
+  const opening = session ? openingOf(session) : { total: 0, cash: 0, bank: 0 };
+  const expectedCashCents = session ? opening.cash + totals.cash + cashIncomeCents - cashExpensesCents : 0;
+  const expectedBankCents = session ? opening.bank + totals.bank : 0;
+  const cancelledSales = saleRows.filter(isCancelled);
 
   return NextResponse.json({
     session: session
       ? {
-          ...session,
-          montoApertura: Number(session.montoApertura),
+          id: session.id,
+          fechaApertura: session.fechaApertura,
+          sucursalId: session.sucursalId,
+          sucursal: session.sucursal,
+          montoApertura: opening.total / 100,
+          efectivoApertura: opening.cash / 100,
+          bancoQrApertura: opening.bank / 100,
         }
       : null,
     branches,
@@ -114,26 +206,29 @@ export async function GET() {
       montoTotal: Number(invoice.montoTotal),
     })),
     summary: {
-      saleCount: validSales.length,
-      totalSales: totalSalesCents / 100,
-      cashSales: cashSalesCents / 100,
-      transferSales: transferSalesCents / 100,
+      saleCount: totals.count,
+      totalSales: totals.total / 100,
+      cashSales: totals.cash / 100,
+      transferSales: totals.bank / 100,
       expectedCash: expectedCashCents / 100,
+      expectedBank: expectedBankCents / 100,
+      expectedTotal: (expectedCashCents + expectedBankCents) / 100,
       cancelledCount: cancelledSales.length,
-      cancelledTotal: cancelledSales.reduce(
-        (sum, invoice) => sum + Math.round(Number(invoice.montoTotal) * 100),
-        0,
-      ) / 100,
+      cancelledTotal: cancelledSales.reduce((sum, invoice) => sum + cents(invoice.montoTotal), 0) / 100,
       cashIncome: cashIncomeCents / 100,
       cashExpenses: cashExpensesCents / 100,
     },
-    history: history.map((closedSession) => ({
-      ...closedSession,
-      montoApertura: Number(closedSession.montoApertura),
-      montoCierre: closedSession.montoCierre === null ? null : Number(closedSession.montoCierre),
-      diferencia: closedSession.diferencia === null ? null : Number(closedSession.diferencia),
-      totalIngresos: Number(closedSession.totalIngresos),
-      totalEgresos: Number(closedSession.totalEgresos),
+    history: history.map((item) => ({
+      id: item.id,
+      usuario: `${item.usuario.nombre} ${item.usuario.apellidos ?? ""}`.trim(),
+      sucursal: item.sucursal?.nombre ?? null,
+      estado: item.estado,
+      fechaApertura: item.fechaApertura,
+      fechaCierre: item.fechaCierre,
+      montoApertura: Number(item.montoApertura),
+      totalVentas: totalsOf(item.facturas).total / 100,
+      efectivoCierre: Number(item.efectivoCierre ?? 0),
+      bancoQrCierre: Number(item.bancoQrCierre ?? 0),
     })),
   });
 }
@@ -152,23 +247,17 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Solicitud inválida." }, { status: 400 });
   }
 
-  if (!body || typeof body !== "object" || !("branchId" in body) || !("openingAmount" in body)) {
+  if (!body || typeof body !== "object" || !("branchId" in body) || !("openingCash" in body) || !("openingBank" in body)) {
     return NextResponse.json({ error: "Selecciona la sucursal y el fondo de caja." }, { status: 400 });
   }
 
-  const { branchId, openingAmount } = body;
-  const amount = openingAmount;
-  if (
-    typeof branchId !== "number" ||
-    !Number.isSafeInteger(branchId) ||
-    branchId <= 0 ||
-    typeof amount !== "number" ||
-    !Number.isFinite(amount) ||
-    amount < 0 ||
-    amount > 1_000_000 ||
-    Math.round(amount * 100) / 100 !== amount
-  ) {
+  const { branchId, openingCash, openingBank } = body;
+  if (typeof branchId !== "number" || !Number.isSafeInteger(branchId) || branchId <= 0 || !isAmount(openingCash) || !isAmount(openingBank)) {
     return NextResponse.json({ error: "Sucursal o monto de apertura inválidos." }, { status: 400 });
+  }
+  const amount = (cents(openingCash) + cents(openingBank)) / 100;
+  if (amount <= 0) {
+    return NextResponse.json({ error: "Debe ingresar al menos un monto." }, { status: 400 });
   }
 
   const session = await prisma.$transaction(
@@ -202,7 +291,8 @@ export async function POST(request: Request) {
           idUsuario: userId,
           sucursalId: branchId,
           montoApertura: opening,
-          efectivoApertura: opening,
+          efectivoApertura: new Prisma.Decimal(openingCash.toFixed(2)),
+          bancoQrApertura: new Prisma.Decimal(openingBank.toFixed(2)),
         },
         select: {
           id: true,
@@ -216,7 +306,7 @@ export async function POST(request: Request) {
         session: { ...created, montoApertura: Number(created.montoApertura) },
       } as const;
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 10_000, timeout: 30_000 },
   );
 
   if ("error" in session) {
@@ -236,19 +326,14 @@ export async function PATCH(request: Request) {
   } catch {
     return NextResponse.json({ error: "Solicitud inválida." }, { status: 400 });
   }
-  if (!body || typeof body !== "object" || !("closingAmount" in body)) {
-    return NextResponse.json({ error: "Ingresa el efectivo contado al cierre." }, { status: 400 });
+  if (!body || typeof body !== "object" || !("closingCash" in body) || !("closingBank" in body)) {
+    return NextResponse.json({ error: "Ingresa el monto contado al cierre." }, { status: 400 });
   }
-  const amount = body.closingAmount;
-  if (
-    typeof amount !== "number" ||
-    !Number.isFinite(amount) ||
-    amount < 0 ||
-    amount > 1_000_000 ||
-    Math.round(amount * 100) / 100 !== amount
-  ) {
-    return NextResponse.json({ error: "El monto contado no es válido." }, { status: 400 });
+  const { closingCash, closingBank } = body;
+  if (!isAmount(closingCash) || !isAmount(closingBank)) {
+    return NextResponse.json({ error: "Los montos no pueden ser negativos." }, { status: 400 });
   }
+  const observation = "observation" in body && typeof body.observation === "string" ? body.observation.trim().slice(0, 500) : "";
 
   const result = await prisma.$transaction(
     async (transaction) => {
@@ -260,20 +345,16 @@ export async function PATCH(request: Request) {
         transaction.cajaSesion.findFirst({
           where: { idUsuario: userId, estado: "ABIERTA" },
           orderBy: { fechaApertura: "desc" },
-          select: { id: true, sucursalId: true, montoApertura: true, fechaApertura: true },
+          select: { id: true, sucursalId: true, montoApertura: true, bancoQrApertura: true, fechaApertura: true },
         }),
       ]);
       if (!user) return { error: "Usuario inactivo.", status: 401 } as const;
       if (!cashier) return { error: "No hay una caja abierta para cerrar.", status: 409 } as const;
 
-      const [cashSales, cashMovements] = await Promise.all([
-        transaction.factura.aggregate({
-          where: {
-            idCajaSesion: cashier.id,
-            metodoPago: "EFECTIVO",
-            estado: { not: "ANULADA" },
-          },
-          _sum: { montoTotal: true },
+      const [sales, cashMovements] = await Promise.all([
+        transaction.factura.findMany({
+          where: { idCajaSesion: cashier.id },
+          select: { montoTotal: true, estado: true, metodoPago: true, montoTransferencia: true },
         }),
         transaction.cobroIngreso.groupBy({
           by: ["tipo"],
@@ -289,12 +370,12 @@ export async function PATCH(request: Request) {
 
       const income = cashMovements.find((movement) => movement.tipo === "INGRESO");
       const expenses = cashMovements.find((movement) => movement.tipo === "EGRESO");
-      const openingCents = Math.round(Number(cashier.montoApertura) * 100);
-      const salesCents = Math.round(Number(cashSales._sum.montoTotal ?? 0) * 100);
-      const incomeCents = Math.round(Number(income?._sum.monto ?? 0) * 100);
-      const expensesCents = Math.round(Number(expenses?._sum.monto ?? 0) * 100);
-      const expectedCents = openingCents + salesCents + incomeCents - expensesCents;
-      const countedCents = Math.round(amount * 100);
+      const totals = totalsOf(sales);
+      const incomeCents = cents(income?._sum.monto);
+      const expensesCents = cents(expenses?._sum.monto);
+      const opening = openingOf(cashier);
+      const expectedCents = opening.total + totals.cash + totals.bank + incomeCents - expensesCents;
+      const countedCents = cents(closingCash) + cents(closingBank);
       const difference = new Prisma.Decimal(((countedCents - expectedCents) / 100).toFixed(2));
 
       const closed = await transaction.cajaSesion.updateMany({
@@ -302,15 +383,15 @@ export async function PATCH(request: Request) {
         data: {
           estado: "CERRADA",
           fechaCierre: new Date(),
-          montoCierre: new Prisma.Decimal(amount.toFixed(2)),
-          efectivoCierre: new Prisma.Decimal(amount.toFixed(2)),
+          montoCierre: new Prisma.Decimal((countedCents / 100).toFixed(2)),
+          efectivoCierre: new Prisma.Decimal(closingCash.toFixed(2)),
+          bancoQrCierre: new Prisma.Decimal(closingBank.toFixed(2)),
           diferencia: difference,
+          totalVentas: new Prisma.Decimal((totals.total / 100).toFixed(2)),
+          cantidadVentas: totals.count,
           totalIngresos: new Prisma.Decimal((incomeCents / 100).toFixed(2)),
           totalEgresos: new Prisma.Decimal((expensesCents / 100).toFixed(2)),
-          observacionCierre:
-            countedCents === expectedCents
-              ? "Arqueo de caja cuadrado."
-              : `Diferencia de arqueo: ${difference.toFixed(2)} BOB.`,
+          observacionCierre: observation,
         },
       });
       if (closed.count !== 1) {
@@ -323,7 +404,7 @@ export async function PATCH(request: Request) {
         difference: Number(difference),
       } as const;
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 10_000, timeout: 30_000 },
   );
 
   if ("error" in result) {

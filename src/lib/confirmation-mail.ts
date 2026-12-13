@@ -85,3 +85,15 @@ export async function sendConfigurationTestMail(to: string) {
     text: "Este es un correo de prueba enviado desde Configuraciones. Si lo recibiste, las credenciales SMTP funcionan correctamente.",
   });
 }
+
+export async function sendDocumentMail(params: { to: string; subject: string; text: string }) {
+  const originalRecipient = params.to.trim();
+  const to = await getConfirmationRecipient(originalRecipient);
+  const subject = to === originalRecipient ? params.subject : `[${originalRecipient}] ${params.subject}`;
+  await createTransporter().sendMail({
+    from: process.env.MAIL_FROM || "ORBIX <noreply@orbix.local>",
+    to,
+    subject,
+    text: params.text,
+  });
+}

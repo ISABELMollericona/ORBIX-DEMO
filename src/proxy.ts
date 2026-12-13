@@ -1,10 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isDatabaseUnavailableError } from "@/lib/database-errors";
+import { errorPage } from "@/lib/forbidden-page";
+import { pageModules } from "@/lib/page-access";
+import { prisma } from "@/lib/prisma";
 
 const cookieName = "orbix_session";
 
-async function hasValidSession(token: string, secret: string) {
+/** Devuelve el id del usuario de una sesión válida, o null. */
+async function sessionUserId(token: string, secret: string) {
   const parts = token.split(".");
-  if (parts.length !== 3 || parts.some((part) => part.length === 0)) return false;
+  if (parts.length !== 3 || parts.some((part) => part.length === 0)) return null;
 
   try {
     const decode = (value: string) => {
@@ -17,7 +22,7 @@ async function hasValidSession(token: string, secret: string) {
       alg?: string;
       typ?: string;
     };
-    if (header.alg !== "HS256" || header.typ !== "JWT") return false;
+    if (header.alg !== "HS256" || header.typ !== "JWT") return null;
 
     const key = await crypto.subtle.importKey(
       "raw",
@@ -32,22 +37,60 @@ async function hasValidSession(token: string, secret: string) {
       decode(parts[2]),
       new TextEncoder().encode(`${parts[0]}.${parts[1]}`),
     );
-    if (!signatureValid) return false;
+    if (!signatureValid) return null;
 
     const claims = JSON.parse(new TextDecoder().decode(decode(parts[1]))) as {
       sub?: unknown;
       username?: unknown;
       exp?: unknown;
     };
-    return (
+    const valid =
       typeof claims.sub === "string" &&
       typeof claims.username === "string" &&
       typeof claims.exp === "number" &&
-      claims.exp > Math.floor(Date.now() / 1000)
-    );
+      claims.exp > Math.floor(Date.now() / 1000);
+    return valid ? Number(claims.sub) : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+async function canViewPage(userId: number, modules: string[]) {
+  const user = await prisma.usuario.findFirst({
+    where: { id: userId, estado: "ACTIVO", rol: { estado: 1 } },
+    select: {
+      rol: {
+        select: {
+          esAdmin: true,
+          permisos: {
+            where: { permiso: { accion: "VER", estado: 1, modulo: { slug: { in: modules }, estado: 1 } } },
+            select: { idPermiso: true },
+            take: 1,
+          },
+        },
+      },
+    },
+  });
+  return Boolean(user && (user.rol.esAdmin || user.rol.permisos.length > 0));
+}
+
+function htmlError(code: 403 | 503, message: string) {
+  return new NextResponse(errorPage(code, message), {
+    status: code,
+    headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
+  });
+}
+
+// «Todas (consolidado)» es de solo lectura (como CHAVIX): no se registra nada en sus módulos.
+const branchBoundWrites = /^\/api\/(ventas|caja|compras|pedidos|inventario(?!\/alertas)|lotes|traspasos|cotizaciones|devoluciones|facturas(?!\/\d+\/enviar-correo)|notas-credito-debito|finanzas|contabilidad\/asientos)(\/|$)/;
+
+async function blockedByConsolidatedView(request: NextRequest, userId: number) {
+  if (["GET", "HEAD", "OPTIONS"].includes(request.method)) return false;
+  if (request.cookies.get("orbix-sucursal-id")?.value !== "0") return false;
+  if (!branchBoundWrites.test(request.nextUrl.pathname)) return false;
+  // Solo un administrador puede estar en consolidado; la cookie de otra sesión no bloquea.
+  const user = await prisma.usuario.findFirst({ where: { id: userId }, select: { rol: { select: { esAdmin: true } } } });
+  return Boolean(user?.rol.esAdmin);
 }
 
 export async function proxy(request: NextRequest) {
@@ -62,7 +105,36 @@ export async function proxy(request: NextRequest) {
 
   const secret = process.env.AUTH_SECRET;
   const token = request.cookies.get(cookieName)?.value;
-  if (secret && secret.length >= 32 && token && (await hasValidSession(token, secret))) {
+  const userId = secret && secret.length >= 32 && token ? await sessionUserId(token, secret) : null;
+  if (userId !== null) {
+    if (await blockedByConsolidatedView(request, userId)) {
+      return NextResponse.json(
+        { error: "Está en la vista consolidada (todas las sucursales). Elija una sucursal para operar." },
+        { status: 422 },
+      );
+    }
+    // Las rutas API validan su propio permiso; aquí se bloquea abrir la pantalla.
+    const modules = pathname.startsWith("/api/") ? [] : pageModules(pathname, request.nextUrl.searchParams.get("tab"));
+    if (modules.length === 0) return NextResponse.next();
+
+    let allowed: boolean;
+    try {
+      // Neon cierra las conexiones inactivas: se reintenta una vez antes de rendirse.
+      allowed = await canViewPage(userId, modules).catch((error) => {
+        if (!isDatabaseUnavailableError(error)) throw error;
+        return canViewPage(userId, modules);
+      });
+    } catch (error) {
+      if (!isDatabaseUnavailableError(error)) throw error;
+      console.error("No se pudo verificar el permiso de la pantalla.", error);
+      return htmlError(503, "El sistema no está disponible en este momento. Inténtalo en unos minutos.");
+    }
+    if (!allowed) {
+      const message = modules.includes("usuariosyroles") && pathname === "/usuarios"
+        ? "No tienes permiso para acceder a Usuarios y Roles."
+        : "No tienes permiso para acceder a este módulo.";
+      return htmlError(403, message);
+    }
     return NextResponse.next();
   }
 

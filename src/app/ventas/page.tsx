@@ -6,19 +6,19 @@ import {
   Banknote,
   Eye,
   MapPin,
-  Minus,
   Pencil,
-  Plus,
-  QrCode,
   Search,
   Store,
-  X,
 } from "lucide-react";
 import { ModalDialog } from "@/components/modal-dialog";
 import { ProductDetailsDialog } from "@/components/product-details-dialog";
 import { ProductEditDialogLauncher } from "@/components/product-edit-dialog-launcher";
 import { useRowContextMenu } from "@/components/row-context-menu";
 import { SalesTable, type SalesTableColumn } from "./sales-table";
+import { PaymentDialog, type PaymentResult } from "./payment-dialog";
+import { TicketDialog, type Company, type Ticket } from "./ticket-dialog";
+import { TouchPos } from "./touch-pos";
+import { useTouchLayout } from "@/lib/use-touch-layout";
 
 type Product = {
   id: number;
@@ -41,8 +41,11 @@ type Product = {
   subcategoria: string | null;
   vencimiento: string | null;
   lote: string;
+  lotes: Lot[];
 };
+type Lot = { id: number; numero: string; vence: string | null; cantidad: number };
 type CartLine = {
+  lotId?: number;
   product: Product;
   quantity: number;
   discountMode: "PORCENTAJE" | "MONTO";
@@ -51,8 +54,9 @@ type CartLine = {
 type SalesConfiguration = {
   productDiscountEnabled: boolean;
   purchasePriceEnabled: boolean;
+  exchangeRate: number;
+  company: Company;
 };
-type Customer = { id: number; nombre: string; tipoDocumento: string; nitCi: string | null };
 type ProductAvailability = {
   producto: { id: number; nombre: string; codigo: string | null; codigoBarras: string | null; precioVenta: number };
   ubicaciones: Array<{
@@ -68,28 +72,35 @@ const money = new Intl.NumberFormat("es-BO", { style: "currency", currency: "BOB
 const defaultSalesConfiguration: SalesConfiguration = {
   productDiscountEnabled: false,
   purchasePriceEnabled: false,
+  exchangeRate: 1,
+  company: { nombre: "", nit: "", direccion: "", telefono: "" },
 };
+const cartKey = "orbix_detalle_venta";
+const quoteKey = "orbix_quote_to_sale";
+const daysUntil = (date: string) => Math.ceil((new Date(`${date}T12:00:00`).getTime() - Date.now()) / 86_400_000);
 
 export default function PointOfSalePage() {
+  const touchLayout = useTouchLayout();
   const [query, setQuery] = useState("");
+  const [searchColumn, setSearchColumn] = useState("");
+  const [resultFilter, setResultFilter] = useState("");
   const [barcodeQuery, setBarcodeQuery] = useState("");
-  const [customerQuery, setCustomerQuery] = useState("");
   const [products, setProducts] = useState<Product[]>([]);
   const [cart, setCart] = useState<CartLine[]>([]);
-  const [selectedCatalogProduct, setSelectedCatalogProduct] = useState<Product | null>(null);
-  const [customers, setCustomers] = useState<Customer[]>([]);
-  const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
+  const [cartRestored, setCartRestored] = useState(false);
+  const [cashClosed, setCashClosed] = useState(false);
+  const [stockAlert, setStockAlert] = useState("");
+  const [lotProduct, setLotProduct] = useState<Product | null>(null);
+  const [, setSelectedCatalogProduct] = useState<Product | null>(null);
   const [salesConfiguration, setSalesConfiguration] = useState(defaultSalesConfiguration);
   const [defaultQuantity, setDefaultQuantity] = useState(1);
   const [discountMode, setDiscountMode] = useState<"PORCENTAJE" | "MONTO">("PORCENTAJE");
   const [discountValue, setDiscountValue] = useState("");
-  const [cashReceived, setCashReceived] = useState("");
-  const [qrReceived, setQrReceived] = useState("");
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [selling, setSelling] = useState(false);
   const [error, setError] = useState("");
-  const [receipt, setReceipt] = useState<{ id: number; total: number; credit: boolean } | null>(null);
+  const [ticket, setTicket] = useState<Ticket | null>(null);
   const [detailsProduct, setDetailsProduct] = useState<Product | null>(null);
   const [editingProductId, setEditingProductId] = useState<number | null>(null);
   const [availabilityProduct, setAvailabilityProduct] = useState<Product | null>(null);
@@ -97,6 +108,7 @@ export default function PointOfSalePage() {
   const [availabilityLoading, setAvailabilityLoading] = useState(false);
   const [availabilityError, setAvailabilityError] = useState("");
   const searchInput = useRef<HTMLInputElement>(null);
+  const barcodeInput = useRef<HTMLInputElement>(null);
   const availabilityRequestId = useRef(0);
 
   const subtotal = useMemo(
@@ -122,44 +134,103 @@ export default function PointOfSalePage() {
     return Math.min(subtotal, Math.round(discount * 100) / 100);
   }, [discountMode, discountValue, subtotal]);
   const total = Math.round(Math.max(0, subtotal - discountAmount) * 100) / 100;
-  const cashAmount = Math.round((Number(cashReceived) || 0) * 100);
-  const qrAmount = Math.round((Number(qrReceived) || 0) * 100);
-  const receivedAmount = (cashAmount + qrAmount) / 100;
-  const changeAmount = Math.max(0, receivedAmount - total);
-  const amountDue = Math.max(0, total - receivedAmount);
-  const changeExceedsCash = changeAmount > cashAmount / 100;
-  const invalidPaymentAmounts =
-    cashAmount < 0 || qrAmount < 0 || cashAmount + qrAmount > 100_000_000;
 
   useEffect(() => {
     void loadProducts("");
+    void restoreCart();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "F9") {
+        event.preventDefault();
+        barcodeInput.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // Solo al abrir la pantalla.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // El carrito se conserva al salir de la pantalla, como en CHAVIX.
+  useEffect(() => {
+    if (!cartRestored) return;
+    if (cart.length) window.localStorage.setItem(cartKey, JSON.stringify(cart));
+    else window.localStorage.removeItem(cartKey);
+  }, [cart, cartRestored]);
+
+  async function fetchByIds(ids: number[]) {
+    const response = await fetch(`/api/ventas/productos?ids=${ids.join(",")}`, { cache: "no-store" });
+    if (!response.ok) return null;
+    return ((await response.json()) as { products: Product[] }).products;
+  }
+
+  async function restoreCart() {
+    try {
+      const quoteId = window.sessionStorage.getItem(quoteKey);
+      if (quoteId) {
+        // "Pasar a venta" desde Cotización.
+        const response = await fetch(`/api/cotizaciones/${quoteId}`, { cache: "no-store" });
+        const result = (await response.json()) as {
+          error?: string;
+          quote?: { descuento: number; detalles: Array<{ productId: number; quantity: number }> };
+        };
+        if (!response.ok || !result.quote) throw new Error(result.error || "No se pudo cargar la cotización.");
+        const fresh = await fetchByIds(result.quote.detalles.map((line) => line.productId));
+        if (fresh) {
+          setCart(result.quote.detalles.flatMap((line) => {
+            const product = fresh.find((item) => item.id === line.productId);
+            return product ? [{ product, quantity: line.quantity, discountMode: "MONTO" as const, discountValue: 0 }] : [];
+          }));
+          if (result.quote.descuento > 0) {
+            setDiscountMode("MONTO");
+            setDiscountValue(String(result.quote.descuento));
+          }
+          window.sessionStorage.removeItem(quoteKey);
+        }
+      } else {
+        const saved = JSON.parse(window.localStorage.getItem(cartKey) ?? "[]") as CartLine[];
+        if (saved.length) {
+          const fresh = await fetchByIds(saved.map((line) => line.product.id));
+          setCart(fresh
+            ? saved.flatMap((line) => {
+                const product = fresh.find((item) => item.id === line.product.id);
+                return product ? [{ ...line, product }] : [];
+              })
+            : saved);
+        }
+      }
+    } catch (restoreError) {
+      setError(restoreError instanceof Error ? restoreError.message : "No se pudo recuperar el carrito.");
+    }
+    setCartRestored(true);
+  }
+
   const filteredProducts = useMemo(() => {
-    const filter = query.trim().toLowerCase();
-    return filter
-      ? products.filter((product) =>
-          [product.nombre, product.codigo, product.codigoBarras, product.ubicacion]
-            .some((value) => value?.toLowerCase().includes(filter)),
-        )
-      : products;
-  }, [products, query]);
+    const fields: Record<string, (product: Product) => Array<string | null>> = {
+      codigo: (product) => [product.codigo, product.codigoBarras],
+      nombre_comercial: (product) => [product.nombre],
+      nombre_generico: (product) => [product.nombreGenerico],
+      presentacion: (product) => [product.presentacion],
+      marca: (product) => [product.marca],
+    };
+    const all = (product: Product) => [
+      product.nombre, product.codigo, product.codigoBarras, product.ubicacion,
+      product.nombreGenerico, product.presentacion, product.marca,
+    ];
+    const matches = (values: Array<string | null>, text: string) =>
+      !text || values.some((value) => value?.toLowerCase().includes(text));
+    const search = query.trim().toLowerCase();
+    const refine = resultFilter.trim().toLowerCase();
+    return products.filter((product) =>
+      matches((fields[touchLayout === "mobile" ? "" : searchColumn] ?? all)(product), search) && matches(all(product), refine),
+    );
+  }, [products, query, searchColumn, resultFilter, touchLayout]);
 
   const catalogColumns: SalesTableColumn<Product>[] = [
     { id: "codigo", title: "CÓD", width: 75, render: (product) => product.codigo || "-" },
     { id: "nombre", title: "NOMBRE COMERCIAL", width: 220, render: (product) => product.nombre, className: "font-medium text-slate-800" },
     { id: "generico", title: "NOMBRE GENÉRICO", width: 150, render: (product) => product.nombreGenerico || "-" },
-    { id: "forma", title: "FORMA FARM.", width: 105, render: () => "-" },
-    {
-      id: "concentracion",
-      title: "CONCENTRACIÓN",
-      width: 115,
-      render: (product) => product.peso ? `${product.peso} g` : product.volumen ? `${product.volumen} ml` : "-",
-    },
-    { id: "accion", title: "ACCIÓN TERAP.", width: 110, render: () => "-" },
     { id: "presentacion", title: "PRESENTACIÓN", width: 150, render: (product) => product.presentacion || "-" },
     { id: "ubicacion", title: "UBICACIÓN", width: 130, render: (product) => product.ubicacion || "-", className: "text-center" },
-    { id: "laboratorio", title: "LABORATORIO", width: 135, render: () => "-" },
     { id: "marca", title: "MARCA", width: 110, render: (product) => product.marca || "-" },
     { id: "precio", title: "PRECIO", width: 95, render: (product) => money.format(product.precioVenta), className: "text-right font-bold" },
     {
@@ -173,9 +244,7 @@ export default function PointOfSalePage() {
       id: "dias-vencimiento",
       title: "DÍAS VENC.",
       width: 85,
-      render: (product) => product.vencimiento
-        ? Math.ceil((new Date(`${product.vencimiento}T12:00:00`).getTime() - Date.now()) / 86_400_000)
-        : "-",
+      render: (product) => product.vencimiento ? daysUntil(product.vencimiento) : "-",
       className: "text-center",
     },
   ];
@@ -183,32 +252,21 @@ export default function PointOfSalePage() {
   const detailColumns: SalesTableColumn<CartLine>[] = [
     { id: "codigo", title: "CÓDIGO", width: 75, render: ({ product }) => product.codigo || "-" },
     { id: "nombre", title: "NOMBRE COMERCIAL", width: 145, render: ({ product }) => product.nombre, className: "font-semibold" },
-    { id: "forma", title: "FORMA FARM.", width: 90, render: () => "-" },
-    {
-      id: "concentracion",
-      title: "CONCENTRACIÓN",
-      width: 90,
-      render: ({ product }) => product.peso ? `${product.peso} g` : product.volumen ? `${product.volumen} ml` : "-",
-    },
     { id: "marca", title: "MARCA", width: 90, render: ({ product }) => product.marca || "-" },
     {
       id: "cantidad",
       title: "CANTIDAD",
-      width: 110,
+      width: 80,
       render: ({ product, quantity }) => (
-        <div className="flex items-center gap-0.5">
-          <button type="button" onClick={() => changeQuantity(product.id, quantity - (product.granel ? 0.1 : 1))} className="grid size-5 place-items-center rounded-full border border-slate-200"><Minus size={10} /></button>
-          <input
-            type="number"
-            min="0.001"
-            step="0.001"
-            value={quantity}
-            onChange={(event) => changeQuantity(product.id, Number(event.target.value))}
-            className="w-10 rounded border border-slate-200 px-0.5 py-1 text-center"
-            aria-label={`Cantidad de ${product.nombre}`}
-          />
-          <button type="button" onClick={() => changeQuantity(product.id, quantity + (product.granel ? 0.1 : 1))} className="grid size-5 place-items-center rounded-full border border-slate-200"><Plus size={10} /></button>
-        </div>
+        <input
+          type="number"
+          min={product.granel ? "0.001" : "1"}
+          step={product.granel ? "0.001" : "1"}
+          value={quantity}
+          onChange={(event) => changeQuantity(product.id, Number(event.target.value))}
+          className="w-16 rounded border border-slate-200 px-1 py-1 text-center"
+          aria-label={`Cantidad de ${product.nombre}`}
+        />
       ),
     },
     { id: "precio", title: "PRECIO UNIT.", width: 88, render: ({ product }) => money.format(product.precioVenta), className: "text-right" },
@@ -281,8 +339,8 @@ export default function PointOfSalePage() {
       },
       className: "text-right font-bold text-emerald-700",
     },
-    { id: "vencimiento", title: "VENCIMIENTO", width: 88, render: ({ product }) => product.vencimiento || "-", className: "text-center" },
-    { id: "lote", title: "LOTE", width: 78, render: ({ product }) => product.lote || "-", className: "text-center" },
+    { id: "vencimiento", title: "VENCIMIENTO", width: 88, render: ({ product, lotId }) => (lotId ? product.lotes.find((lot) => lot.id === lotId)?.vence : product.vencimiento) || "-", className: "text-center" },
+    { id: "lote", title: "LOTE", width: 78, render: ({ product, lotId }) => product.lotes.find((lot) => lot.id === lotId)?.numero ?? (product.lote || "-"), className: "text-center" },
     { id: "stock", title: "STOCK", width: 55, render: ({ product }) => product.controlInventario ? product.disponible : "Sin control", className: "text-center" },
     {
       id: "acciones",
@@ -298,12 +356,14 @@ export default function PointOfSalePage() {
     setLoading(true);
     setError("");
     try {
-      const response = await fetch(`/api/ventas/productos?q=${encodeURIComponent(search)}`, { cache: "no-store" });
+      const response = await fetch(`/api/ventas/productos?q=${encodeURIComponent(search)}&column=${touchLayout === "mobile" ? "" : searchColumn}`, { cache: "no-store" });
       const result = (await response.json()) as {
         error?: string;
         products?: Product[];
         salesConfig?: SalesConfiguration;
       };
+      setCashClosed(response.status === 409);
+      if (response.status === 409) return;
       if (!response.ok) throw new Error(result.error || "No se pudieron cargar los productos.");
       setProducts(result.products ?? []);
       if (result.salesConfig) setSalesConfiguration(result.salesConfig);
@@ -351,24 +411,7 @@ export default function PointOfSalePage() {
     }
   }
 
-  async function searchCustomers(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const search = customerQuery.trim();
-    if (search.length < 2) {
-      setCustomers([]);
-      return;
-    }
-    try {
-      const response = await fetch(`/api/clientes?q=${encodeURIComponent(search)}`, { cache: "no-store" });
-      const result = (await response.json()) as { error?: string; customers?: Customer[] };
-      if (!response.ok) throw new Error(result.error || "No se pudieron buscar clientes.");
-      setCustomers(result.customers ?? []);
-    } catch (searchError) {
-      setError(searchError instanceof Error ? searchError.message : "No se pudieron buscar clientes.");
-    }
-  }
-
-  function addToCart(product: Product, quantity = defaultQuantity) {
+  function addToCart(product: Product, quantity = defaultQuantity, lot?: Lot) {
     if (!Number.isFinite(quantity) || quantity <= 0) {
       setError("Ingresa una cantidad válida para agregar el producto.");
       return;
@@ -377,23 +420,30 @@ export default function PointOfSalePage() {
       setError(`${product.nombre} solo se vende en unidades enteras.`);
       return;
     }
-    const currentQuantity = cart.find((line) => line.product.id === product.id)?.quantity ?? 0;
-    if (product.controlInventario && currentQuantity + quantity > product.disponible) {
-      setError(product.disponible <= 0
-        ? `${product.nombre} no tiene existencia disponible en esta sucursal.`
-        : `Existencia insuficiente para ${product.nombre}. Disponible: ${product.disponible}.`);
+    const existing = cart.find((line) => line.product.id === product.id);
+    const currentQuantity = existing?.quantity ?? 0;
+    if (product.controlInventario) {
+      if (product.disponible <= 0) {
+        setStockAlert("No hay stock disponible.");
+        return;
+      }
+      const available = lot ? lot.cantidad : product.lotes.find((item) => item.id === existing?.lotId)?.cantidad ?? product.disponible;
+      if (currentQuantity + quantity > available) {
+        setStockAlert(existing
+          ? `No puedes agregar más de la existencia disponible (${available}).`
+          : `No hay suficiente stock. Disponible: ${available}`);
+        return;
+      }
+    }
+    // Con varios lotes se elige de cuál vender.
+    if (!lot && !existing && product.controlInventario && product.lotes.length > 1) {
+      setLotProduct(product);
       return;
     }
     setError("");
-    setCart((current) => {
-      const existing = current.find((line) => line.product.id === product.id);
-      if (existing) {
-        return current.map((line) =>
-          line.product.id === product.id ? { ...line, quantity: line.quantity + quantity } : line,
-        );
-      }
-      return [...current, { product, quantity, discountMode: "MONTO", discountValue: 0 }];
-    });
+    setCart((current) => current.some((line) => line.product.id === product.id)
+      ? current.map((line) => line.product.id === product.id ? { ...line, quantity: line.quantity + quantity } : line)
+      : [...current, { product, quantity, lotId: lot?.id, discountMode: "MONTO", discountValue: 0 }]);
   }
 
   function changeQuantity(productId: number, quantity: number) {
@@ -404,8 +454,9 @@ export default function PointOfSalePage() {
         setError(`${line.product.nombre} solo se vende en unidades enteras.`);
         return;
       }
-      if (line.product.controlInventario && quantity > line.product.disponible) {
-        setError(`Existencia insuficiente para ${line.product.nombre}. Disponible: ${line.product.disponible}.`);
+      const available = line.product.lotes.find((lot) => lot.id === line.lotId)?.cantidad ?? line.product.disponible;
+      if (line.product.controlInventario && quantity > available) {
+        setStockAlert(`No puedes agregar más de la existencia disponible (${available}).`);
         return;
       }
     }
@@ -415,14 +466,6 @@ export default function PointOfSalePage() {
         ? current.filter((line) => line.product.id !== productId)
         : current.map((line) => (line.product.id === productId ? { ...line, quantity } : line)),
     );
-  }
-
-  function addSelectedProduct() {
-    if (!selectedCatalogProduct) {
-      setError("Selecciona un producto del catálogo antes de agregarlo.");
-      return;
-    }
-    addToCart(selectedCatalogProduct);
   }
 
   async function openAvailability(product: Product) {
@@ -466,18 +509,13 @@ export default function PointOfSalePage() {
   function newSale() {
     setCart([]);
     setDiscountValue("");
-    setSelectedCustomer(null);
-    setCustomerQuery("");
-    setCustomers([]);
-    setCashReceived("");
-    setQrReceived("");
-    setReceipt(null);
+    setTicket(null);
     setError("");
     setPaymentOpen(false);
     searchInput.current?.focus();
   }
 
-  async function finishSale() {
+  async function finishSale(payment: PaymentResult) {
     setError("");
     setSelling(true);
     try {
@@ -485,40 +523,56 @@ export default function PointOfSalePage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          items: cart.map(({ product, quantity, discountMode, discountValue }) => ({
+          items: cart.map(({ product, quantity, lotId, discountMode, discountValue }) => ({
             productId: product.id,
             quantity,
+            ...(lotId ? { lotId } : {}),
             discountMode: salesConfiguration.productDiscountEnabled ? discountMode : "MONTO",
             discountValue: salesConfiguration.productDiscountEnabled ? discountValue : 0,
           })),
-          customerId: selectedCustomer?.id ?? null,
+          customerId: payment.customerId,
           method:
-            cashAmount > 0 && qrAmount > 0
+            payment.cash > 0 && payment.qr > 0
               ? "MIXTO"
-              : qrAmount > 0
+              : payment.qr > 0
                 ? "TRANSFERENCIA"
                 : "EFECTIVO",
-          paid: receivedAmount,
-          cashAmount: cashAmount / 100,
-          qrAmount: qrAmount / 100,
+          paid: Math.round((payment.cash + payment.qr) * 100) / 100,
+          cashAmount: payment.cash,
+          qrAmount: payment.qr,
           discountMode,
           discountValue: Number(discountValue) || 0,
         }),
       });
       const result = (await response.json()) as {
         error?: string;
-        sale?: { id: number; total: number; credit: boolean };
+        sale?: { id: number; fecha: string; total: number; cambio: number };
       };
       if (!response.ok || !result.sale) throw new Error(result.error || "No se pudo registrar la venta.");
-      setReceipt(result.sale);
+      setTicket({
+        id: result.sale.id,
+        date: new Date(result.sale.fecha).toLocaleString("es-BO", { timeZone: "America/La_Paz" }),
+        customerName: payment.customerName,
+        customerDocument: payment.customerDocument,
+        lines: cart.map((line) => ({
+          name: line.product.nombre,
+          quantity: line.quantity,
+          price: line.product.precioVenta,
+          subtotal: line.product.precioVenta * line.quantity - (!salesConfiguration.productDiscountEnabled
+            ? 0
+            : line.discountMode === "PORCENTAJE"
+              ? line.product.precioVenta * line.quantity * Math.min(line.discountValue, 100) / 100
+              : line.discountValue),
+        })),
+        discount: discountAmount,
+        total: result.sale.total,
+        cash: payment.cash,
+        qr: payment.qr,
+        change: result.sale.cambio,
+      });
       setPaymentOpen(false);
       setCart([]);
-      setCashReceived("");
-      setQrReceived("");
       setDiscountValue("");
-      setSelectedCustomer(null);
-      setCustomerQuery("");
-      setCustomers([]);
       await loadProducts("");
     } catch (saleError) {
       setError(saleError instanceof Error ? saleError.message : "No se pudo registrar la venta.");
@@ -528,12 +582,60 @@ export default function PointOfSalePage() {
   }
 
   return (
-    <div className="flex h-[calc(100vh-148px)] min-h-[620px] flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
+    <div className="pos-screen flex h-[calc(100vh-148px)] min-h-[620px] flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
+      {touchLayout !== "desktop" ? (
+        <TouchPos
+          products={filteredProducts}
+          cart={cart}
+          loading={loading}
+          error={error}
+          cashClosed={cashClosed}
+          searchColumn={searchColumn}
+          onSearchColumnChange={setSearchColumn}
+          query={query}
+          onQueryChange={setQuery}
+          onSearch={searchProducts}
+          barcode={barcodeQuery}
+          barcodeRef={barcodeInput}
+          onBarcodeChange={setBarcodeQuery}
+          onBarcodeSubmit={() => void addBarcodeProduct(barcodeQuery)}
+          defaultQuantity={defaultQuantity}
+          onDefaultQuantityChange={setDefaultQuantity}
+          onAdd={(product) => addToCart(product)}
+          onProductActions={(event, product) => productContextMenu.openContextMenu(event, product)}
+          onQuantityChange={changeQuantity}
+          onLineDiscountChange={(productId, patch) => setCart((current) => current.map((line) => line.product.id === productId ? { ...line, ...patch } : line))}
+          lineTotal={(line) => detailColumns.find((column) => column.id === "subtotal")?.render(line)}
+          productDiscountEnabled={salesConfiguration.productDiscountEnabled}
+          purchasePriceEnabled={salesConfiguration.purchasePriceEnabled}
+          discountMode={discountMode}
+          onDiscountModeChange={setDiscountMode}
+          discountValue={discountValue}
+          onDiscountValueChange={setDiscountValue}
+          quantityTotal={quantityTotal}
+          subtotal={subtotal}
+          total={total}
+          onNewSale={newSale}
+          onCheckout={() => {
+            setError("");
+            setPaymentOpen(true);
+          }}
+        />
+      ) : (
+      <>
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-3 py-2">
-        <select className="h-9 rounded-md border border-slate-200 bg-white px-3 text-xs outline-none focus:border-[var(--orbix-brand)]">
+        <select
+          value={searchColumn}
+          onChange={(event) => setSearchColumn(event.target.value)}
+          aria-label="Buscar en"
+          className="h-9 rounded-md border border-slate-200 bg-white px-3 text-xs outline-none focus:border-[var(--orbix-brand)]"
+        >
           <option value="">Todos los productos</option>
           <option value="codigo">Código</option>
-          <option value="nombre">Nombre</option>
+          <option value="nombre_comercial">Nombre Comercial</option>
+          <option value="nombre_generico">Nombre Genérico</option>
+          <option value="presentacion">Presentación</option>
+          <option value="marca">Marca</option>
         </select>
         <form onSubmit={searchProducts} className="relative w-[220px]">
           <input
@@ -548,8 +650,16 @@ export default function PointOfSalePage() {
           />
           <button aria-label="Buscar producto" className="absolute right-2 top-2 text-slate-400"><Search size={18} /></button>
         </form>
+        <input
+          value={resultFilter}
+          onChange={(event) => setResultFilter(event.target.value)}
+          placeholder="Filtrar resultados..."
+          title="Filtra dentro de los resultados ya cargados (sin nueva búsqueda al servidor)"
+          className="h-9 w-[200px] rounded-md border border-blue-300 bg-blue-50 px-3 text-xs outline-none"
+        />
         <div className="relative w-[200px]">
           <input
+            ref={barcodeInput}
             value={barcodeQuery}
             onChange={(event) => setBarcodeQuery(event.target.value)}
             onKeyDown={(event) => {
@@ -558,7 +668,7 @@ export default function PointOfSalePage() {
                 void addBarcodeProduct(barcodeQuery);
               }
             }}
-            placeholder="Código de barras..."
+            placeholder="Código de barras... (F9)"
             className="h-9 w-full rounded-md border border-slate-200 pl-3 pr-9 text-xs outline-none focus:border-[var(--orbix-brand)]"
           />
           <Barcode size={16} className="absolute right-3 top-2.5 text-slate-400" />
@@ -574,20 +684,12 @@ export default function PointOfSalePage() {
             className="w-14 border-0 bg-white text-center text-xs font-bold text-emerald-800 outline-none"
           />
         </div>
-        <button
-          type="button"
-          onClick={addSelectedProduct}
-          disabled={!selectedCatalogProduct || loading}
-          className="flex h-9 items-center gap-1 rounded-md bg-[var(--orbix-brand)] px-3 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          <Plus size={15} /> Agregar a venta
-        </button>
       </div>
 
       {error && <p role="alert" className="border-b border-rose-200 bg-rose-50 px-4 py-2 text-xs text-rose-800">{error}</p>}
-      {receipt && (
-        <p role="status" className="border-b border-emerald-200 bg-emerald-50 px-4 py-2 text-xs font-semibold text-emerald-800">
-          {receipt.credit ? "Venta a crédito" : "Nota de venta"} #{receipt.id} registrada · {money.format(receipt.total)}
+      {cashClosed && (
+        <p className="border-b border-amber-300 bg-amber-50 px-4 py-2 text-[13px] font-semibold text-amber-700">
+          No hay caja abierta. Abra una sesión en Caja y Arqueo antes de realizar ventas.
         </p>
       )}
 
@@ -621,7 +723,7 @@ export default function PointOfSalePage() {
           rowKey={(line) => line.product.id}
           storageKey="orbix-sales-detail-columns"
           headerClassName="bg-[var(--orbix-brand)] text-white"
-          emptyMessage="Agrega productos desde el catálogo para comenzar."
+          emptyMessage="Carrito vacío. Agregue productos del catálogo haciendo doble clic."
         />
       </section>
 
@@ -651,13 +753,12 @@ export default function PointOfSalePage() {
       <div className="flex shrink-0 items-center justify-between border-t border-slate-200 px-3 py-2">
         <div className="flex gap-2">
           <button onClick={newSale} className="h-10 rounded-md border border-slate-200 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50">Nuevo</button>
-          <button onClick={() => setReceipt(null)} className="h-10 rounded-md border border-slate-200 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50">Guardar</button>
+          <button type="button" className="h-10 rounded-md border border-slate-200 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50">Guardar</button>
         </div>
         <button
           onClick={() => {
             if (cart.length === 0) return;
-            setCashReceived(total.toFixed(2));
-            setQrReceived("0.00");
+            setError("");
             setPaymentOpen(true);
           }}
           disabled={cart.length === 0}
@@ -666,138 +767,64 @@ export default function PointOfSalePage() {
           <Banknote size={18} /> Cobrar
         </button>
       </div>
+      </>
+      )}
 
       {paymentOpen && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/50 p-4">
-          <div className="w-full max-w-2xl overflow-hidden rounded-lg bg-white shadow-2xl">
-            <div className="relative flex items-center justify-center bg-[var(--orbix-brand)] px-5 py-4 text-white">
-              <h2 className="text-center text-base font-bold uppercase tracking-wide">Método de pago</h2>
-              <button onClick={() => setPaymentOpen(false)} aria-label="Cerrar" className="absolute right-4 rounded p-1 text-white hover:bg-white/15"><X size={20} /></button>
-            </div>
-            <div className="space-y-4 p-5">
-              <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-xs text-blue-900">
-                Deja vacío el cliente para registrar la venta como <strong>CONSUMIDOR FINAL</strong>.
-              </div>
-              <form onSubmit={searchCustomers} className="flex gap-2">
-                {selectedCustomer ? (
-                  <div className="flex h-10 flex-1 items-center justify-between rounded-md border border-emerald-200 bg-emerald-50 px-3 text-xs">
-                    <strong>{selectedCustomer.nombre}</strong>
-                    <button type="button" onClick={() => setSelectedCustomer(null)} className="text-emerald-700">Consumidor final</button>
-                  </div>
-                ) : (
-                  <>
-                    <input
-                      value={customerQuery}
-                      onChange={(event) => setCustomerQuery(event.target.value)}
-                      placeholder="Buscar cliente..."
-                      className="h-10 min-w-0 flex-1 rounded-md border border-slate-200 px-3 text-sm"
-                    />
-                    <button className="rounded-md border border-slate-200 px-3 text-xs font-semibold">Buscar</button>
-                  </>
-                )}
-              </form>
-              {customers.length > 0 && !selectedCustomer && (
-                <div className="max-h-32 overflow-auto rounded-md border border-slate-200">
-                  {customers.map((customer) => (
-                    <button
-                      type="button"
-                      key={customer.id}
-                      onClick={() => { setSelectedCustomer(customer); setCustomers([]); }}
-                      className="block w-full border-b border-slate-100 px-3 py-2 text-left text-xs last:border-0 hover:bg-emerald-50"
-                    >
-                      <strong>{customer.nombre}</strong> · {customer.nitCi || customer.tipoDocumento}
-                    </button>
-                  ))}
-                </div>
-              )}
-              <div className="py-1 text-center">
-                <span className="text-sm font-semibold text-slate-500">Total Bs</span>
-                <strong className="ml-2 text-3xl font-extrabold tracking-tight text-[var(--orbix-brand)]">
-                  {total.toFixed(2)}
-                </strong>
-              </div>
-              <div className="overflow-hidden rounded-lg border border-slate-200">
-                <table className="w-full border-collapse text-sm">
-                  <thead>
-                    <tr className="bg-[var(--orbix-brand)] text-white">
-                      <th className="w-[42%] px-3 py-2.5 text-left text-xs font-bold">Método de Pago</th>
-                      <th className="px-3 py-2.5 text-right text-xs font-bold">Importe Bs</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr className="border-b border-slate-200">
-                      <td className="px-3 py-2.5 font-semibold text-slate-700">
-                        <span className="flex items-center gap-2"><Banknote size={16} className="text-emerald-600" /> EFECTIVO</span>
-                      </td>
-                      <td className="px-3 py-2">
-                        <input
-                          type="number"
-                          min="0"
-                          max="1000000"
-                          step="0.01"
-                          value={cashReceived}
-                          onChange={(event) => setCashReceived(event.target.value)}
-                          aria-label="Importe en efectivo recibido"
-                          className="h-9 w-full border-0 bg-transparent px-2 text-right text-sm font-semibold text-slate-800 outline-none focus:rounded focus:bg-[var(--orbix-brand-soft)]"
-                        />
-                      </td>
-                    </tr>
-                    <tr>
-                      <td className="px-3 py-2.5 font-semibold text-slate-700">
-                        <span className="flex items-center gap-2"><QrCode size={16} className="text-blue-600" /> QR / BILLETERA</span>
-                      </td>
-                      <td className="px-3 py-2">
-                        <input
-                          type="number"
-                          min="0"
-                          max="1000000"
-                          step="0.01"
-                          value={qrReceived}
-                          onChange={(event) => setQrReceived(event.target.value)}
-                          aria-label="Importe pagado por QR"
-                          className="h-9 w-full border-0 bg-transparent px-2 text-right text-sm font-semibold text-slate-800 outline-none focus:rounded focus:bg-[var(--orbix-brand-soft)]"
-                        />
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-              <div className="flex items-center justify-between gap-3 text-sm">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCashReceived(total.toFixed(2));
-                    setQrReceived("0.00");
-                  }}
-                  className="rounded-md border border-[var(--orbix-brand)] px-3 py-1.5 text-xs font-semibold text-[var(--orbix-brand)] hover:bg-[var(--orbix-brand-soft)]"
-                >
-                  Importe exacto
-                </button>
-                <div className="text-right">
-                  {invalidPaymentAmounts ? (
-                    <span className="font-semibold text-rose-700">Revisa los importes de pago.</span>
-                  ) : amountDue > 0 ? (
-                    <span className="font-semibold text-rose-700">Falta: {money.format(amountDue)}</span>
-                  ) : changeExceedsCash ? (
-                    <span className="font-semibold text-rose-700">El cambio debe salir del efectivo.</span>
-                  ) : (
-                    <span><span className="text-slate-500">Cambio:</span> <strong className="text-[var(--orbix-brand)]">{money.format(changeAmount)}</strong></span>
-                  )}
-                </div>
-              </div>
-            </div>
-            <div className="flex justify-end gap-2 border-t border-slate-200 px-5 py-4">
-              <button onClick={() => setPaymentOpen(false)} className="h-10 rounded-md border border-slate-200 px-4 text-sm font-semibold">Cancelar</button>
-              <button
-                onClick={finishSale}
-                disabled={selling || invalidPaymentAmounts || amountDue > 0 || changeExceedsCash || receivedAmount > 1_000_000}
-                className="h-10 rounded-md bg-emerald-600 px-5 text-sm font-bold text-white disabled:opacity-50"
-              >
-                {selling ? "Registrando…" : "Confirmar pago"}
-              </button>
-            </div>
+        <PaymentDialog
+          total={total}
+          exchangeRate={salesConfiguration.exchangeRate}
+          selling={selling}
+          error={error}
+          onCancel={() => setPaymentOpen(false)}
+          onConfirm={(payment) => void finishSale(payment)}
+        />
+      )}
+      {ticket && <TicketDialog ticket={ticket} company={salesConfiguration.company} onClose={newSale} />}
+      {stockAlert && (
+        <ModalDialog title="Stock insuficiente" description="Existencia del producto en esta sucursal." onClose={() => setStockAlert("")}>
+          <p className="text-sm text-slate-700">{stockAlert}</p>
+          <div className="mt-4 flex justify-end">
+            <button type="button" onClick={() => setStockAlert("")} className="h-9 rounded-md bg-rose-600 px-4 text-sm font-semibold text-white">Aceptar</button>
           </div>
-        </div>
+        </ModalDialog>
+      )}
+      {lotProduct && (
+        <ModalDialog title="Seleccionar Lote" description={lotProduct.nombre} onClose={() => setLotProduct(null)}>
+          <table className="w-full text-left text-sm">
+            <thead className="bg-slate-100 text-xs">
+              <tr><th className="p-2">Lote</th><th className="p-2">Vencimiento</th><th className="p-2">Días</th><th className="p-2">Cantidad</th></tr>
+            </thead>
+            <tbody>
+              {lotProduct.lotes.map((lot) => {
+                const days = lot.vence ? daysUntil(lot.vence) : null;
+                const expired = days !== null && days <= 0;
+                return (
+                  <tr
+                    key={lot.id}
+                    aria-disabled={expired}
+                    onClick={() => {
+                      if (expired) return;
+                      setLotProduct(null);
+                      addToCart(lotProduct, defaultQuantity, lot);
+                    }}
+                    className={`border-b border-slate-100 ${expired ? "cursor-not-allowed bg-rose-50" : "cursor-pointer hover:bg-[var(--orbix-brand-soft)]"}`}
+                  >
+                    <td className="p-2">{lot.numero}</td>
+                    <td className="p-2">{lot.vence ?? "-"}</td>
+                    <td className={`p-2 font-semibold ${expired ? "text-rose-600" : days !== null && days <= 90 ? "text-amber-600" : "text-emerald-600"}`}>
+                      {days === null ? "-" : expired ? `${days} días (VENCIDO)` : `${days} días`}
+                    </td>
+                    <td className="p-2">{lot.cantidad}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <div className="mt-4 flex justify-end">
+            <button type="button" onClick={() => setLotProduct(null)} className="h-9 rounded-md border border-slate-300 px-4 text-sm font-semibold">Cancelar</button>
+          </div>
+        </ModalDialog>
       )}
       {productContextMenu.contextMenu}
       {editingProductId !== null && (

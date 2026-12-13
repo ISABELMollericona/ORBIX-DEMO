@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
-import { createMappedJournalEntry } from "@/lib/accounting";
+import { createAutomaticJournalEntry } from "@/lib/accounting";
 
 class PaymentError extends Error {
   constructor(message: string, readonly status: number) {
@@ -293,7 +293,7 @@ export async function POST(request: Request) {
           },
           select: { id: true, monto: true, createdAt: true },
         });
-        await createMappedJournalEntry(transaction, {
+        await createAutomaticJournalEntry(transaction, {
           date: movement.createdAt,
           description: `Pago a proveedor #${account.id}`,
           reference: `CXP#${account.id}`,

@@ -1,113 +1,203 @@
 import { NextResponse } from "next/server";
-import { getBranchAccess } from "@/lib/branch-access";
+import { dayEnd, dayStart } from "@/lib/analysis-scope";
+import {
+  boliviaDay, companyName, fail, financeContext, isDay, money, paymentMethods, readBody, text, userNames,
+} from "@/lib/finance";
 import { prisma } from "@/lib/prisma";
-import { requirePermission } from "@/lib/require-permission";
+import { recordAudit } from "@/lib/privileges";
 
-function parseDate(value: string | null): Date | null {
-  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
-  const date = new Date(`${value}T00:00:00.000Z`);
-  return Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value ? null : date;
-}
+type Movement = {
+  id: number;
+  fecha: string;
+  tipoDocumento: string;
+  nroDocumento: string | null;
+  nroFactura: string | null;
+  deudorAcreedor: string;
+  glosa: string;
+  metodoPago: string;
+  ingreso: number;
+  salida: number;
+  responsable: string;
+  estado: string;
+};
 
+// Ventas, compras y movimientos manuales del período, como en CHAVIX.
 export async function GET(request: Request) {
-  const access = await requirePermission("finanzas", "VER");
-  if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
-
+  const context = await financeContext("VER");
+  if ("response" in context) return context.response;
   const search = new URL(request.url).searchParams;
-  const from = parseDate(search.get("desde"));
-  const to = parseDate(search.get("hasta"));
-  const requestedBranchId = search.get("sucursalId");
-  if (!from || !to || to < from || to.getTime() - from.getTime() > 366 * 24 * 60 * 60 * 1000) {
-    return NextResponse.json({ error: "Indica un rango de fechas válido de hasta 367 días." }, { status: 400 });
-  }
-  if (requestedBranchId && (!/^\d+$/.test(requestedBranchId) || Number(requestedBranchId) <= 0)) {
-    return NextResponse.json({ error: "La sucursal solicitada no es válida." }, { status: 400 });
-  }
+  const today = boliviaDay(new Date());
+  const desde = search.get("desde") || `${today.slice(0, 8)}01`;
+  const hasta = search.get("hasta") || today;
+  if (!isDay(desde) || !isDay(hasta)) return fail("Indica un rango de fechas válido.", 400);
+  const tipo = search.get("tipo") || "";
+  const metodo = search.get("metodo") || "";
+  const responsable = search.get("responsable") || "";
+  const concepto = search.get("concepto") || "";
 
-  const branchAccess = await getBranchAccess(access.userId);
-  if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
-  const branches = branchAccess.branches.map(({ id, nombre }) => ({ id, nombre }));
-  const branchIds = requestedBranchId
-    ? branches.filter((branch) => branch.id === Number(requestedBranchId)).map((branch) => branch.id)
-    : branches.map((branch) => branch.id);
-  if (requestedBranchId && branchIds.length === 0) {
-    return NextResponse.json({ error: "No tienes acceso a la sucursal solicitada." }, { status: 403 });
-  }
-  if (!branchIds.length) {
-    return NextResponse.json({ branches, sessions: [], summary: { opening: 0, sales: 0, income: 0, expenses: 0, expected: 0, counted: 0, difference: 0 } });
-  }
+  const sucursalId = context.scope;
+  const from = dayStart(desde)!;
+  const to = dayEnd(hasta)!;
+  const fromDay = new Date(`${desde}T00:00:00.000Z`);
+  const toDay = new Date(`${hasta}T00:00:00.000Z`);
+  const salesWhere = { sucursalId, estado: { not: "ANULADA" } };
+  const purchasesWhere = { sucursalId, estado: { not: "ANULADA" } };
+  const manualWhere = { sucursalId, estado: "ACTIVO" };
+  const byUser = responsable ? { usuario: { is: { nombre: responsable } } } : {};
 
-  const until = new Date(to);
-  until.setUTCDate(until.getUTCDate() + 1);
-  const sessions = await prisma.cajaSesion.findMany({
-    where: {
-      sucursalId: { in: branchIds },
-      fechaApertura: { gte: from, lt: until },
-      estado: "CERRADA",
-    },
-    orderBy: [{ fechaApertura: "desc" }, { id: "desc" }],
-    take: 1_000,
-    select: {
-      id: true,
-      idUsuario: true,
-      sucursalId: true,
-      montoApertura: true,
-      totalVentas: true,
-      totalIngresos: true,
-      totalEgresos: true,
-      montoCierre: true,
-      diferencia: true,
-      estado: true,
-      fechaApertura: true,
-      fechaCierre: true,
-      usuario: { select: { nombre: true } },
-    },
-  });
-  const cashSalesBySession = sessions.length
-    ? await prisma.factura.groupBy({
-        by: ["idCajaSesion"],
-        where: {
-          idCajaSesion: { in: sessions.map((session) => session.id) },
-          metodoPago: "EFECTIVO",
-          estado: { not: "ANULADA" },
-        },
-        _sum: { montoTotal: true },
-      })
-    : [];
-  const cashSales = new Map(
-    cashSalesBySession.map((item) => [item.idCajaSesion, Number(item._sum.montoTotal ?? 0)]),
-  );
+  const [sales, purchases, manual, prevSales, prevPurchases, prevManual] = await Promise.all([
+    !tipo || tipo === "VENTA"
+      ? prisma.factura.findMany({
+          where: {
+            ...salesWhere,
+            fecha: { gte: from, lte: to },
+            ...(metodo ? { metodoPago: { contains: metodo, mode: "insensitive" as const } } : {}),
+            ...(responsable ? { usuario: { nombre: responsable } } : {}),
+          },
+          select: {
+            id: true, fecha: true, numeroFactura: true, nombreCliente: true, metodoPago: true, total: true,
+            cliente: { select: { nombre: true } }, usuario: { select: { nombre: true } },
+          },
+        })
+      : [],
+    !tipo || tipo === "COMPRA"
+      ? prisma.compra.findMany({
+          where: {
+            ...purchasesWhere,
+            fechaFactura: { gte: from, lte: to },
+            ...(metodo ? { formaPago: { contains: metodo, mode: "insensitive" as const } } : {}),
+            ...byUser,
+          },
+          select: {
+            id: true, fechaFactura: true, nroFactura: true, razonSocial: true, glosa: true, formaPago: true,
+            totalPagar: true, usuario: { select: { nombre: true } },
+          },
+        })
+      : [],
+    !tipo || tipo === "INGRESO" || tipo === "SALIDA"
+      ? prisma.flujoCajaMovimiento.findMany({
+          where: {
+            ...manualWhere,
+            fecha: { gte: fromDay, lte: toDay },
+            tipo: tipo ? tipo : { in: ["INGRESO", "SALIDA"] },
+            ...(metodo ? { metodoPago: metodo } : {}),
+            ...(responsable ? { responsable } : {}),
+            ...(concepto ? { concepto: { contains: concepto, mode: "insensitive" as const } } : {}),
+          },
+        })
+      : [],
+    prisma.factura.aggregate({ where: { ...salesWhere, fecha: { lt: from } }, _sum: { total: true } }),
+    prisma.compra.aggregate({ where: { ...purchasesWhere, fechaFactura: { lt: from } }, _sum: { totalPagar: true } }),
+    prisma.flujoCajaMovimiento.groupBy({
+      by: ["tipo"],
+      where: { ...manualWhere, fecha: { lt: fromDay } },
+      _sum: { monto: true },
+    }),
+  ]);
 
-  const summary = sessions.reduce((result, session) => {
-    const opening = Number(session.montoApertura);
-    const sales = Number(session.totalVentas);
-    const cashSale = cashSales.get(session.id) ?? 0;
-    const income = Number(session.totalIngresos);
-    const expenses = Number(session.totalEgresos);
-    result.opening += opening;
-    result.sales += sales;
-    result.income += income;
-    result.expenses += expenses;
-    result.expected += opening + cashSale + income - expenses;
-    result.counted += Number(session.montoCierre ?? 0);
-    return result;
-  }, { opening: 0, sales: 0, income: 0, expenses: 0, expected: 0, counted: 0, difference: 0 });
-  summary.difference = sessions.reduce((total, session) => total + Number(session.diferencia ?? 0), 0);
+  const movimientos: Movement[] = [
+    ...sales.map((sale) => ({
+      id: sale.id,
+      fecha: boliviaDay(sale.fecha),
+      tipoDocumento: "Venta",
+      nroDocumento: String(sale.id),
+      nroFactura: sale.numeroFactura,
+      deudorAcreedor: sale.nombreCliente || sale.cliente?.nombre || "",
+      glosa: `VENTA DE PRODUCTOS - ${sale.metodoPago ?? ""}`,
+      metodoPago: sale.metodoPago ?? "",
+      ingreso: Number(sale.total),
+      salida: 0,
+      responsable: sale.usuario?.nombre ?? "",
+      estado: "ACTIVO",
+    })),
+    ...purchases.map((purchase) => ({
+      id: purchase.id,
+      fecha: purchase.fechaFactura ? boliviaDay(purchase.fechaFactura) : "",
+      tipoDocumento: "Compra",
+      nroDocumento: String(purchase.id),
+      nroFactura: purchase.nroFactura,
+      deudorAcreedor: purchase.razonSocial ?? "",
+      glosa: `COMPRA - ${purchase.glosa || purchase.razonSocial || ""}`,
+      metodoPago: purchase.formaPago ?? "",
+      ingreso: 0,
+      salida: Number(purchase.totalPagar),
+      responsable: purchase.usuario?.nombre ?? "-",
+      estado: "ACTIVO",
+    })),
+    ...manual.map((row) => ({
+      id: row.id,
+      fecha: row.fecha!.toISOString().slice(0, 10),
+      tipoDocumento: row.tipo,
+      nroDocumento: row.nroDocumento,
+      nroFactura: row.nroFactura,
+      deudorAcreedor: row.deudorAcreedor ?? "",
+      glosa: `${row.concepto}${row.glosa ? ` - ${row.glosa}` : ""}`,
+      metodoPago: row.metodoPago ?? "",
+      ingreso: row.tipo === "INGRESO" ? Number(row.monto) : 0,
+      salida: row.tipo === "SALIDA" ? Number(row.monto) : 0,
+      responsable: row.responsable ?? "",
+      estado: row.estado,
+    })),
+  ].sort((a, b) => a.fecha.localeCompare(b.fecha));
+
+  const previous = (kind: string) => Number(prevManual.find((row) => row.tipo === kind)?._sum.monto ?? 0);
+  const saldoAnterior =
+    Number(prevSales._sum.total ?? 0) + previous("INGRESO")
+    - Number(prevPurchases._sum.totalPagar ?? 0) - previous("SALIDA");
+  const totalIngreso = movimientos.reduce((sum, row) => sum + row.ingreso, 0);
+  const totalSalida = movimientos.reduce((sum, row) => sum + row.salida, 0);
+  const round = (value: number) => Math.round(value * 100) / 100;
+  const [responsables, empresa] = await Promise.all([userNames(), companyName()]);
 
   return NextResponse.json({
-    branches,
-    sessions: sessions.map((session) => ({
-      ...session,
-      sucursal: branches.find((branch) => branch.id === session.sucursalId)?.nombre ?? "Sucursal",
-      montoApertura: Number(session.montoApertura),
-      totalVentas: Number(session.totalVentas),
-      ventasEfectivo: cashSales.get(session.id) ?? 0,
-      totalIngresos: Number(session.totalIngresos),
-      totalEgresos: Number(session.totalEgresos),
-      montoCierre: session.montoCierre === null ? null : Number(session.montoCierre),
-      diferencia: session.diferencia === null ? null : Number(session.diferencia),
-      esperado: Number(session.montoApertura) + (cashSales.get(session.id) ?? 0) + Number(session.totalIngresos) - Number(session.totalEgresos),
-    })),
-    summary,
+    movimientos,
+    resumen: {
+      saldoAnterior: round(saldoAnterior),
+      totalIngreso: round(totalIngreso),
+      totalSalida: round(totalSalida),
+      saldo: round(totalIngreso - totalSalida),
+      saldoActual: round(saldoAnterior + totalIngreso - totalSalida),
+    },
+    responsables,
+    empresa,
   });
+}
+
+// Ingreso o salida manual.
+export async function POST(request: Request) {
+  const context = await financeContext("CREAR");
+  if ("response" in context) return context.response;
+  const body = await readBody(request);
+  const tipo = body.tipo === "SALIDA" ? "SALIDA" : body.tipo === "INGRESO" ? "INGRESO" : null;
+  const fecha = text(body.fecha, 10);
+  const deudorAcreedor = text(body.deudorAcreedor);
+  const monto = money(body.monto);
+  const metodoPago = text(body.metodoPago, 20);
+  if (!tipo) return fail("Tipo de movimiento no válido");
+  if (!deudorAcreedor) return fail("Ingrese el campo Deudor/Acreedor");
+  if (!monto) return fail("El monto debe ser mayor a cero");
+  if (!isDay(fecha)) return fail("Seleccione una fecha");
+  if (!paymentMethods.includes(metodoPago)) return fail("Seleccione el método de pago");
+
+  const concepto = text(body.concepto);
+  const movement = await prisma.flujoCajaMovimiento.create({
+    data: {
+      tipo,
+      fecha: new Date(`${fecha}T00:00:00.000Z`),
+      nroDocumento: text(body.nroDocumento, 100) || null,
+      nroFactura: text(body.nroFactura, 100) || null,
+      deudorAcreedor,
+      concepto,
+      glosa: text(body.glosa, 2000) || null,
+      metodoPago,
+      monto,
+      responsable: text(body.responsable) || null,
+      sucursalId: context.branchId,
+      idUsuario: context.userId,
+    },
+  });
+  await recordAudit(request, context.userId, "flujo_caja_movimientos", `${tipo}_MANUAL_CAJA`, movement.id, null, {
+    monto, metodo_pago: metodoPago, concepto: concepto || null,
+  });
+  return NextResponse.json({ id: movement.id }, { status: 201 });
 }

@@ -1,5 +1,5 @@
-import { InventoryActivity } from "@/components/inventory-activity";
+import { OutflowWorkspace } from "./outflow-workspace";
 
 export default function InventoryOutflowPage() {
-  return <InventoryActivity mode="outflows" />;
+  return <OutflowWorkspace />;
 }

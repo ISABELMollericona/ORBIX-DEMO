@@ -1,0 +1,801 @@
+/*
+ * Vista móvil y tablet — grupo g.
+ * REGLA: todo va dentro de @media (max-width: 1023.98px) and (pointer: coarse) (o sus variantes móvil/tablet de responsive.css) o de @media print. Nada suelto.
+ */
+
+/* ===== Tarjetas, tablas y hojas: móvil y tablet ===== */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  .gg-table-wrap,
+  .gg-roles-table,
+  .gg-branch-table {
+    -webkit-overflow-scrolling: touch;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .gg-audit-section table :is(th, td),
+  .gg-table-wrap table :is(th, td) {
+    padding-top: 14px;
+    padding-bottom: 14px;
+  }
+
+  /* Seguridad: filas de cuentas, sesiones e intentos con más aire. */
+  .gg-sec-list > div > div {
+    row-gap: 10px;
+    padding-top: 16px;
+    padding-bottom: 16px;
+  }
+
+  .gg-sec-list button {
+    min-height: 44px;
+    padding-right: 12px;
+    padding-left: 12px;
+  }
+
+  /* Configuración de impresoras sin la app de escritorio. */
+  .gg-printer-locked .gg-printer-op {
+    display: none;
+  }
+
+  .gg-printer-note {
+    margin: 0;
+    border: 1px solid #fcd34d;
+    border-radius: 12px;
+    background: #fffbeb;
+    padding: 12px 14px;
+    color: #78350f;
+    font-size: 13px;
+    line-height: 1.45;
+  }
+
+  .gg-consult-note {
+    margin: 0;
+    border: 1px solid #bae6fd;
+    border-radius: 12px;
+    background: #f0f9ff;
+    padding: 12px 14px;
+    color: #075985;
+    font-size: 13px;
+    line-height: 1.45;
+  }
+
+  /* Encabezados, paginación y pestañas que no caben en una fila. */
+  .gg-audit-head,
+  .gg-audit-pager,
+  .gg-siat-tabs {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  /* Ventanas SIAT: nunca más altas que la pantalla visible. */
+  .gg-siat-modal {
+    max-height: 90dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  html .insp-modal-overlay .modal-box {
+    max-height: 90dvh;
+  }
+
+  .orbix-config-toolbar button,
+  .orbix-config-scroll button.orbix-config-secondary-button {
+    min-height: 40px;
+  }
+
+  /* La tabla ancha se desliza dentro de su columna, sin ensanchar la página. */
+  .gg-min0 {
+    min-width: 0;
+  }
+
+  /* Matriz de permisos: una columna, áreas como fila deslizable. */
+  .gg-perm-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .gg-perm-areas {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    padding: 8px;
+  }
+
+  .gg-perm-areas > p {
+    display: none;
+  }
+
+  .gg-perm-areas > button {
+    width: auto;
+    min-height: 40px;
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
+  .gg-perm-aside {
+    grid-column: 1;
+  }
+
+  .gg-perm-head,
+  .gg-perm-filters,
+  .gg-perm-save {
+    gap: 10px;
+  }
+
+  .gg-perm-modules label {
+    min-height: 44px;
+    align-items: center;
+    padding: 8px 6px;
+    font-size: 13px;
+  }
+
+  .gg-perm-modules input[type="checkbox"] {
+    width: 22px;
+    height: 22px;
+    flex-shrink: 0;
+  }
+}
+
+/* ===== Móvil ===== */
+@media (max-width: 767.98px) and (pointer: coarse) {
+  /* Tablas reemplazadas por tarjetas (montadas solo en móvil). */
+  .gg-roles-table,
+  .gg-branch-table,
+  .gg-table-wrap {
+    display: none;
+  }
+
+  .gg-card-list {
+    display: grid;
+    gap: 10px;
+    padding: 12px;
+  }
+
+  .gg-card {
+    min-width: 0;
+    border: 1px solid #e2e8f0;
+    border-radius: 14px;
+    background: #fff;
+    padding: 14px;
+    box-shadow: 0 1px 2px rgb(15 23 42 / 6%);
+  }
+
+  .gg-card-off {
+    opacity: 0.65;
+  }
+
+  .gg-card-head {
+    display: flex;
+    min-width: 0;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .gg-card-head h2,
+  .gg-card-head strong {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    color: #0f172a;
+    font-size: 15px;
+    font-weight: 700;
+    overflow-wrap: anywhere;
+  }
+
+  .gg-card-note {
+    display: block;
+    margin: 6px 0 0;
+    color: #64748b;
+    font-size: 12px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+
+  .gg-card-details {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 12px;
+    margin: 12px 0 0;
+  }
+
+  .gg-card-details > div {
+    min-width: 0;
+  }
+
+  .gg-card-details .gg-wide {
+    grid-column: 1 / -1;
+  }
+
+  .gg-card-details dt {
+    color: #94a3b8;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .gg-card-details dd {
+    margin: 2px 0 0;
+    color: #334155;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+
+  .gg-card-actions {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+    gap: 8px;
+    margin-top: 12px;
+  }
+
+  .gg-card-actions button {
+    display: inline-flex;
+    min-height: 44px;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border: 1px solid #cbd5e1;
+    border-radius: 10px;
+    background: #fff;
+    padding: 0 10px;
+    color: #334155;
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .gg-card-actions button:disabled {
+    opacity: 0.5;
+  }
+
+  .gg-card-toggle {
+    display: block;
+    width: 100%;
+    min-height: 44px;
+    border: 0;
+    background: none;
+    padding: 0;
+    text-align: left;
+  }
+
+  .gg-empty {
+    padding: 24px 12px;
+    color: #64748b;
+    font-size: 13px;
+    text-align: center;
+  }
+
+  /* Homologación: tarjetas seleccionables. */
+  .gg-card-select {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  .gg-card-select > input {
+    width: 24px;
+    height: 24px;
+    flex-shrink: 0;
+    margin-top: 2px;
+    accent-color: #047857;
+  }
+
+  .gg-card-select .gg-card-body {
+    display: block;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .gg-card-selected {
+    border-color: #047857;
+    background: #ecfdf5;
+  }
+
+  .gg-select-all {
+    display: flex;
+    min-height: 44px;
+    align-items: center;
+    gap: 10px;
+    color: #334155;
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .gg-select-all > input {
+    width: 22px;
+    height: 22px;
+    accent-color: #047857;
+  }
+
+  /* Configuraciones: barra Guardar fija sobre la navegación inferior. */
+  .orbix-config-toolbar > div:last-child {
+    position: fixed;
+    right: 0;
+    bottom: var(--orbix-bottom-nav);
+    left: 0;
+    z-index: 35;
+    display: flex;
+    gap: 8px;
+    border-top: 1px solid #e2e8f0;
+    background: #fff;
+    padding: 10px 12px;
+    box-shadow: 0 -4px 14px rgb(15 23 42 / 8%);
+  }
+
+  .orbix-config-toolbar > div:last-child > button {
+    flex: 1;
+    min-height: 44px;
+    justify-content: center;
+    font-size: 13px;
+  }
+
+  .orbix-config-scroll {
+    padding-bottom: 84px;
+  }
+
+  .orbix-company-highlight-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .orbix-config-card-body .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Matriz: botones de acción grandes. */
+  .gg-perm-filters > button,
+  .gg-perm-save > button {
+    min-height: 44px;
+  }
+
+  .gg-perm-filters > label {
+    min-width: 100%;
+  }
+
+  .gg-perm-filters > select {
+    width: 100%;
+    min-height: 44px;
+  }
+
+  .gg-perm-head select {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .gg-perm-modules {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Filtros y filas de botones: ocupan todo el ancho, sin hueco a la derecha. */
+  .gg-actions > *,
+  .gg-siat-tabs > button {
+    flex: 1 1 140px;
+    justify-content: center;
+  }
+
+  .gg-actions > label {
+    min-width: 100%;
+  }
+
+  .gg-siat-tabs > button {
+    margin-left: 0;
+    min-height: 44px;
+  }
+
+  .gg-tabs > button {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+
+  .gg-filters > * {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+
+  .gg-filters select {
+    width: 100%;
+  }
+
+  .gg-filters-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .gg-filters-grid > * {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .gg-filters-grid > button {
+    grid-column: 1 / -1;
+  }
+
+  .gg-perm-save > span {
+    flex: 1 1 100%;
+  }
+
+  .gg-perm-save > button {
+    flex: 1 1 140px;
+    justify-content: center;
+  }
+
+  /* main + atributo: gana a la regla de Usuarios de responsive.css, que también
+     alcanza al «Filtrar por estado» de la matriz. */
+  main .gg-perm-filters > select[aria-label] {
+    flex: 1 0 100%;
+  }
+
+  main .gg-perm-filters > select[aria-label] + button {
+    flex: 1 1 130px;
+  }
+
+  .gg-perm-filters > button {
+    flex: 1 1 130px;
+    justify-content: center;
+  }
+
+  .gg-perm-filters > span {
+    display: none;
+  }
+
+  .gg-card-actions {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .gg-card-actions > button {
+    flex: 1 1 96px;
+  }
+
+  .users-mobile-card-header > :first-child {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .orbix-config-field-control input.orbix-config-number-input {
+    width: 100%;
+    max-width: none;
+  }
+
+  .gg-sec-list > div > div > :first-child {
+    flex: 1 1 100%;
+  }
+
+  .gg-sec-list > div > div > button {
+    flex: 1 1 0;
+    justify-content: center;
+  }
+
+  /* Inspector: la barra de filtros en dos columnas. */
+  html .insp-page .filter-bar {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  html .insp-page .filter-bar > * {
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+  }
+
+  html .insp-page .filter-bar > :is(select, input.f-buscar) {
+    grid-column: 1 / -1;
+  }
+
+  .orbix-config-scroll button.orbix-config-secondary-button:has(svg.lucide-send, svg.lucide-database) {
+    width: 100%;
+    justify-content: center;
+  }
+
+  /* Numeración: el contador de cuatro columnas cabe sin deslizar. */
+  .gg-counter-table :is(th, td) {
+    padding-right: 4px;
+    padding-left: 4px;
+    font-size: 11px;
+    letter-spacing: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .gg-counter-table input {
+    min-width: 56px;
+  }
+
+  /* Login y Setup. */
+  .login-showcase {
+    display: none;
+  }
+
+  .login-page {
+    display: grid;
+    place-items: center;
+  }
+
+  .gg-setup-page {
+    place-items: start center;
+    padding-top: 20px;
+  }
+
+  .gg-setup-card {
+    padding: 22px 18px;
+  }
+}
+
+/* ===== Tablet ===== */
+@media (min-width: 768px) and (max-width: 1023.98px) and (pointer: coarse) {
+  .gg-perm-modules {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .orbix-config-card-body {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 24px;
+  }
+
+  .orbix-config-card-body > :where(.orbix-config-field) {
+    min-width: 0;
+  }
+
+  .orbix-config-card-body > :not(.orbix-config-field) {
+    grid-column: 1 / -1;
+  }
+
+  .orbix-config-field-label {
+    width: 140px;
+    min-width: 140px;
+  }
+
+  /* Login: tarjeta centrada, formulario con holgura. */
+  .login-page {
+    display: grid;
+    place-items: center;
+  }
+
+  .login-form-panel {
+    padding-right: 40px;
+    padding-left: 40px;
+  }
+
+  .gg-setup-card {
+    max-width: 520px;
+  }
+}
+
+@media print {
+  .gg-card-list,
+  .gg-printer-note,
+  .gg-consult-note {
+    display: none !important;
+  }
+}
+
+/* ===== Tablas completas (pedido 13-dic): nada se corta ni hay que arrastrar de lado ===== */
+/* Celular: cada fila es una tarjeta y cada celda lleva su rótulo (data-label). */
+@media screen and (max-width: 767.98px) and (pointer: coarse) {
+  .gg-stack,
+  .gg-stack tbody,
+  .gg-stack tr,
+  .gg-stack td {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .gg-stack thead {
+    display: none;
+  }
+
+  .gg-stack tr {
+    margin-bottom: 8px;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 8px 10px;
+  }
+
+  .gg-stack td {
+    border: 0 !important;
+    padding: 4px 0;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .gg-stack td:empty {
+    display: none;
+  }
+
+  .gg-stack td[data-label] {
+    display: grid;
+    grid-template-columns: 92px minmax(0, 1fr);
+    column-gap: 8px;
+    align-items: baseline;
+  }
+
+  .gg-stack td[data-label] > * {
+    grid-column: 2;
+    justify-self: start;
+    max-width: 100%;
+  }
+
+  .gg-stack td[data-label] > input {
+    width: 100%;
+  }
+
+  .gg-stack td[data-label]::before {
+    grid-column: 1;
+    grid-row: 1;
+    content: attr(data-label);
+    color: #64748b;
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+  }
+}
+
+/* Tablet: la tabla se ajusta al ancho, con letra y márgenes más chicos. */
+@media screen and (min-width: 768px) and (max-width: 1023.98px) and (pointer: coarse) {
+  :is(.users-table-scroll, .gg-roles-table, .gg-branch-table, .gg-table-wrap, .gg-audit-section, .tbl-wrap) table,
+  table.gg-stack {
+    width: 100%;
+    min-width: 0;
+    font-size: 11.5px;
+  }
+
+  :is(.users-table-scroll, .gg-roles-table, .gg-branch-table, .gg-table-wrap, .gg-audit-section, .tbl-wrap) table :is(th, td),
+  table.gg-stack :is(th, td) {
+    padding-right: 5px;
+    padding-left: 5px;
+    white-space: normal;
+  }
+
+  :is(.users-table-scroll, .gg-roles-table, .gg-branch-table, .gg-table-wrap, .gg-audit-section, .tbl-wrap) table td,
+  table.gg-stack td {
+    overflow-wrap: break-word;
+  }
+
+  /* Etiquetas de estado enteras; iconos y nombre bajan de línea en vez de partirse. */
+  :is(.users-table-scroll, .gg-roles-table, .gg-branch-table, .gg-table-wrap, .gg-audit-section) table td span[class*="rounded"] {
+    padding-right: 4px;
+    padding-left: 4px;
+    font-size: 9px;
+    white-space: nowrap;
+  }
+
+  :is(.users-table-scroll, .gg-roles-table, .gg-branch-table) table td > :is(div, span).flex,
+  :is(.users-table-scroll, .gg-roles-table, .gg-branch-table) table td > .inline-flex {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  :is(.gg-table-wrap, .gg-branch-table, .gg-roles-table) table th,
+  :is(.users-table-scroll) table th {
+    font-size: 10px;
+    letter-spacing: 0;
+  }
+
+  :is(.gg-table-wrap, .gg-audit-section) table :is(select, input:not([type="checkbox"])),
+  table.gg-stack :is(select, input:not([type="checkbox"])) {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+  }
+}
+
+/* ===== Pasada responsive 2 (13-dic) ===== */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  /* Usuarios: la paginación baja de línea en vez de quedar cortada. */
+  .gg-pager > div {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .gg-pager button,
+  .gg-pager select {
+    min-height: 44px;
+  }
+
+  /* Ventanas del SIAT: caben en pantallas de 320px y se cierran con un botón grande. */
+  .gg-siat-modal {
+    min-width: 0;
+  }
+
+  .gg-siat-modal > button[aria-label="Cerrar"],
+  .gg-mass-modal > button[aria-label="Cerrar"] {
+    display: grid;
+    top: 4px;
+    right: 4px;
+    width: 44px;
+    height: 44px;
+    place-items: center;
+  }
+
+  .gg-mass-modal {
+    max-height: 90dvh;
+    overscroll-behavior: contain;
+  }
+
+  .gg-mass-modal button {
+    min-height: 40px;
+  }
+
+  .gg-sec-audit span {
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (max-width: 767.98px) and (pointer: coarse) {
+  .gg-mass-modal {
+    padding: 18px 14px;
+  }
+
+  .gg-mass-modal .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .gg-mass-modal .grid.grid-cols-3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .gg-mass-modal .grid-cols-3 .text-xl {
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+}
+
+/* Teléfono horizontal: el visor del Inspector se desplaza completo. */
+@media (max-height: 500px) and (max-width: 1023.98px) and (pointer: coarse) {
+  html .insp-modal-overlay .modal-box {
+    overflow-y: auto;
+  }
+
+  html .insp-modal-overlay .modal-body {
+    flex: 0 0 auto;
+    overflow: visible;
+  }
+}
+
+/* Auditoría: «Siguiente» quedaba fuera de la pantalla en celulares de 320px. */
+@media (max-width: 767.98px) and (pointer: coarse) {
+  .gg-audit-pager > div {
+    flex-wrap: wrap;
+    justify-content: center;
+    width: 100%;
+  }
+
+  .gg-audit-pager button,
+  .gg-audit-head button {
+    min-height: 44px;
+  }
+
+  .gg-check {
+    min-height: 44px;
+  }
+
+  .gg-check > input {
+    width: 22px;
+    height: 22px;
+    flex-shrink: 0;
+  }
+}
+
+/* Panel SIAT: enlaces de texto con área suficiente para tocarlos. */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  .gg-link {
+    display: inline-flex;
+    min-height: 40px;
+    align-items: center;
+  }
+}
+
+/* Tablet: las mismas casillas grandes que en celular. */
+@media (min-width: 768px) and (max-width: 1023.98px) and (pointer: coarse) {
+  .gg-check {
+    min-height: 44px;
+  }
+
+  .gg-check > input {
+    width: 22px;
+    height: 22px;
+    flex-shrink: 0;
+  }
+}

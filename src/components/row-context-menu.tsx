@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
+import { currentTouchLayout } from "@/lib/use-touch-layout";
 
 export type RowContextMenuAction = {
   label: string;
@@ -15,6 +16,7 @@ type MenuState = {
   left: number;
   top: number;
   actions: RowContextMenuAction[];
+  sheet: boolean;
 };
 
 export function useRowContextMenu<Row>(
@@ -33,6 +35,7 @@ export function useRowContextMenu<Row>(
       left: Math.max(8, Math.min(event.clientX, window.innerWidth - 232)),
       top: Math.max(8, Math.min(event.clientY, window.innerHeight - menuHeight - 8)),
       actions,
+      sheet: currentTouchLayout() === "mobile",
     });
   }
 
@@ -61,11 +64,14 @@ export function useRowContextMenu<Row>(
   }, [menu]);
 
   const contextMenu = menu ? (
+    <>
+    {/* En el celular el menú es una hoja inferior; el fondo evita tocar lo de atrás. */}
+    {menu.sheet && <div className="orbix-row-menu-backdrop" aria-hidden="true" />}
     <div
       role="menu"
       aria-label="Acciones de la fila"
       onClick={(event) => event.stopPropagation()}
-      className="fixed z-[80] max-h-[70vh] w-56 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-lg border border-slate-200 bg-white p-1.5 shadow-xl"
+      className="orbix-row-menu fixed z-[80] max-h-[70vh] w-56 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-lg border border-slate-200 bg-white p-1.5 shadow-xl"
       style={{ left: menu.left, top: menu.top }}
     >
       {menu.actions.map((action) => (
@@ -90,6 +96,7 @@ export function useRowContextMenu<Row>(
         </button>
       ))}
     </div>
+    </>
   ) : null;
 
   return { openContextMenu, closeContextMenu, contextMenu };

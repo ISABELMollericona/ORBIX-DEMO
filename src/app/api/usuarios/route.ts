@@ -1,25 +1,24 @@
 import bcrypt from "bcryptjs";
 import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
-import { requireAdmin } from "@/lib/require-admin";
 import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
 import { isDatabaseUnavailableError } from "@/lib/database-errors";
-
-function isPositiveIntegerArray(value: unknown): value is number[] {
-  return Array.isArray(value) &&
-    value.every((id) => typeof id === "number" && Number.isSafeInteger(id) && id > 0) &&
-    new Set(value).size === value.length;
-}
+import { activePermissions, canAssignRole, canEditRole, denied, getOperator, recordAudit } from "@/lib/privileges";
+import { permissionTotal } from "@/lib/permission-catalog";
+import { requirePermission } from "@/lib/require-permission";
+import { parseUserInput } from "./user-input";
 
 export async function GET() {
   try {
-    const result = await requireAdmin();
-    if ("error" in result) return NextResponse.json({ error: result.error }, { status: result.status });
+    const access = await requirePermission("usuariosyroles", "VER");
+    if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
 
-    const [users, roles, branches, branchAccess] = await Promise.all([
+    const [operator, active, users, roles] = await Promise.all([
+      getOperator(access.userId),
+      activePermissions(),
       prisma.usuario.findMany({
-        orderBy: { nombre: "asc" },
+        orderBy: { id: "desc" },
         take: 500,
         select: {
           id: true,
@@ -31,44 +30,36 @@ export async function GET() {
           telefono: true,
           estado: true,
           createdAt: true,
-          rol: { select: { id: true, nombre: true, esAdmin: true } },
-          sucursales: {
-            select: { sucursal: { select: { id: true, nombre: true } } },
-          },
+          rol: { select: { id: true, nombre: true } },
         },
       }),
       prisma.rol.findMany({
-        orderBy: { nombre: "asc" },
+        orderBy: { id: "asc" },
         select: {
           id: true,
           nombre: true,
           descripcion: true,
           esAdmin: true,
           estado: true,
-          _count: { select: { usuarios: true, permisos: true } },
+          permisos: { select: { idPermiso: true } },
+          _count: { select: { usuarios: true } },
         },
       }),
-      prisma.sucursal.findMany({
-        where: { estado: 1 },
-        orderBy: { nombre: "asc" },
-        select: { id: true, nombre: true, tipo: true },
-      }),
-      getBranchAccess(result.user.id),
     ]);
+    if (!operator) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
+    const activeIds = new Set(active.map(({ id }) => id));
+
     return NextResponse.json({
-      users: users.map(({ sucursales, ...user }) => ({
-        ...user,
-        branches: branchAccess?.mode === "libre"
-          ? branches
-          : sucursales.map(({ sucursal }) => sucursal),
-      })),
-      roles: roles.map(({ _count, ...role }) => ({
+      users,
+      roles: roles.map(({ _count, permisos, ...role }) => ({
         ...role,
         usersCount: _count.usuarios,
-        permissionCount: _count.permisos,
+        permissionCount: role.esAdmin
+          ? permissionTotal
+          : permisos.filter(({ idPermiso }) => activeIds.has(idPermiso)).length,
+        editable: canEditRole(operator, { ...role, permisos }, activeIds),
+        assignable: canAssignRole(operator, { ...role, permisos }, activeIds),
       })),
-      branches,
-      branchAccessMode: branchAccess?.mode ?? "asignacion",
     });
   } catch (error) {
     if (!isDatabaseUnavailableError(error)) throw error;
@@ -81,145 +72,64 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const result = await requireAdmin();
-  if ("error" in result) return NextResponse.json({ error: result.error }, { status: result.status });
-  const branchAccess = await getBranchAccess(result.user.id);
-  if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
-  const requireBranchAssignment = branchAccess.mode === "asignacion";
+  const access = await requirePermission("usuariosyroles", "CREAR");
+  if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Solicitud inválida." }, { status: 400 });
-  }
-  if (!body || typeof body !== "object" || Array.isArray(body)) {
-    return NextResponse.json({ error: "Completa nombre, CI, correo y rol." }, { status: 400 });
-  }
+  const parsed = await parseUserInput(request, true);
+  if ("error" in parsed) return NextResponse.json({ error: parsed.error }, { status: 400 });
+  const { data } = parsed;
 
-  const input = body as Record<string, unknown>;
-  const { nombre, username, email, password, roleId, branchIds } = input;
-  const ci = typeof input.ci === "string" ? input.ci.trim() : "";
-  const cleanUsername = typeof username === "string" && username.trim()
-    ? username.trim().toLowerCase()
-    : ci.toLowerCase();
-  const cleanPassword = typeof password === "string" && password !== "" ? password : ci;
-  const branchIdsValid = isPositiveIntegerArray(branchIds);
-  const assignedBranchIds = requireBranchAssignment && branchIdsValid ? branchIds : [];
-  const rawStatus = input.estado;
-  const optionalText = (key: "apellidos" | "ci" | "telefono", maxLength: number) => {
-    const value = input[key];
-    return typeof value === "string" ? value.trim().slice(0, maxLength) || null : null;
-  };
-  if (
-    typeof nombre !== "string" ||
-    nombre.trim().length < 2 ||
-    nombre.trim().length > 150 ||
-    ci.length < 1 ||
-    ci.length > 40 ||
-    cleanUsername.length < 1 ||
-    cleanUsername.length > 50 ||
-    typeof email !== "string" ||
-    email.trim().length > 254 ||
-    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ||
-    (password !== undefined && typeof password !== "string") ||
-    (typeof password === "string" && password !== "" && (
-      password.length < 8 || Buffer.byteLength(password, "utf8") > 72
-    )) ||
-    typeof roleId !== "number" ||
-    !Number.isSafeInteger(roleId) ||
-    roleId <= 0 ||
-    (requireBranchAssignment && (!branchIdsValid || branchIds.length === 0 || branchIds.length > 50)) ||
-    (!requireBranchAssignment && branchIds !== undefined && !branchIdsValid) ||
-    (rawStatus !== undefined && rawStatus !== "ACTIVO" && rawStatus !== "INACTIVO") ||
-    (input.apellidos !== undefined && typeof input.apellidos !== "string") ||
-    (input.ci !== undefined && typeof input.ci !== "string") ||
-    (input.telefono !== undefined && typeof input.telefono !== "string") ||
-    (typeof input.apellidos === "string" && input.apellidos.length > 150) ||
-    (typeof input.ci === "string" && input.ci.length > 40) ||
-    (typeof input.telefono === "string" && input.telefono.length > 40)
-  ) {
-    return NextResponse.json({ error: "Uno o más datos del usuario son inválidos." }, { status: 400 });
+  const [operator, active, role, duplicate, branchAccess] = await Promise.all([
+    getOperator(access.userId),
+    activePermissions(),
+    prisma.rol.findFirst({
+      where: { id: data.roleId, estado: 1 },
+      select: { id: true, esAdmin: true, permisos: { select: { idPermiso: true } } },
+    }),
+    prisma.usuario.findFirst({
+      where: { OR: [{ username: data.username }, { email: data.email }] },
+      select: { id: true },
+    }),
+    getBranchAccess(access.userId),
+  ]);
+  if (!operator || !branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
+  if (!role) return NextResponse.json({ error: "El rol no está disponible." }, { status: 400 });
+  if (duplicate) return NextResponse.json({ error: "El usuario o correo ya está registrado." }, { status: 409 });
+  if (!canAssignRole(operator, role, new Set(active.map(({ id }) => id)))) {
+    return denied("No puedes asignar un rol con privilegios superiores a los tuyos.");
   }
 
-  const cleanEmail = email.trim().toLowerCase();
-  const passwordHash = await bcrypt.hash(cleanPassword, 12);
+  const password = await bcrypt.hash(data.password || data.ci, 12);
+  // Como en CHAVIX, un usuario nuevo opera en la sucursal actual; las demás se asignan en Sucursales.
+  const branchId = branchAccess.mode === "asignacion" ? branchAccess.selectedBranchId : null;
 
   try {
-    const user = await prisma.$transaction(
-      async (transaction) => {
-        const [duplicate, role, branches] = await Promise.all([
-          transaction.usuario.findFirst({
-            where: { OR: [{ username: cleanUsername }, { email: cleanEmail }] },
-            select: { id: true },
-          }),
-          transaction.rol.findFirst({
-            where: { id: roleId, estado: 1, esAdmin: false },
-            select: { id: true },
-          }),
-          requireBranchAssignment
-            ? transaction.sucursal.findMany({
-                where: { id: { in: assignedBranchIds }, estado: 1 },
-                select: { id: true },
-              })
-            : Promise.resolve([]),
-        ]);
-        if (duplicate) throw new UserCreateError("El usuario o correo ya está registrado.", 409);
-        if (!role) throw new UserCreateError("El rol no está disponible.", 400);
-        if (requireBranchAssignment && branches.length !== assignedBranchIds.length) {
-          throw new UserCreateError("Una o más sucursales no están disponibles.", 400);
-        }
-
-        const created = await transaction.usuario.create({
-          data: {
-            nombre: nombre.trim(),
-            apellidos: optionalText("apellidos", 150),
-            ci: optionalText("ci", 40),
-            username: cleanUsername,
-            email: cleanEmail,
-            telefono: optionalText("telefono", 40),
-            password: passwordHash,
-            idRol: role.id,
-            estado: rawStatus === "INACTIVO" ? "INACTIVO" : "ACTIVO",
-            ...(requireBranchAssignment ? {
-              sucursales: {
-                create: assignedBranchIds.map((sucursalId) => ({
-                  sucursal: { connect: { id: sucursalId } },
-                })),
-              },
-            } : {}),
-          },
-          select: {
-            id: true,
-            nombre: true,
-            username: true,
-            email: true,
-            rol: { select: { nombre: true } },
-          },
-        });
-        return created;
+    const user = await prisma.usuario.create({
+      data: {
+        nombre: data.nombre,
+        apellidos: data.apellidos,
+        ci: data.ci || null,
+        username: data.username,
+        email: data.email,
+        telefono: data.telefono,
+        password,
+        idRol: role.id,
+        estado: data.estado,
+        ...(branchId ? { sucursales: { create: [{ sucursal: { connect: { id: branchId } } }] } } : {}),
       },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
-    );
-
-    return NextResponse.json({ user }, { status: 201 });
+      select: { id: true, username: true, idRol: true, estado: true },
+    });
+    await recordAudit(request, access.userId, "usuarios", "CREAR_USUARIO", user.id, null, {
+      username: user.username,
+      id_rol: user.idRol,
+      estado: user.estado,
+      contrasena_modificada: Boolean(data.password),
+    });
+    return NextResponse.json({ user, message: "Usuario creado correctamente" }, { status: 201 });
   } catch (error) {
-    if (error instanceof UserCreateError) {
-      return NextResponse.json({ error: error.message }, { status: error.status });
-    }
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
       return NextResponse.json({ error: "El usuario o correo ya está registrado." }, { status: 409 });
     }
     throw error;
-  }
-}
-
-class UserCreateError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-  ) {
-    super(message);
-    this.name = "UserCreateError";
   }
 }

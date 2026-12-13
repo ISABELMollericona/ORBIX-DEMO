@@ -1,10 +1,12 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { ArrowRightLeft, Check, Plus, X } from "lucide-react";
+import { Check, Plus, Printer, RotateCw, Send, X } from "lucide-react";
+import { PrintPreview, tableReportHtml } from "@/components/print-preview";
+import { useTouchLayout } from "@/lib/use-touch-layout";
 
 type Branch = { id: number; nombre: string };
-type Product = { id: number; nombre: string; codigo: string | null; granel: boolean };
+type Product = { id: number; nombre: string; codigo: string | null; codigoBarras: string | null; granel: boolean; existencia: number };
 type Transfer = {
   id: number;
   codigo: string | null;
@@ -19,12 +21,21 @@ type Transfer = {
   puedeRecibir: boolean;
   puedeCancelar: boolean;
 };
-type TransferData = { branches: Branch[]; products: Product[]; transfers: Transfer[] };
+type TransferData = { branches: Branch[]; originId: number | null; products: Product[]; transfers: Transfer[] };
+
+const statusLabels: Record<string, string> = { EN_TRANSITO: "En tránsito", RECIBIDO: "Recibido", CANCELADO: "Cancelado" };
+const productList = (transfer: Transfer) =>
+  transfer.detalles.map((detail) => `${detail.producto.nombre} (${detail.cantidad})`).join(", ");
 type TransferLine = { productId: number; quantity: number };
 
 export function TransferWorkspace() {
-  const [data, setData] = useState<TransferData>({ branches: [], products: [], transfers: [] });
-  const [originId, setOriginId] = useState("");
+  const layout = useTouchLayout();
+  const touch = layout !== "desktop";
+  const mobile = layout === "mobile";
+  const [data, setData] = useState<TransferData>({ branches: [], originId: null, products: [], transfers: [] });
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("TODOS");
+  const [preview, setPreview] = useState<string | null>(null);
   const [destinationId, setDestinationId] = useState("");
   const [productId, setProductId] = useState("");
   const [quantity, setQuantity] = useState("1");
@@ -40,10 +51,6 @@ export function TransferWorkspace() {
     const result = (await response.json()) as TransferData & { error?: string };
     if (!response.ok) throw new Error(result.error || "No se pudieron cargar los traspasos.");
     setData(result);
-    setOriginId((current) => current || String(result.branches[0]?.id ?? ""));
-    setDestinationId((current) =>
-      current || String(result.branches.find((branch) => String(branch.id) !== originId)?.id ?? ""),
-    );
   }
 
   useEffect(() => {
@@ -54,8 +61,6 @@ export function TransferWorkspace() {
         if (!response.ok) throw new Error(result.error || "No se pudieron cargar los traspasos.");
         if (active) {
           setData(result);
-          setOriginId(String(result.branches[0]?.id ?? ""));
-          setDestinationId(String(result.branches[1]?.id ?? ""));
         }
       })
       .catch((loadError: unknown) => {
@@ -69,12 +74,60 @@ export function TransferWorkspace() {
     };
   }, []);
 
+  // El origen es siempre la sucursal activa.
+  const originId = data.originId;
+  const origin = data.branches.find((branch) => branch.id === originId);
+  const term = search.trim().toLowerCase();
+  const matches = term.length < 2 || productId
+    ? []
+    : data.products
+        .filter((product) => `${product.nombre} ${product.codigo ?? ""} ${product.codigoBarras ?? ""}`.toLowerCase().includes(term))
+        .slice(0, 15);
+  const shownTransfers = data.transfers.filter((transfer) => statusFilter === "TODOS" || transfer.estado === statusFilter);
+
+  async function refresh() {
+    setError("");
+    try {
+      await load();
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : "Error al cargar traspasos.");
+    }
+  }
+
+  function print() {
+    if (!shownTransfers.length) {
+      setError("No hay traspasos para imprimir.");
+      return;
+    }
+    setPreview(tableReportHtml({
+      company: "ORBIX",
+      title: "Listado de traspasos",
+      headers: ["ID", "Fecha", "Origen", "Destino", "Productos", "Estado"],
+      rows: shownTransfers.map((transfer) => [
+        transfer.id,
+        transfer.createdAt.slice(0, 10),
+        transfer.sucursalOrigen.nombre,
+        transfer.sucursalDestino.nombre,
+        productList(transfer),
+        statusLabels[transfer.estado] ?? transfer.estado,
+      ]),
+      summary: [
+        ["Filtro estado", statusFilter === "TODOS" ? "Todos" : statusLabels[statusFilter]],
+        ["Total traspasos", String(shownTransfers.length)],
+      ],
+    }));
+  }
+
   function addLine() {
     const id = Number(productId);
     const amount = Number(quantity);
     const product = data.products.find((item) => item.id === id);
-    if (!product || !Number.isFinite(amount) || amount <= 0 || (!product.granel && !Number.isInteger(amount))) {
-      setError("Selecciona un producto y una cantidad válida.");
+    if (!product) {
+      setError("Seleccione un producto");
+      return;
+    }
+    if (!Number.isFinite(amount) || amount <= 0 || (!product.granel && !Number.isInteger(amount))) {
+      setError("Ingresa una cantidad válida.");
       return;
     }
     setError("");
@@ -84,14 +137,21 @@ export function TransferWorkspace() {
         ? current.map((line) => line.productId === id ? { ...line, quantity: line.quantity + amount } : line)
         : [...current, { productId: id, quantity: amount }];
     });
+    setProductId("");
+    setSearch("");
+    setQuantity("1");
   }
 
   async function createTransfer(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
     setSuccess("");
-    if (!lines.length || !originId || !destinationId || originId === destinationId) {
-      setError("Selecciona sucursales distintas y agrega al menos un producto.");
+    if (!lines.length) {
+      setError("Agregue al menos un producto");
+      return;
+    }
+    if (!originId || !destinationId) {
+      setError("Seleccione la sucursal destino");
       return;
     }
     setSaving(true);
@@ -100,7 +160,7 @@ export function TransferWorkspace() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          originId: Number(originId),
+          originId,
           destinationId: Number(destinationId),
           observation,
           items: lines,
@@ -141,12 +201,14 @@ export function TransferWorkspace() {
   }
 
   return (
-    <div className="space-y-7">
-      <header>
-        <p className="text-sm font-semibold uppercase tracking-[0.16em] text-emerald-700">Inventario</p>
-        <h1 className="mt-2 text-3xl font-semibold tracking-tight text-slate-950">Traspasos</h1>
-        <p className="mt-2 text-sm text-slate-500">Al enviar, las unidades salen del stock de origen; la sucursal destino debe confirmar la recepción.</p>
-      </header>
+    <div className={`space-y-7 ${touch ? "ge-tr" : ""}`}>
+      {touch && (
+        <header>
+          <p className="text-sm font-semibold uppercase tracking-[0.16em] text-emerald-700">Inventario</p>
+          <h1 className="mt-2 text-3xl font-semibold tracking-tight text-slate-950">Traspasos</h1>
+          <p className="mt-2 text-sm text-slate-500">Al enviar, las unidades salen del stock de origen; la sucursal destino debe confirmar la recepción.</p>
+        </header>
+      )}
       {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</p>}
       {success && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">{success}</p>}
       {loading ? (
@@ -154,37 +216,47 @@ export function TransferWorkspace() {
       ) : (
         <>
           <form onSubmit={createTransfer} className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <div className="grid gap-3 md:grid-cols-3">
+            <h2 className="font-semibold text-slate-900">Nuevo traspaso entre sucursales</h2>
+            <div className="grid items-end gap-3 md:grid-cols-[1fr_1fr_1.4fr_auto]">
               <label className="space-y-1 text-xs font-medium text-slate-600">
-                Origen
-                <select required value={originId} onChange={(event) => setOriginId(event.target.value)} className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm">
-                  {data.branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.nombre}</option>)}
-                </select>
+                Origen (sucursal actual)
+                <input readOnly value={origin?.nombre ?? ""} className="h-10 w-full rounded-xl border border-slate-200 bg-slate-100 px-3 text-sm" />
               </label>
               <label className="space-y-1 text-xs font-medium text-slate-600">
                 Destino
-                <select required value={destinationId} onChange={(event) => setDestinationId(event.target.value)} className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm">
-                  <option value="">Seleccionar sucursal</option>
-                  {data.branches.filter((branch) => String(branch.id) !== originId).map((branch) => <option key={branch.id} value={branch.id}>{branch.nombre}</option>)}
+                <select value={destinationId} onChange={(event) => setDestinationId(event.target.value)} className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm">
+                  <option value="">Seleccione…</option>
+                  {data.branches.filter((branch) => branch.id !== originId).map((branch) => <option key={branch.id} value={branch.id}>{branch.nombre}</option>)}
                 </select>
               </label>
               <label className="space-y-1 text-xs font-medium text-slate-600">
                 Observación
-                <input maxLength={500} value={observation} onChange={(event) => setObservation(event.target.value)} className="h-10 w-full rounded-xl border border-slate-200 px-3 text-sm" placeholder="Opcional" />
+                <input maxLength={500} value={observation} onChange={(event) => setObservation(event.target.value)} className="h-10 w-full rounded-xl border border-slate-200 px-3 text-sm" />
               </label>
+              <button disabled={saving} className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-emerald-700 px-5 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"><Send size={15} />{saving ? "Procesando…" : "Enviar traspaso"}</button>
             </div>
-            <div className="grid items-end gap-3 md:grid-cols-[1fr_150px_auto]">
-              <label className="space-y-1 text-xs font-medium text-slate-600">
-                Producto
-                <select value={productId} onChange={(event) => setProductId(event.target.value)} className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm">
-                  <option value="">Seleccionar producto</option>
-                  {data.products.map((product) => <option key={product.id} value={product.id}>{product.codigo ? `${product.codigo} · ` : ""}{product.nombre}</option>)}
-                </select>
-              </label>
-              <label className="space-y-1 text-xs font-medium text-slate-600">
-                Cantidad
-                <input type="number" min="0.01" step="0.01" value={quantity} onChange={(event) => setQuantity(event.target.value)} className="h-10 w-full rounded-xl border border-slate-200 px-3 text-sm" />
-              </label>
+            <div className="grid items-end gap-3 md:grid-cols-[1fr_120px_auto]">
+              <div className="relative">
+                <input
+                  value={search}
+                  onChange={(event) => { setSearch(event.target.value); setProductId(""); }}
+                  onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); if (productId) addLine(); } }}
+                  placeholder="Buscar producto..."
+                  aria-label="Buscar producto"
+                  autoComplete="off"
+                  className="h-10 w-full rounded-xl border border-slate-200 px-3 text-sm"
+                />
+                {matches.length > 0 && (
+                  <div className="absolute z-10 max-h-48 w-full overflow-auto rounded-lg border border-slate-200 bg-white shadow-lg">
+                    {matches.map((product) => (
+                      <button key={product.id} type="button" onClick={() => { setProductId(String(product.id)); setSearch(product.nombre); }} className="block w-full border-b border-slate-100 px-3 py-1.5 text-left text-xs hover:bg-emerald-50">
+                        {product.nombre} <span className="text-slate-400">({product.existencia} en stock)</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <input type="number" min="1" step="any" value={quantity} onChange={(event) => setQuantity(event.target.value)} placeholder="Cant." aria-label="Cantidad" className="h-10 w-full rounded-xl border border-slate-200 px-3 text-sm" />
               <button type="button" onClick={addLine} className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-slate-200 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50"><Plus size={16} />Agregar</button>
             </div>
             {lines.length > 0 && (
@@ -198,33 +270,70 @@ export function TransferWorkspace() {
                 ))}
               </div>
             )}
-            <button disabled={saving || !originId || !destinationId || originId === destinationId} className="h-10 rounded-xl bg-emerald-700 px-5 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50">{saving ? "Procesando…" : "Enviar traspaso"}</button>
           </form>
 
           <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-            <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-4"><ArrowRightLeft size={17} className="text-emerald-700" /><h2 className="font-semibold text-slate-900">Traspasos recientes</h2></div>
-            {data.transfers.length === 0 ? <p className="px-5 py-10 text-center text-sm text-slate-500">Todavía no hay traspasos.</p> : (
-              <div className="divide-y divide-slate-100">
-                {data.transfers.map((transfer) => (
-                  <article key={transfer.id} className="space-y-3 px-5 py-4">
-                    <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
-                      <div>
-                        <p className="font-semibold text-slate-800">{transfer.codigo ?? `TR-${transfer.id}`} · {transfer.sucursalOrigen.nombre} → {transfer.sucursalDestino.nombre}</p>
-                        <p className="mt-1 text-xs text-slate-500">{new Date(transfer.createdAt).toLocaleString("es-BO")} · {transfer.estado}</p>
-                      </div>
-                      <div className="flex gap-2">
-                        {transfer.puedeRecibir && <button disabled={saving} onClick={() => void processTransfer(transfer.id, "RECIBIR")} className="inline-flex h-9 items-center gap-1 rounded-lg bg-emerald-700 px-3 text-xs font-semibold text-white disabled:opacity-50"><Check size={14} />Recibir</button>}
-                        {transfer.puedeCancelar && <button disabled={saving} onClick={() => void processTransfer(transfer.id, "CANCELAR")} className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 disabled:opacity-50"><X size={14} />Cancelar</button>}
-                      </div>
+            <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-5 py-3">
+              <h2 className="font-semibold text-slate-900">Traspasos</h2>
+              <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} aria-label="Filtrar por estado" className="h-9 rounded-lg border border-slate-200 bg-white px-2 text-sm">
+                <option value="TODOS">Todos</option>
+                {Object.entries(statusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+              <button type="button" onClick={() => void refresh()} aria-label="Recargar" title="Recargar" className="grid h-9 w-9 place-items-center rounded-lg border border-slate-200 text-slate-700"><RotateCw size={15} /></button>
+              <button type="button" onClick={print} title="Imprimir lista" className="ml-auto inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-600 px-4 text-sm font-semibold text-white"><Printer size={15} />Imprimir</button>
+            </div>
+            {mobile && (
+              <div className="ge-cards">
+                {shownTransfers.map((transfer) => (
+                  <article key={transfer.id} className="ge-card">
+                    <header>
+                      <strong>Traspaso #{transfer.id}<small>{transfer.createdAt.slice(0, 10)}</small></strong>
+                      <span className="ge-badge" data-kind={transfer.estado}>{statusLabels[transfer.estado] ?? transfer.estado}</span>
+                    </header>
+                    <div className="ge-card-grid">
+                      <div><span>Origen</span><b>{transfer.sucursalOrigen.nombre}</b></div>
+                      <div><span>Destino</span><b>{transfer.sucursalDestino.nombre}</b></div>
+                      <div className="ge-wide"><span>Productos</span><b>{productList(transfer)}</b></div>
+                      {transfer.observacion && <div className="ge-wide"><span>Observación</span><b>{transfer.observacion}</b></div>}
                     </div>
-                    <p className="text-xs text-slate-600">{transfer.detalles.map((detail) => `${detail.producto.nombre} × ${detail.cantidad}`).join(" · ")}{transfer.observacion ? ` · ${transfer.observacion}` : ""}</p>
+                    {(transfer.puedeRecibir || transfer.puedeCancelar) && (
+                      <footer>
+                        {transfer.puedeRecibir && <button type="button" disabled={saving} onClick={() => void processTransfer(transfer.id, "RECIBIR")} className="ge-ok"><Check size={16} /> Recibir</button>}
+                        {transfer.puedeCancelar && <button type="button" disabled={saving} onClick={() => void processTransfer(transfer.id, "CANCELAR")} className="ge-danger"><X size={16} /> Cancelar</button>}
+                      </footer>
+                    )}
                   </article>
                 ))}
               </div>
             )}
+            <div className={`overflow-x-auto ${touch ? "ge-tr-table" : ""}`}>
+              <table className="w-full min-w-[860px] text-left text-sm">
+                <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                  <tr>{["ID", "Fecha", "Origen", "Destino", "Productos", "Estado", "Acciones"].map((title) => <th key={title} className="px-4 py-3 font-medium">{title}</th>)}</tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {shownTransfers.map((transfer) => (
+                    <tr key={transfer.id}>
+                      <td className="px-4 py-3">{transfer.id}</td>
+                      <td className="whitespace-nowrap px-4 py-3">{transfer.createdAt.slice(0, 10)}</td>
+                      <td className="px-4 py-3">{transfer.sucursalOrigen.nombre}</td>
+                      <td className="px-4 py-3">{transfer.sucursalDestino.nombre}</td>
+                      <td className="px-4 py-3" title={transfer.observacion ?? ""}>{productList(transfer)}</td>
+                      <td className="px-4 py-3">{statusLabels[transfer.estado] ?? transfer.estado}</td>
+                      <td className="whitespace-nowrap px-4 py-3">
+                        {transfer.puedeRecibir && <button type="button" aria-label="Recibir traspaso" title="Recibir" disabled={saving} onClick={() => void processTransfer(transfer.id, "RECIBIR")} className="mr-1 rounded bg-emerald-700 p-1.5 text-white disabled:opacity-50"><Check size={14} /></button>}
+                        {transfer.puedeCancelar && <button type="button" aria-label="Cancelar traspaso" title="Cancelar" disabled={saving} onClick={() => void processTransfer(transfer.id, "CANCELAR")} className="rounded bg-rose-600 p-1.5 text-white disabled:opacity-50"><X size={14} /></button>}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {shownTransfers.length === 0 && <p className="px-5 py-10 text-center text-sm text-slate-500">Todavía no hay traspasos.</p>}
           </section>
         </>
       )}
+      {preview && <PrintPreview title="Listado de traspasos" html={preview} onClose={() => setPreview(null)} />}
     </div>
   );
 }

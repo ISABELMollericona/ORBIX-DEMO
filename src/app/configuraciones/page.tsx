@@ -20,10 +20,12 @@ import {
   Upload,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import { BranchPriceSettings } from "./branch-price-settings";
 import { BranchSettingsSection } from "./branch-settings";
 import { PrinterSettingsSection } from "./printer-settings";
 import { SiatSettingsSection } from "./siat-settings";
 import { SiatServicesSettings } from "./siat-services-settings";
+import { ColumnResizeSetting } from "./column-resize-setting";
 
 const companyHighlights: Array<{ key: string; label: string; icon: LucideIcon }> = [
   { key: "razon_social", label: "Razón social", icon: Building2 },
@@ -41,12 +43,11 @@ const imageFields = [
 ] as const;
 
 const invoiceToggles = [
-  ["invoice_include_logo", "Mostrar logo en factura", ""],
   ["invoice_product_names_bold", "Nombres de productos en negrita", "Aplica al imprimir en hoja, PDF y ticket"],
   ["factura_descuento_por_producto", "Descuento por producto", "Permite descuento individual por ítem"],
   ["factura_mostrar_precio_compra", "Mostrar precio de compra", "Visible durante la facturación"],
-  ["factura_buscar_cliente_nombre", "Buscar cliente por nombre", "Busca clientes coincidentes desde el nombre fiscal"],
-  ["ventas_catalogo_tabla_resize", "Catálogo: ajustar columnas", "Permite cambiar el ancho de las columnas del catálogo"],
+  ["factura_buscar_cliente_nombre", "Buscar cliente por nombre", "Al escribir en Nombre Fiscal y presionar Enter dos veces, muestra lista de clientes coincidentes"],
+  ["ventas_catalogo_tabla_resize", "Catálogo: resize de columnas", "Desactivar para mostrar tabla del catálogo como HTML simple (como tabla de detalle). Sigue funcionando el selector de columnas."],
 ] as const;
 
 type ImageSettingKey = (typeof imageFields)[number][0];
@@ -218,9 +219,7 @@ function ImageSettingField({
   return (
     <ConfigFieldRow label={label} hint={hint}>
       <div className="flex min-w-0 items-center gap-2">
-        <span className="orbix-config-image-status">
-          {value || imageUrl ? "Imagen configurada" : "Sin imagen seleccionada"}
-        </span>
+        <input readOnly value={value} placeholder="Ruta de imagen" aria-label={`Ruta de ${label}`} className="orbix-config-input min-w-0 flex-1" />
         <input
           ref={fileInput}
           type="file"
@@ -233,7 +232,7 @@ function ImageSettingField({
           }}
         />
         <button type="button" className="orbix-config-secondary-button shrink-0" onClick={() => fileInput.current?.click()}>
-          <Upload size={13} /> {value || imageUrl ? "Cambiar imagen" : "Elegir imagen"}
+          <Upload size={13} /> Elegir
         </button>
         {imageUrl && (
           <Image
@@ -465,6 +464,9 @@ export default function ConfigurationsPage() {
               <ConfigFieldRow label="IT (%)" hint="Impuesto a las Transacciones">
                 <input type="number" min={0} max={100} step={0.01} value={values.it_porcentaje ?? "3"} onChange={(event) => updateValue("it_porcentaje", event.target.value)} className="orbix-config-input orbix-config-number-input" />
               </ConfigFieldRow>
+              <ConfigFieldRow label="Utilidad en informes (%)" hint="Porcentaje del importe que los informes de ventas muestran como utilidad">
+                <input type="number" min={0} max={100} step={0.01} value={values.reportes_utilidad_porcentaje ?? "15"} onChange={(event) => updateValue("reportes_utilidad_porcentaje", event.target.value)} className="orbix-config-input orbix-config-number-input" />
+              </ConfigFieldRow>
               <ConfigToggle checked={values.mostrar_impuestos_ticket === "1"} label="Mostrar impuestos en ticket" onChange={(checked) => updateValue("mostrar_impuestos_ticket", checked ? "1" : "0")} />
             </AccordionCard>
 
@@ -475,11 +477,15 @@ export default function ConfigurationsPage() {
             </AccordionCard>
 
             <AccordionCard title="Interfaz / Tablas" subtitle="Preferencias visuales del sistema" icon={ListFilter} iconColor="var(--orbix-brand)" iconBackground="var(--orbix-brand-soft)">
-              <ConfigToggle checked={values.ui_guardar_resize_columnas === "1"} label="Guardar tamaño de columnas" hint="Recuerda el ancho de cada columna en Productos y Facturación" onChange={(checked) => updateValue("ui_guardar_resize_columnas", checked ? "1" : "0")} />
+              <ColumnResizeSetting checked={values.ui_guardar_resize_columnas === "1"} onChange={(checked) => updateValue("ui_guardar_resize_columnas", checked ? "1" : "0")} />
             </AccordionCard>
 
-            <AccordionCard id="impresoras" title="Impresoras y calibración" subtitle="Conexión, prueba, papel y alineación de tickets" icon={Printer} iconColor="var(--orbix-brand)" iconBackground="var(--orbix-brand-soft)">
+            <AccordionCard id="impresoras" title="Impresora" subtitle="Configura tu impresora de tickets" icon={Printer} iconColor="var(--orbix-brand)" iconBackground="var(--orbix-brand-soft)">
               <PrinterSettingsSection />
+            </AccordionCard>
+
+            <AccordionCard id="precios-sucursal" title="Sucursales" subtitle="Precios de venta diferentes por sucursal" icon={Store} iconColor="var(--orbix-brand)" iconBackground="var(--orbix-brand-soft)">
+              <BranchPriceSettings />
             </AccordionCard>
 
             <AccordionCard id="sucursales" title="Sucursales y almacenes" subtitle="Ubicaciones, códigos SIN y usuarios asignados" icon={Building2} iconColor="var(--orbix-brand)" iconBackground="var(--orbix-brand-soft)" defaultOpen={false}>

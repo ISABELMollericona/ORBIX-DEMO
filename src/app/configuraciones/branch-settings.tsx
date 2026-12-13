@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Building2, Pencil, Plus, Search, Users, Warehouse, X } from "lucide-react";
+import { useTouchLayout } from "@/lib/use-touch-layout";
 
 type Branch = {
   id: number;
@@ -39,6 +40,7 @@ const emptyDraft: BranchDraft = {
 };
 
 export function BranchSettingsSection() {
+  const touchLayout = useTouchLayout();
   const [branches, setBranches] = useState<Branch[]>([]);
   const [draft, setDraft] = useState<BranchDraft>(emptyDraft);
   const [search, setSearch] = useState("");
@@ -234,7 +236,7 @@ export function BranchSettingsSection() {
           <p className="text-sm font-semibold uppercase tracking-[0.16em] text-[var(--orbix-brand)]">Principal</p>
           <h1 className="mt-2 text-3xl font-semibold tracking-tight text-slate-950">Sucursales y almacenes</h1>
         </div>
-        {canAdminister && <div className="flex flex-wrap gap-2">
+        {canAdminister && <div className="gg-actions flex flex-wrap gap-2">
           <button type="button" onClick={() => openCreate("SUCURSAL")} className="inline-flex h-10 items-center gap-2 rounded-xl bg-[var(--orbix-brand)] px-4 text-sm font-semibold text-white hover:bg-[var(--orbix-brand-dark)]">
             <Plus size={16} /> Nueva sucursal
           </button>
@@ -250,7 +252,7 @@ export function BranchSettingsSection() {
       {canAdminister && (
         <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
           <h2 className="font-semibold text-slate-900">Acceso de usuarios</h2>
-          <div className="mt-4 flex flex-wrap items-end gap-3">
+          <div className="gg-actions mt-4 flex flex-wrap items-end gap-3">
             <label className="min-w-72 flex-1 text-sm font-medium text-slate-700">
               Modo de acceso
               <select value={accessMode} onChange={(event) => setAccessMode(event.target.value as BranchAccessMode)} className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm">
@@ -290,7 +292,7 @@ export function BranchSettingsSection() {
             {branches.length === 0 ? "No hay ubicaciones asignadas a tu usuario." : "No hay resultados para esa búsqueda."}
           </p>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="gg-branch-table overflow-x-auto">
             <table className="w-full min-w-[980px] text-left text-sm">
               <thead className="text-xs uppercase tracking-wide">
                 <tr>
@@ -344,6 +346,32 @@ export function BranchSettingsSection() {
             </table>
           </div>
         )}
+        {touchLayout === "mobile" && !loading && visibleBranches.length > 0 && (
+          <div className="gg-card-list">
+            {visibleBranches.map((branch) => (
+              <article key={branch.id} className={`gg-card ${branch.estado === 1 ? "" : "gg-card-off"}`}>
+                <div className="gg-card-head">
+                  <h2>{branch.tipo === "ALMACEN" ? <Warehouse size={15} /> : <Building2 size={15} />} {branch.nombre}{branch.id === 1 ? " · Principal" : ""}</h2>
+                  <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${branch.estado === 1 ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500"}`}>{branch.estado === 1 ? "Activa" : "Inactiva"}</span>
+                </div>
+                <dl className="gg-card-details">
+                  <div><dt>Tipo</dt><dd>{branch.tipo === "ALMACEN" ? "Almacén" : "Sucursal"}</dd></div>
+                  <div><dt>Código SIN</dt><dd>{branch.tipo === "ALMACEN" ? "—" : branch.codigoSin ?? "—"}</dd></div>
+                  <div><dt>Municipio</dt><dd>{branch.municipio || "—"}</dd></div>
+                  <div><dt>Teléfono</dt><dd>{branch.telefono || "—"}</dd></div>
+                  <div className="gg-wide"><dt>Dirección</dt><dd>{branch.direccion || "—"}</dd></div>
+                  <div><dt>Usuarios</dt><dd>{branch.usersCount}</dd></div>
+                </dl>
+                {canAdminister && (
+                  <div className="gg-card-actions">
+                    <button type="button" onClick={() => void openBranchUsers(branch)}><Users size={15} /> Usuarios</button>
+                    <button type="button" onClick={() => openEdit(branch)}><Pencil size={15} /> Editar</button>
+                  </div>
+                )}
+              </article>
+            ))}
+          </div>
+        )}
       </section>
 
       <p className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs leading-5 text-slate-600">
@@ -351,10 +379,10 @@ export function BranchSettingsSection() {
       </p>
 
       {assignmentBranch && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/45 p-4" role="presentation" onMouseDown={(event) => {
+        <div className="orbix-modal-overlay fixed inset-0 z-50 grid place-items-center bg-slate-950/45 p-4" role="presentation" onMouseDown={(event) => {
           if (event.target === event.currentTarget && !savingUsers) setAssignmentBranch(null);
         }}>
-          <section role="dialog" aria-modal="true" aria-labelledby="branch-users-title" className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-5 shadow-xl">
+          <section role="dialog" aria-modal="true" aria-labelledby="branch-users-title" className="orbix-modal orbix-modal-scroll max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-5 shadow-xl">
             <div className="mb-4 flex items-center justify-between">
               <div>
                 <h2 id="branch-users-title" className="text-lg font-semibold text-slate-900">Usuarios asignados</h2>
@@ -366,14 +394,14 @@ export function BranchSettingsSection() {
             {loadingUsers ? <p className="py-8 text-sm text-slate-500">Cargando usuarios…</p> : branchUsers.length === 0 ? <p className="py-8 text-sm text-slate-500">No hay usuarios activos para asignar.</p> : (
               <div className="max-h-80 divide-y divide-slate-100 overflow-y-auto">
                 {branchUsers.map((user) => (
-                  <label key={user.id} className="flex cursor-pointer items-center gap-3 py-3">
+                  <label key={user.id} className="gg-check flex cursor-pointer items-center gap-3 py-3">
                     <input type="checkbox" checked={user.assigned} onChange={(event) => setBranchUsers((current) => current.map((item) => item.id === user.id ? { ...item, assigned: event.target.checked } : item))} className="size-4 accent-[var(--orbix-brand)]" />
                     <span className="min-w-0"><span className="block truncate text-sm font-medium text-slate-800">{user.nombre}</span><span className="text-xs text-slate-500">{user.username}</span></span>
                   </label>
                 ))}
               </div>
             )}
-            <div className="mt-5 flex justify-end gap-2">
+            <div className="orbix-modal-actions mt-5 flex justify-end gap-2">
               <button type="button" onClick={() => setAssignmentBranch(null)} className="h-10 rounded-lg border border-slate-200 px-4 text-sm font-semibold text-slate-700">Cancelar</button>
               <button type="button" onClick={() => void saveBranchUsers()} disabled={savingUsers || loadingUsers} className="h-10 rounded-lg bg-[var(--orbix-brand)] px-4 text-sm font-semibold text-white disabled:opacity-50">{savingUsers ? "Guardando…" : "Guardar asignaciones"}</button>
             </div>
@@ -382,10 +410,10 @@ export function BranchSettingsSection() {
       )}
 
       {formOpen && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/45 p-4" role="presentation" onMouseDown={(event) => {
+        <div className="orbix-modal-overlay fixed inset-0 z-50 grid place-items-center bg-slate-950/45 p-4" role="presentation" onMouseDown={(event) => {
           if (event.target === event.currentTarget) setFormOpen(false);
         }}>
-          <section role="dialog" aria-modal="true" aria-labelledby="branch-form-title" className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-5 shadow-xl">
+          <section role="dialog" aria-modal="true" aria-labelledby="branch-form-title" className="orbix-modal orbix-modal-scroll max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-5 shadow-xl">
             <div className="mb-5 flex items-center justify-between">
               <h2 id="branch-form-title" className="text-lg font-semibold text-slate-900">
                 {editingId ? "Editar" : "Nueva"} {draft.tipo === "ALMACEN" ? "ubicación" : "sucursal"}
@@ -429,12 +457,12 @@ export function BranchSettingsSection() {
                 <input maxLength={250} value={draft.direccion} onChange={(event) => setDraft((current) => ({ ...current, direccion: event.target.value }))} className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 px-3" />
               </label>
               {editingId !== null && editingId !== 1 && (
-                <label className="flex items-center gap-2 text-sm font-medium text-slate-700 sm:col-span-2">
+                <label className="gg-check flex items-center gap-2 text-sm font-medium text-slate-700 sm:col-span-2">
                   <input type="checkbox" checked={draft.estado} onChange={(event) => setDraft((current) => ({ ...current, estado: event.target.checked }))} className="size-4 accent-[var(--orbix-brand)]" />
                   Activa
                 </label>
               )}
-              <div className="flex justify-end gap-2 sm:col-span-2">
+              <div className="orbix-modal-actions flex justify-end gap-2 sm:col-span-2">
                 <button type="button" onClick={() => setFormOpen(false)} className="h-10 rounded-lg border border-slate-200 px-4 text-sm font-semibold text-slate-700">Cancelar</button>
                 <button type="submit" disabled={saving} className="h-10 rounded-lg bg-[var(--orbix-brand)] px-4 text-sm font-semibold text-white disabled:opacity-50">
                   {saving ? "Guardando…" : "Guardar"}

@@ -53,6 +53,7 @@ export async function GET(
       codigoEmisionSiat: true,
       sucursalId: true,
       sucursal: { select: { nombre: true } },
+      cliente: { select: { correo: true, telefono: true } },
       usuario: { select: { nombre: true, apellidos: true, username: true } },
       siatFactura: {
         select: {
@@ -72,6 +73,7 @@ export async function GET(
           subtotal: true,
           esBonificacion: true,
           producto: { select: { nombre: true, codigo: true } },
+          lote: { select: { numeroLote: true, fechaVencimiento: true } },
         },
       },
     },

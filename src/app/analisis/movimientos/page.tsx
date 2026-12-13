@@ -1,155 +1,204 @@
-import { redirect } from "next/navigation";
-import { Activity } from "lucide-react";
-import { getBranchAccess } from "@/lib/branch-access";
-import { prisma } from "@/lib/prisma";
-import { requirePermission } from "@/lib/require-permission";
+"use client";
 
-export const dynamic = "force-dynamic";
+import { useEffect, useState } from "react";
+import { Download, RotateCw } from "lucide-react";
+import { BranchViewSelect } from "@/components/branch-view-select";
+import { exportXlsx } from "@/lib/export-xlsx";
+import { toast } from "@/lib/notify";
+import { useTouchLayout } from "@/lib/use-touch-layout";
 
-const quantity = new Intl.NumberFormat("es-BO", { maximumFractionDigits: 2 });
-const validPeriods = [7, 30, 90, 365];
-type SearchParams = Promise<{ branchId?: string; days?: string }>;
+type Movement = {
+  id: number;
+  tipo: string;
+  producto: string;
+  cantidad: number;
+  stockAnterior: number;
+  stockNuevo: number;
+  usuario: string;
+  createdAt: string;
+};
+type Response_ = {
+  error?: string;
+  branches: Array<{ id: number; nombre: string }>;
+  view: string;
+  total: number;
+  pages: number;
+  movements: Movement[];
+};
 
-export default async function InventoryMovementsPage({ searchParams }: { searchParams: SearchParams }) {
-  const access = await requirePermission("reportes_inventario", "VER");
-  if ("error" in access) {
-    if (access.status === 401) redirect("/login");
-    return <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">{access.error}</p>;
-  }
+const typeOptions = [
+  ["COMPRA", "Compra (Ingreso)"],
+  ["INGRESO", "Ingreso"],
+  ["VENTA", "Venta (Salida)"],
+  ["SALIDA", "Salida"],
+  ["AJUSTE", "Ajuste"],
+  ["TRANSFERENCIA", "Transferencia"],
+  ["DESCARTE", "Descarte"],
+  ["DEVOLUCION", "Devolución"],
+] as const;
 
-  const { branchId: rawBranchId, days: rawDays } = await searchParams;
-  const days = validPeriods.includes(Number(rawDays)) ? Number(rawDays) : 30;
-  const branchAccess = await getBranchAccess(access.userId);
-  if (!branchAccess) redirect("/login");
-  const branches = branchAccess.branches.map(({ id, nombre }) => ({ id, nombre }));
-  const requestedBranchId = rawBranchId ? Number(rawBranchId) : branchAccess.selectedBranchId ?? undefined;
-  const branch = branches.find(({ id }) => id === requestedBranchId);
+const green = "bg-[rgba(39,174,96,0.25)]";
+const red = "bg-[rgba(231,76,60,0.25)]";
+const badgeColors: Record<string, string> = {
+  COMPRA: green,
+  INGRESO: green,
+  ENTRADA: green,
+  SALIDA: red,
+  AJUSTE: "bg-[rgba(52,152,219,0.25)]",
+  TRANSFERENCIA: "bg-[rgba(243,156,18,0.25)]",
+  DESCARTE: "bg-[rgba(108,117,125,0.25)]",
+  DEVOLUCION: "bg-[rgba(6,182,212,0.25)]",
+};
 
-  if (!branch) {
-    return (
-      <div className="space-y-6">
-        <PageHeader />
-        <p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-          {branches.length === 0 ? "No tienes sucursales activas asignadas." : "No tienes acceso a la sucursal solicitada."}
-        </p>
-      </div>
-    );
-  }
+// Las ventas se muestran como «FACTURA» (sin color), igual que CHAVIX.
+const typeName = (type: string) => (type === "VENTA" ? "FACTURA" : type === "DEVOLUCION" ? "DEVOLUCIÓN" : type);
+const formatDate = (value: string) => new Date(value).toLocaleDateString("es-BO", { timeZone: "America/La_Paz", day: "2-digit", month: "2-digit", year: "numeric" });
+const emptyFilters = { desde: "", hasta: "", tipo: "", buscar: "" };
 
-  const startDate = new Date();
-  startDate.setDate(startDate.getDate() - days);
-  const where = { sucursalId: branch.id, createdAt: { gte: startDate } };
-  const [summary, movements] = await Promise.all([
-    prisma.movimientoInventario.groupBy({
-      by: ["tipo"],
-      where,
-      _sum: { cantidad: true },
-      _count: { _all: true },
-      orderBy: { tipo: "asc" },
-    }),
-    prisma.movimientoInventario.findMany({
-      where,
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      take: 500,
-      select: {
-        id: true,
-        tipo: true,
-        subtipo: true,
-        motivo: true,
-        cantidad: true,
-        stockAnterior: true,
-        stockPosterior: true,
-        createdAt: true,
-        producto: { select: { nombre: true, codigo: true } },
-      },
-    }),
-  ]);
-  const formatter = new Intl.DateTimeFormat("es-BO", { dateStyle: "short", timeStyle: "short", timeZone: "America/La_Paz" });
-
-  return (
-    <div className="space-y-7">
-      <PageHeader />
-      <form className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4">
-        <label className="min-w-52 flex-1">
-          <span className="mb-1.5 block text-xs font-medium text-slate-600">Sucursal</span>
-          <select name="branchId" defaultValue={String(branch.id)} className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800">
-            {branches.map((item) => <option key={item.id} value={item.id}>{item.nombre}</option>)}
-          </select>
-        </label>
-        <label className="min-w-44">
-          <span className="mb-1.5 block text-xs font-medium text-slate-600">Período</span>
-          <select name="days" defaultValue={String(days)} className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800">
-            {validPeriods.map((period) => <option key={period} value={period}>Últimos {period} días</option>)}
-          </select>
-        </label>
-        <button className="h-10 rounded-xl bg-emerald-700 px-4 text-sm font-semibold text-white hover:bg-emerald-800">Aplicar</button>
-      </form>
-
-      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {summary.map((item) => (
-          <article key={item.tipo} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <p className="text-sm font-medium text-slate-500">{item.tipo}</p>
-            <p className="mt-3 text-2xl font-bold text-slate-950">{item._count._all} movimientos</p>
-            <p className="mt-1 text-xs text-slate-500">{quantity.format(Number(item._sum.cantidad ?? 0))} unidades registradas</p>
-          </article>
-        ))}
-        {summary.length === 0 && (
-          <p className="rounded-2xl border border-slate-200 bg-white p-5 text-sm text-slate-500">No hay movimientos en el período seleccionado.</p>
-        )}
-      </section>
-
-      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
-          <div>
-            <h2 className="font-semibold text-slate-900">Detalle de movimientos</h2>
-            <p className="mt-1 text-xs text-slate-500">{branch.nombre} · últimos {days} días · hasta 500 registros</p>
-          </div>
-          <Activity size={18} className="text-emerald-700" />
-        </div>
-        {movements.length === 0 ? (
-          <p className="px-5 py-10 text-center text-sm text-slate-500">No hay movimientos registrados para este período.</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[900px] text-left text-sm">
-              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
-                <tr>
-                  <th className="px-5 py-3 font-medium">Fecha</th>
-                  <th className="px-5 py-3 font-medium">Producto</th>
-                  <th className="px-5 py-3 font-medium">Tipo / origen</th>
-                  <th className="px-5 py-3 font-medium">Motivo</th>
-                  <th className="px-5 py-3 text-right font-medium">Cantidad</th>
-                  <th className="px-5 py-3 text-right font-medium">Existencia posterior</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {movements.map((movement) => (
-                  <tr key={movement.id}>
-                    <td className="whitespace-nowrap px-5 py-3.5 text-slate-500">{formatter.format(movement.createdAt)}</td>
-                    <td className="px-5 py-3.5">
-                      <span className="block font-medium text-slate-800">{movement.producto.nombre}</span>
-                      <span className="text-xs text-slate-500">{movement.producto.codigo || "Sin código"}</span>
-                    </td>
-                    <td className="px-5 py-3.5 text-slate-700">{movement.subtipo || movement.tipo}</td>
-                    <td className="max-w-[240px] truncate px-5 py-3.5 text-slate-500" title={movement.motivo || ""}>{movement.motivo || "—"}</td>
-                    <td className="px-5 py-3.5 text-right tabular-nums">{quantity.format(Number(movement.cantidad))}</td>
-                    <td className="px-5 py-3.5 text-right tabular-nums">{movement.stockPosterior === null ? "—" : quantity.format(Number(movement.stockPosterior))}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-    </div>
-  );
+async function load(query: Record<string, string>) {
+  const response = await fetch(`/api/analisis/movimientos?${new URLSearchParams(query)}`, { cache: "no-store" });
+  const result = (await response.json()) as Response_;
+  if (!response.ok) throw new Error(result.error || "Error al cargar movimientos");
+  return result;
 }
 
-function PageHeader() {
+export default function InventoryMovementsPage() {
+  const layout = useTouchLayout();
+  const touch = layout !== "desktop";
+  const mobile = layout === "mobile";
+  const [data, setData] = useState<Response_ | null>(null);
+  const [view, setView] = useState("");
+  const [filters, setFilters] = useState(emptyFilters);
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [version, setVersion] = useState(0);
+
+  // La búsqueda se aplica al dejar de escribir, como en CHAVIX.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setFilters((current) => (current.buscar === search ? current : { ...current, buscar: search }));
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
+  useEffect(() => {
+    let active = true;
+    load({ ...filters, ver: view, pagina: String(page) })
+      .then((result) => { if (active) setData(result); })
+      .catch((error: Error) => { if (active) toast(error.message, "error"); });
+    return () => { active = false; };
+  }, [filters, view, page, version]);
+
+  function change(patch: Partial<typeof emptyFilters>) {
+    setPage(1);
+    setFilters({ ...filters, ...patch });
+  }
+
+  async function exportData() {
+    try {
+      const result = await load({ desde: filters.desde, hasta: filters.hasta, ver: view, exportar: "1" });
+      if (!result.movements.length) return toast("No hay datos para exportar.", "warning");
+      const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/La_Paz" }).format(new Date());
+      await exportXlsx(
+        [
+          ["Fecha", "Tipo", "Producto", "Cantidad", "Stock Anterior", "Stock Nuevo", "Usuario"],
+          ...result.movements.map((item) => [formatDate(item.createdAt), typeName(item.tipo), item.producto, item.cantidad, item.stockAnterior, item.stockNuevo, item.usuario]),
+        ],
+        `movimientos_inventario_${today}`,
+        "Movimientos",
+      );
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Error al exportar", "error");
+    }
+  }
+
+  const control = "h-9 rounded-lg border border-slate-200 bg-white px-2 text-sm";
+  const pageButton = "h-8 rounded-lg bg-slate-500 px-3 text-sm font-semibold text-white disabled:opacity-50";
+
   return (
-    <header>
-      <p className="text-sm font-semibold uppercase tracking-[0.16em] text-emerald-700">Análisis</p>
-      <h1 className="mt-2 text-3xl font-semibold tracking-tight text-slate-950">Movimientos de inventario</h1>
-      <p className="mt-2 text-sm text-slate-500">Consulta los ingresos, salidas y ajustes registrados por sucursal.</p>
-    </header>
+    <div className={`space-y-4 ${touch ? "ge-an" : ""}`}>
+      {data && data.branches.length > 0 && (
+        <BranchViewSelect branches={data.branches} value={view || data.view} onChange={(value) => { setPage(1); setView(value); }} />
+      )}
+      <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+        <h1 className="text-3xl font-semibold">Análisis de Movimientos de Inventario</h1>
+        <div className="flex gap-2">
+          <button type="button" onClick={() => setVersion((current) => current + 1)} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-700 px-3 text-sm font-semibold text-white"><RotateCw size={15} /> Actualizar</button>
+          <button type="button" onClick={() => void exportData()} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-500 px-3 text-sm font-semibold text-white"><Download size={15} /> Exportar</button>
+        </div>
+      </header>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <input type="date" value={filters.desde} onChange={(event) => change({ desde: event.target.value })} aria-label="Fecha desde" title="Fecha desde" className={control} />
+        <input type="date" value={filters.hasta} onChange={(event) => change({ hasta: event.target.value })} aria-label="Fecha hasta" title="Fecha hasta" className={control} />
+        <select value={filters.tipo} onChange={(event) => change({ tipo: event.target.value })} aria-label="Tipo" className={control}>
+          <option value="">Todos los tipos</option>
+          {typeOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+        <input value={search} onChange={(event) => { setPage(1); setSearch(event.target.value); }} placeholder="Buscar producto..." aria-label="Buscar producto" className={`${control} min-w-48 flex-1 px-3`} />
+        <button type="button" onClick={() => { setPage(1); setSearch(""); setFilters(emptyFilters); }} className="h-9 rounded-lg bg-slate-500 px-4 text-sm font-semibold text-white">Limpiar</button>
+      </div>
+
+      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        {mobile && (
+          <div className="ge-cards">
+            {data?.movements.map((item) => (
+              <article key={item.id} className="ge-card">
+                <header>
+                  <strong>{item.producto}<small>{formatDate(item.createdAt)} · {item.usuario}</small></strong>
+                  <span className={`inline-block rounded-sm px-2 py-0.5 text-xs font-semibold text-black ${badgeColors[item.tipo] ?? ""}`}>{typeName(item.tipo)}</span>
+                </header>
+                <div className="ge-card-grid ge-grid-3">
+                  <div><span>Cantidad</span><b>{item.cantidad}</b></div>
+                  <div><span>Stock ant.</span><b>{item.stockAnterior}</b></div>
+                  <div><span>Stock nuevo</span><b>{item.stockNuevo}</b></div>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+        <div className={`overflow-x-auto ${touch ? "ge-table-wrap" : ""}`}>
+          <table className="w-full min-w-[900px] text-left text-sm">
+            <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+              <tr>
+                {["Fecha", "Tipo", "Producto", "Cantidad", "Stock Anterior", "Stock Nuevo", "Usuario", "Acciones"].map((title, index) => (
+                  <th key={title} className={`px-4 py-3 font-medium ${index >= 3 && index <= 5 ? "text-center" : ""}`}>{title}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {data?.movements.map((item) => (
+                <tr key={item.id}>
+                  <td className="whitespace-nowrap px-4 py-2.5">{formatDate(item.createdAt)}</td>
+                  <td className="px-4 py-2.5"><span className={`inline-block rounded-sm px-2 py-0.5 text-xs font-semibold text-black ${badgeColors[item.tipo] ?? ""}`}>{typeName(item.tipo)}</span></td>
+                  <td className="px-4 py-2.5 font-semibold text-slate-800">{item.producto}</td>
+                  <td className="px-4 py-2.5 text-center tabular-nums">{item.cantidad}</td>
+                  <td className="px-4 py-2.5 text-center tabular-nums">{item.stockAnterior}</td>
+                  <td className="px-4 py-2.5 text-center tabular-nums">{item.stockNuevo}</td>
+                  <td className="px-4 py-2.5">{item.usuario}</td>
+                  <td className="px-4 py-2.5">
+                    <button type="button" onClick={() => toast(`Movimiento ID: ${item.id}\nTipo: ${typeName(item.tipo)}\nProducto: ${item.producto}\nCantidad: ${item.cantidad}`, "info")} className="text-sky-700 hover:underline">Ver</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {!data ? (
+          <p className="px-5 py-10 text-center text-sm text-slate-500">Cargando...</p>
+        ) : data.movements.length === 0 && (
+          <p className="px-5 py-10 text-center text-sm text-slate-500">No hay registros</p>
+        )}
+      </section>
+
+      <footer className="flex flex-wrap items-center justify-between gap-3 text-sm text-slate-600">
+        <span>Total: <strong>{data?.total ?? 0}</strong> registros</span>
+        <div className="flex items-center gap-2">
+          <button type="button" disabled={page <= 1} onClick={() => setPage(page - 1)} className={pageButton}>Anterior</button>
+          <span className="font-semibold">{page}</span>
+          <button type="button" disabled={page >= (data?.pages ?? 1)} onClick={() => setPage(page + 1)} className={pageButton}>Siguiente</button>
+        </div>
+      </footer>
+    </div>
   );
 }

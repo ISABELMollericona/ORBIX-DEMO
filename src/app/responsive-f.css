@@ -1,0 +1,562 @@
+/*
+ * Vista móvil y tablet — grupo f.
+ * REGLA: todo va dentro de @media (max-width: 1023.98px) and (pointer: coarse) (o sus variantes móvil/tablet de responsive.css) o de @media print. Nada suelto.
+ */
+
+/* ── Finanzas y contabilidad · móvil ── */
+@media (max-width: 767.98px) and (pointer: coarse) {
+  /* Tablas de TableCard (Cobros, Pagos, Caja chica), Flujo de caja y Conciliación → tarjetas. */
+  table.gf-cards,
+  table.gf-cards tbody,
+  table.gf-cards tr,
+  table.gf-cards td {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+
+  table.gf-cards thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  table.gf-cards tbody {
+    padding: 8px;
+  }
+
+  table.gf-cards tr {
+    margin-bottom: 10px;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    background: #fff;
+    padding: 6px 12px;
+    box-shadow: 0 1px 2px rgb(15 23 42 / 6%);
+  }
+
+  table.gf-cards td {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 14px;
+    border: 0;
+    padding: 5px 0;
+    text-align: right;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+
+  table.gf-cards td[data-label]::before {
+    flex: none;
+    max-width: 42%;
+    color: #64748b;
+    font-size: 11px;
+    font-weight: 700;
+    text-align: left;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    content: attr(data-label);
+  }
+
+  table.gf-cards td:not([data-label]) {
+    display: block;
+    text-align: center;
+  }
+
+  table.gf-cards td[data-label=""] {
+    display: none;
+  }
+
+  /* Flujo de caja: la lista crece con la pantalla y no necesita su propio scroll. */
+  div:has(> table.gf-cards) {
+    max-height: none;
+  }
+
+  /* Conciliación bancaria: solo consulta en el teléfono. */
+  .gf-conc-import,
+  .gf-conc-op,
+  .gf-conc-table td:last-child {
+    display: none;
+  }
+
+  .gf-conc-note {
+    border: 1px solid #fde68a;
+    border-radius: 12px;
+    background: #fffbeb;
+    padding: 10px 12px;
+    color: #78350f;
+    font-size: 13px;
+  }
+
+  /* Diálogos de Finanzas: formularios en una columna. */
+  .orbix-modal .grid-cols-2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .orbix-modal > footer > button {
+    flex: 1;
+    min-height: 44px;
+  }
+
+  /* Plan de cuentas: consulta; crear cuentas y mapeo contable en tablet. */
+  .gf-op {
+    display: none;
+  }
+
+  /* Filtros apilados. */
+  .gf-filters:not(.grid) {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .gf-filters > *,
+  .gf-filters > * > * {
+    min-width: 0;
+  }
+
+  .gf-filters > :is(label, div, button) {
+    width: 100%;
+    flex: none;
+  }
+
+  .gf-filters .max-w-\[180px\] {
+    max-width: 40%;
+  }
+
+  /* Libro mayor: pestañas, saldo arriba y tablas con scroll horizontal. */
+  .gf-tabs {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .gf-tabs > button {
+    flex: none;
+    min-height: 44px;
+    white-space: nowrap;
+  }
+
+  .gf-ledger-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .gf-ledger-head > p {
+    min-width: 0;
+  }
+
+  .gf-ledger-head > .gf-saldo {
+    order: -1;
+    margin-left: 0;
+    border-radius: 10px;
+    background: #fff;
+    padding: 8px 12px;
+    text-align: left;
+  }
+
+  .gf-tabs ~ * table {
+    min-width: 620px;
+  }
+
+  /* Asiento contable: cada línea es un bloque de una columna. */
+  table.gf-asiento,
+  table.gf-asiento tbody,
+  table.gf-asiento tr {
+    display: block;
+    width: 100%;
+  }
+
+  table.gf-asiento thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  table.gf-asiento tr {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px 10px;
+    border-bottom: 1px solid #e2e8f0;
+    padding: 10px 12px;
+  }
+
+  table.gf-asiento td {
+    display: block;
+    min-width: 0;
+    padding: 0;
+  }
+
+  table.gf-asiento td:nth-child(1),
+  table.gf-asiento td:nth-child(2),
+  table.gf-asiento td:nth-child(5) {
+    grid-column: 1 / -1;
+  }
+
+  table.gf-asiento td:nth-child(-n + 4)::before {
+    display: block;
+    color: #64748b;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+  }
+
+  table.gf-asiento td:nth-child(1)::before { content: "Cuenta"; }
+  table.gf-asiento td:nth-child(2)::before { content: "Detalle"; }
+  table.gf-asiento td:nth-child(3)::before { content: "Debe"; }
+  table.gf-asiento td:nth-child(4)::before { content: "Haber"; }
+
+  /* Reportes avanzados: una columna, modal de exportación como hoja. */
+  .gf-report-grid,
+  .gf-filters.grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Inicio y paneles: letra mínima de 12px y accesos de 56px. */
+  .dashboard-metric-card .text-\[10px\] {
+    font-size: 12px;
+  }
+
+  .dashboard-shortcut {
+    min-height: 56px;
+  }
+}
+
+/* ── Finanzas y contabilidad · tablet ── */
+@media (min-width: 768px) and (max-width: 1023.98px) and (pointer: coarse) {
+  /* Tablas completas con scroll horizontal. */
+  table.gf-cards {
+    min-width: 760px;
+  }
+
+  .gf-tabs ~ * table,
+  table.gf-asiento {
+    min-width: 640px;
+  }
+
+  .gf-report-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .gf-filters.grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .gf-filters > :is(label, div, button) {
+    min-width: 0;
+  }
+
+  .dashboard-metric-card .text-\[10px\] {
+    font-size: 12px;
+  }
+
+  .dashboard-shortcut {
+    min-height: 56px;
+  }
+}
+
+/* ── Finanzas y contabilidad · desplazamiento (solo <main> se mueve) ── */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  /* Listas sin scroll propio: no atrapan el dedo. El horizontal se conserva. */
+  div:has(> table.gf-cards),
+  div.gf-full-list {
+    max-height: none;
+  }
+
+  /* Libro diario: lista corta para que se vea que el asiento está debajo. */
+  div.gf-entries {
+    max-height: 45dvh;
+  }
+}
+
+@media (max-width: 767.98px) and (pointer: coarse) {
+  /* En las tarjetas no van los bordes de celda de la tabla. */
+  main table.gf-cards:not(#_) td,
+  main table.gf-asiento:not(#_) td {
+    border: 0;
+  }
+}
+
+/* ── Finanzas y contabilidad · filtros y botones a todo el ancho ── */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  /* Cada fila se reparte el ancho completo: sin huecos a la derecha. */
+  .gf-fill {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .gf-fill > * {
+    min-width: 0;
+    max-width: none;
+    width: auto;
+    flex: 1 1 150px;
+    justify-content: center;
+  }
+
+  .gf-fill > div:empty {
+    display: none;
+  }
+}
+
+@media (max-width: 767.98px) and (pointer: coarse) {
+  /* Dos por fila; el que queda solo ocupa toda la fila. */
+  .gf-fill > * {
+    flex-basis: calc(50% - 8px);
+  }
+
+  .gf-search > select {
+    flex: 1 0 100%;
+    min-width: 0;
+  }
+
+  .gf-search > input {
+    width: auto;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .gf-header > :not(div) {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .gf-pair {
+    flex-direction: column;
+    gap: 0;
+  }
+
+  .gf-filters .gf-pair > select {
+    max-width: none;
+  }
+
+  .gf-reload {
+    justify-content: center;
+  }
+
+  .gf-reload::after {
+    content: "Recargar";
+  }
+
+  /* Pestañas del libro mayor repartidas, sin texto cortado. */
+  .gf-tabs > button {
+    flex: 1 1 0%;
+    justify-content: center;
+    white-space: normal;
+  }
+
+  .gf-tabs svg {
+    flex: none;
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1023.98px) and (pointer: coarse) {
+  .gf-filters:not(.grid) > :is(label, button) {
+    flex: 1 1 150px;
+    justify-content: center;
+  }
+}
+
+/* Tablet: las tablas entran en el ancho; solo se desplazan si el contenido no cabe. */
+@media (min-width: 768px) and (max-width: 1023.98px) and (pointer: coarse) {
+  table.gf-cards {
+    min-width: 100%;
+  }
+
+  main table.gf-cards:not(#_) :is(th, td) {
+    padding-right: 5px;
+    padding-left: 5px;
+  }
+}
+
+/* ── 13-dic · celular: tablas de contabilidad como tarjetas de dos columnas ── */
+@media (max-width: 767.98px) and (pointer: coarse) {
+  main table.gf-cards.gf-compact {
+    min-width: 0;
+  }
+
+  main table.gf-cards.gf-compact tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 10px;
+    width: auto;
+  }
+
+  main table.gf-cards.gf-compact td:not(#_) {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: flex-start;
+    gap: 0;
+    width: auto;
+    text-align: left;
+    white-space: normal;
+  }
+
+  main table.gf-cards.gf-compact td[data-label]::before {
+    max-width: none;
+  }
+
+  main table.gf-cards.gf-compact td:empty:not(#_) {
+    display: none;
+  }
+
+  /* Nombre de cuenta y glosa ocupan la fila entera. */
+  main table.gf-cards.gf-compact td:is([data-label="Nombre de cuenta"], [data-label="Cuenta"], [data-label="Glosa"], [colspan]) {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 767.98px) and (pointer: coarse) {
+  /* Fondo parejo dentro de la tarjeta (sin el cebreado de la tabla). */
+  main table.gf-cards:not(#_) tbody tr td {
+    background: transparent;
+  }
+
+  /* Plan de cuentas: nombre arriba y los demás datos de tres en tres. */
+  main table.gf-cards.gf-compact.gf-accounts tr:has(> td + td) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  main table.gf-accounts td[data-label="Nombre de cuenta"] {
+    order: -1;
+    font-weight: 700;
+  }
+}
+
+@media (max-width: 767.98px) and (pointer: coarse) {
+  /* La fila de totales ya dice «Totales:»: sin el título de columna encima. */
+  main table.gf-compact tr.font-bold td:is([data-label="Tipo"], [data-label="Glosa"])::before {
+    content: none;
+  }
+}
+
+/* ── 13-dic · segunda pasada: ventanas y formularios ── */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  /* La «X» de las ventanas con 44px, sin agrandar la cabecera. */
+  .orbix-modal.gf-dialog > header > button,
+  .orbix-modal.gf-map > button {
+    display: grid;
+    min-width: 44px;
+    min-height: 44px;
+    place-items: center;
+  }
+
+  .orbix-modal.gf-dialog > header > button {
+    margin: -10px -12px -10px 0;
+  }
+
+  .orbix-modal.gf-map > button {
+    top: 4px;
+    right: 4px;
+  }
+
+  .orbix-modal.gf-map h2 {
+    padding-right: 36px;
+  }
+
+  /* Quitar línea del asiento. */
+  main table.gf-asiento button {
+    min-width: 44px;
+  }
+}
+
+@media (max-width: 767.98px) and (pointer: coarse) {
+  /* En una sola columna, «ocupar dos» no debe crear una columna extra. */
+  .orbix-modal.gf-dialog .col-span-2 {
+    grid-column: 1 / -1;
+  }
+
+  /* Nuevo pago: cada método en su bloque (nombre, referencia, Bs y $us). */
+  table.gf-paymethods,
+  table.gf-paymethods tbody,
+  table.gf-paymethods tfoot {
+    display: block;
+    width: 100%;
+  }
+
+  table.gf-paymethods thead {
+    display: none;
+  }
+
+  table.gf-paymethods tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 10px;
+    border-top: 1px solid #e2e8f0;
+    padding: 10px 0;
+  }
+
+  table.gf-paymethods tbody td {
+    display: block;
+    width: auto;
+    min-width: 0;
+    padding: 0;
+  }
+
+  table.gf-paymethods tbody td:nth-child(-n + 2) {
+    grid-column: 1 / -1;
+  }
+
+  table.gf-paymethods tbody td:nth-child(n + 2)::before {
+    display: block;
+    color: #64748b;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+  }
+
+  table.gf-paymethods tbody td:nth-child(2)::before { content: "Referencia"; }
+  table.gf-paymethods tbody td:nth-child(3)::before { content: "Importe Bs"; }
+  table.gf-paymethods tbody td:nth-child(4)::before { content: "Importe $us"; }
+
+  table.gf-paymethods tfoot tr {
+    display: flex;
+    justify-content: flex-end;
+    gap: 12px;
+  }
+
+  table.gf-paymethods tfoot td:first-child {
+    margin-right: auto;
+  }
+}
+
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  /* Botones de solo icono (acciones de fila y «Opciones»): 44px de ancho. */
+  main table.gf-cards td button,
+  main .gf-search > button {
+    min-width: 44px;
+    justify-content: center;
+  }
+
+  /* La ventana nunca supera lo visible, aun con las barras del navegador. */
+  .orbix-modal.gf-dialog {
+    max-height: calc(100dvh - 24px);
+  }
+}
+
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  /* Libro diario: el buscador de la lista no flota encima del asiento que se está llenando. */
+  main input.orbix-float-search[aria-label="Buscar asiento"] {
+    position: static;
+    width: 100%;
+    box-shadow: none;
+  }
+}
+
+@media (max-width: 359.98px) and (pointer: coarse) {
+  /* Teléfonos de 320px: de dos en dos, para no partir «Naturaleza / Deudora». */
+  main table.gf-cards.gf-compact.gf-accounts tr:has(> td + td) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Plan de cuentas en tablet y celular acostado: el buscador va en su propia fila (quedaba aplastado a 30px). */
+@media (min-width: 768px) and (max-width: 1023.98px) and (pointer: coarse) {
+  .gf-filters > div:has(> .gf-pair) {
+    flex: 1 0 100%;
+  }
+}

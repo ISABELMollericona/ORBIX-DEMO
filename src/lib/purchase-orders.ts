@@ -31,7 +31,7 @@ export function isPedidoItemArray(value: unknown): value is PedidoItemInput[] {
       "unitCost" in item &&
       typeof item.unitCost === "number" &&
       Number.isFinite(item.unitCost) &&
-      item.unitCost > 0 &&
+      item.unitCost >= 0 &&
       item.unitCost <= 1_000_000 &&
       Math.round(item.unitCost * 100) / 100 === item.unitCost &&
       (!("expiryDate" in item) ||

@@ -30,7 +30,7 @@ export async function GET() {
   if (!user) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
 
   const suppliers = await prisma.proveedor.findMany({
-    orderBy: [{ estado: "asc" }, { nombreFiscal: "asc" }],
+    orderBy: { nombreFiscal: "asc" },
     take: 500,
     select: {
       id: true,
@@ -72,7 +72,7 @@ export async function POST(request: Request) {
     body.nombreFiscal.trim().length < 2 ||
     body.nombreFiscal.trim().length > 200
   ) {
-    return NextResponse.json({ error: "El documento o la razón social no son válidos." }, { status: 400 });
+    return NextResponse.json({ error: "Documento inválido" }, { status: 400 });
   }
 
   const optionalText = (key: string, limit: number) => {
@@ -168,7 +168,7 @@ export async function PATCH(request: Request) {
     typeof body.numeroDocumento !== "string" ||
     !isValidDocument(body.tipoDocumento, body.numeroDocumento.trim())
   ) {
-    return NextResponse.json({ error: "El documento o la razón social no son válidos." }, { status: 400 });
+    return NextResponse.json({ error: "Documento inválido" }, { status: 400 });
   }
   const optionalText = (key: string, limit: number) => {
     const value = key in body ? body[key as keyof typeof body] : undefined;

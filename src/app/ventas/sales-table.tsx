@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { Columns3 } from "lucide-react";
+import { loadColumnWidths, saveColumnWidths } from "@/lib/column-resize";
 
 export type SalesTableColumn<Row> = {
   id: string;
@@ -97,6 +98,7 @@ export function SalesTable<Row>({
   const [columnMenuOpen, setColumnMenuOpen] = useState(false);
   const [selectedRowKey, setSelectedRowKey] = useState<string | number | null>(null);
   const resizeRef = useRef<{ id: string; startX: number; startWidth: number } | null>(null);
+  const widthsChanged = useRef(false);
   const columnsKey = JSON.stringify(columns.map(({ id, width }) => ({ id, width })));
   const settingsColumns = useMemo(
     () => JSON.parse(columnsKey) as { id: string; width: number }[],
@@ -112,6 +114,10 @@ export function SalesTable<Row>({
     const frame = requestAnimationFrame(() => {
       setSettings(readSettings(storageKey, settingsColumns));
       setSettingsLoaded(true);
+      // Los anchos del servidor mandan, como en CHAVIX (solo el catálogo se guarda allí).
+      void loadColumnWidths(storageKey).then((widths) => {
+        if (widths) setSettings((current) => ({ ...current, widths: { ...current.widths, ...widths } }));
+      });
     });
     return () => cancelAnimationFrame(frame);
   }, [storageKey, settingsColumns]);
@@ -124,6 +130,13 @@ export function SalesTable<Row>({
       // Preferences remain active for this view even if browser storage is unavailable.
     }
   }, [settings, settingsLoaded, storageKey]);
+
+  useEffect(() => {
+    // Solo se envía cuando el usuario cambió un ancho (no al cargar la pantalla).
+    if (!widthsChanged.current) return;
+    const timer = window.setTimeout(() => void saveColumnWidths(storageKey, settings.widths), 600);
+    return () => window.clearTimeout(timer);
+  }, [settings.widths, storageKey]);
 
   function resizeColumn(event: PointerEvent<HTMLSpanElement>, id: string) {
     event.preventDefault();
@@ -140,6 +153,7 @@ export function SalesTable<Row>({
     const active = resizeRef.current;
     if (!active) return;
     const width = Math.max(48, Math.min(800, active.startWidth + event.clientX - active.startX));
+    widthsChanged.current = true;
     setSettings((current) => ({ ...current, widths: { ...current.widths, [active.id]: width } }));
   }
 
@@ -261,6 +275,7 @@ export function SalesTable<Row>({
                       if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
                       event.preventDefault();
                       const change = event.key === "ArrowRight" ? 16 : -16;
+                      widthsChanged.current = true;
                       setSettings((current) => ({
                         ...current,
                         widths: {

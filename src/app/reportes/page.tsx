@@ -1,439 +1,492 @@
 "use client";
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { BarChart3, Box, ChevronDown, FileText, ShoppingBag, Truck, Users, X } from "lucide-react";
+import { printPage } from "@/lib/desktop";
+import { useEffect, useState, type ReactNode } from "react";
+import { useTouchLayout } from "@/lib/use-touch-layout";
+import { stackLabels } from "@/app/reportes/stack-labels";
+import { Banknote, ChevronDown, FileText, LineChart, List, ReceiptText, Trophy, X } from "lucide-react";
 
-type Branch = { id: number; nombre: string };
-type SalesDetail = {
+const reports = [
+  { id: "registro-siat", label: "Registro de ventas (SIAT)", icon: ReceiptText },
+  { id: "informe-general", label: "Informe de ventas", icon: LineChart },
+  { id: "informe-detalle", label: "Informe de ventas al detalle", icon: List },
+  { id: "record-ventas", label: "Récord de ventas", icon: Trophy },
+  { id: "arqueo-cierre", label: "arqueo/cierre de caja", icon: Banknote },
+  { id: "nota-debito-credito", label: "Nota débito/crédito", icon: FileText },
+] as const;
+type ReportId = (typeof reports)[number]["id"];
+
+type Line = {
   id: number;
   codigo: string | null;
   nombre: string;
   presentacion: string | null;
-  marca: string;
+  marca: string | null;
   cantidad: number;
-  precioUnitario: number;
+  precio: number;
   totalVenta: number;
   descuentoPorcentaje: number;
   descuentoMonto: number;
   total: number;
 };
-type ReportData = {
-  branches: Branch[];
-  sales: {
-    count: number;
-    total: number;
-    invoices: Array<{
-      id: number;
-      numeroFactura: string | null;
-      fecha: string;
-      nombreCliente: string | null;
-      nitCi: string | null;
-      metodoPago: string;
-      estado: string;
-      montoTotal: number;
-      responsable: string;
-      detalles: SalesDetail[];
-    }>;
-  };
-  purchases: { count: number; total: number; paid: number; balance: number; records: Array<{ id: number; nroFactura: string | null; createdAt: string; razonSocial: string | null; estado: string; totalPagar: number; totalPagado: number; totalSaldo: number }> };
-  inventory: { products: number; units: number; costValue: number; lowStock: number; outOfStock: number; rows: Array<{ id: number; nombre: string; codigo: string | null; units: number; minimum: number; costValue: number; state: string }> };
-  receivables: { count: number; debt: number; paid: number; balance: number; rows: Array<{ id: number; invoice: string; customer: string; date: string; debt: number; paid: number; balance: number; dueDate: string | null; status: string }> };
-  payables: { count: number; debt: number; paid: number; balance: number; rows: Array<{ id: number; purchase: string; supplier: string; date: string; debt: number; paid: number; balance: number; dueDate: string | null; status: string }> };
+type Invoice = {
+  id: number;
+  numeroFactura: string;
+  fecha: string;
+  estado: string;
+  nit: string | null;
+  nombre: string | null;
+  total: number;
+  descuento: number;
+  responsable: string;
+  detalles: Line[];
 };
+type CashRow = {
+  id: number;
+  usuario: string;
+  fechaApertura: string;
+  fechaCierre: string | null;
+  descuento: number;
+  ventaContado: number;
+  ingresos: number;
+  declarado: number;
+  diferencia: number;
+  observacion: string | null;
+};
+type NoteRow = {
+  id: number;
+  tipo: string;
+  nroNota: string | null;
+  nit: string | null;
+  nombre: string | null;
+  fechaNota: string | null;
+  total: number;
+  fechaFactura: string | null;
+  facturaNo: string | null;
+  totalOriginal: number;
+  estado: string;
+};
+type ReportData = {
+  informe: ReportId;
+  branches: { id: number; nombre: string }[];
+  rows?: unknown[];
+  utilidadPorcentaje?: number;
+  products?: { nombre: string; cantidad: number; monto: number }[];
+  customers?: { nombre: string; nit: string; compras: number; monto: number }[];
+  days?: { fecha: string; facturas: number; monto: number }[];
+};
+type Filters = { from: string; to: string; search: string; branch: string; estado: string; periodo: string };
 
-const money = new Intl.NumberFormat("es-BO", { style: "currency", currency: "BOB" });
-const quantity = new Intl.NumberFormat("es-BO", { maximumFractionDigits: 2 });
-const moduleOptions = [
-  { id: "ventas", label: "Ventas", icon: BarChart3 },
-  { id: "compras", label: "Compras", icon: ShoppingBag },
-  { id: "inventario", label: "Inventario", icon: Box },
-  { id: "cuentas-cobrar", label: "Cuentas por cobrar", icon: Users },
-  { id: "cuentas-pagar", label: "Cuentas por pagar", icon: Truck },
-] as const;
+const day = (value: string | null) => (value ? new Date(value).toLocaleDateString("es-BO", { timeZone: "America/La_Paz" }) : "-");
+const hour = (value: string | null) => (value ? new Date(value).toLocaleTimeString("es-BO", { hour: "2-digit", minute: "2-digit", timeZone: "America/La_Paz" }) : "");
+const sum = <T,>(rows: T[], value: (row: T) => number) => rows.reduce((total, row) => total + value(row), 0).toFixed(2);
 
-function getBoliviaDateValue(daysAgo = 0) {
-  const parts = new Intl.DateTimeFormat("en", {
-    timeZone: "America/La_Paz",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(new Date());
-  const value = (type: string) => parts.find((part) => part.type === type)?.value ?? "0";
-  const date = new Date(Date.UTC(Number(value("year")), Number(value("month")) - 1, Number(value("day"))));
-  date.setUTCDate(date.getUTCDate() - daysAgo);
-  return date.toISOString().slice(0, 10);
+function boliviaDate(daysAgo = 0) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/La_Paz" }).format(new Date(Date.now() - daysAgo * 86_400_000));
 }
 
-export default function ReportsCenterPage() {
-  const [data, setData] = useState<ReportData | null>(null);
-  const [active, setActive] = useState("ventas");
-  const [openTabs, setOpenTabs] = useState(["ventas"]);
-  const [activeSalesReport, setActiveSalesReport] = useState<"general" | "detallado" | null>("detallado");
-  const [openSalesReports, setOpenSalesReports] = useState<Array<"general" | "detallado">>(["general", "detallado"]);
-  const [branch, setBranch] = useState("");
-  const [from, setFrom] = useState(() => getBoliviaDateValue(90));
-  const [to, setTo] = useState(() => getBoliviaDateValue());
-  const [search, setSearch] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [menuOpen, setMenuOpen] = useState(false);
+function periodRange(periodo: string): { from: string; to: string } | null {
+  const today = boliviaDate();
+  if (periodo === "hoy") return { from: today, to: today };
+  if (periodo === "semana") return { from: boliviaDate((new Date(`${today}T12:00:00Z`).getUTCDay() + 6) % 7), to: today };
+  if (periodo === "mes") return { from: `${today.slice(0, 8)}01`, to: today };
+  return null;
+}
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    const params = new URLSearchParams();
-    if (branch) params.set("branch", branch);
-    if (from) params.set("from", from);
-    if (to) params.set("to", to);
-    if (search) params.set("search", search);
-    try {
-      const response = await fetch(`/api/reportes?${params.toString()}`, { cache: "no-store" });
-      const result = await response.json() as ReportData & { error?: string };
-      if (!response.ok) throw new Error(result.error || "No se pudo cargar el informe.");
-      setData(result);
-    } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : "No se pudo cargar el informe.");
-    } finally {
-      setLoading(false);
-    }
-  }, [branch, from, to, search]);
+export default function SalesReportsPage() {
+  const [openTabs, setOpenTabs] = useState<ReportId[]>([]);
+  const [active, setActive] = useState<ReportId | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [filters, setFilters] = useState<Filters>(() => ({ from: boliviaDate(90), to: boliviaDate(), search: "", branch: "", estado: "", periodo: "personalizado" }));
+  const [data, setData] = useState<ReportData | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [printing, setPrinting] = useState<CashRow | null>(null);
+  const touch = useTouchLayout() !== "desktop";
 
   useEffect(() => {
-    const timeout = window.setTimeout(() => { void load(); }, 0);
+    if (!active) return;
+    let current = true;
+    const timeout = window.setTimeout(() => {
+      setLoading(true);
+      setError("");
+      const query = new URLSearchParams({ informe: active, from: filters.from, to: filters.to, search: filters.search, branch: filters.branch, estado: filters.estado });
+      void fetch(`/api/reportes/ventas?${query}`, { cache: "no-store" })
+        .then(async (response) => {
+          const result = await response.json() as ReportData & { error?: string };
+          if (!response.ok) throw new Error(result.error || "No se pudo cargar el informe.");
+          if (current) setData({ ...result, informe: active });
+        })
+        .catch((loadError: unknown) => {
+          if (current) setError(loadError instanceof Error ? loadError.message : "No se pudo cargar el informe.");
+        })
+        .finally(() => { if (current) setLoading(false); });
+    }, 250);
+    return () => { current = false; window.clearTimeout(timeout); };
+  }, [active, filters]);
+
+  useEffect(() => {
+    if (!printing) return;
+    let timeout = 0;
+    void printPage().then(() => { timeout = window.setTimeout(() => setPrinting(null), 500); });
     return () => window.clearTimeout(timeout);
-  }, [load]);
+  }, [printing]);
 
-  function openTab(id: string) {
+  function openTab(id: ReportId) {
+    setOpenTabs((current) => (current.includes(id) ? current : [...current, id]));
     setActive(id);
-    setOpenTabs((current) => current.includes(id) ? current : [...current, id]);
-    if (id === "ventas") {
-      setOpenSalesReports((current) => current.length ? current : ["general", "detallado"]);
-      setActiveSalesReport((current) => current ?? "detallado");
-    }
     setMenuOpen(false);
+    setNotice("");
   }
 
-  function closeSalesReport(id: "general" | "detallado") {
-    const remaining = openSalesReports.filter((report) => report !== id);
-    setOpenSalesReports(remaining);
-    if (activeSalesReport === id) setActiveSalesReport(remaining[0] ?? null);
+  function closeTab(id: ReportId) {
+    const remaining = openTabs.filter((tab) => tab !== id);
+    setOpenTabs(remaining);
+    if (active === id) setActive(remaining[remaining.length - 1] ?? null);
   }
+
+  function update(changes: Partial<Filters>) {
+    setFilters((current) => ({ ...current, ...changes }));
+  }
+
+  const ready = data !== null && data.informe === active;
 
   function exportCsv() {
-    if (!data) return;
-    let headers: string[] = [];
-    let rows: Array<Array<string | number>> = [];
-    if (active === "ventas") {
-      if (activeSalesReport === "detallado") {
-        headers = ["ID", "Fecha factura", "NIT", "Código", "Nombre comercial", "Presentación", "Marca", "Cantidad", "Precio venta", "Total venta", "Descuento %", "Descuento monto", "Total", "Responsable ventas"];
-        rows = data.sales.invoices.flatMap((invoice) => invoice.detalles.map((detail) => [
-          invoice.id,
-          invoice.fecha.slice(0, 10),
-          invoice.nitCi ?? "",
-          detail.codigo ?? "",
-          detail.nombre,
-          detail.presentacion ?? "",
-          detail.marca,
-          detail.cantidad,
-          detail.precioUnitario,
-          detail.totalVenta,
-          detail.descuentoPorcentaje,
-          detail.descuentoMonto,
-          detail.total,
-          invoice.responsable,
-        ]));
-      } else {
-        headers = ["Factura", "Fecha", "Cliente", "NIT", "Método", "Estado", "Total", "Responsable"];
-        rows = data.sales.invoices.map((row) => [
-          row.numeroFactura ?? String(row.id),
-          row.fecha.slice(0, 10),
-          row.nombreCliente ?? "Cliente general",
-          row.nitCi ?? "",
-          row.metodoPago,
-          row.estado,
-          row.montoTotal,
-          row.responsable,
-        ]);
-      }
-    } else if (active === "compras") {
-      headers = ["Compra", "Fecha", "Proveedor", "Estado", "Total", "Pagado", "Saldo"];
-      rows = data.purchases.records.map((row) => [row.nroFactura ?? String(row.id), row.createdAt.slice(0, 10), row.razonSocial ?? "Proveedor no disponible", row.estado, row.totalPagar, row.totalPagado, row.totalSaldo]);
-    } else if (active === "inventario") {
-      headers = ["Producto", "Código", "Existencia", "Mínimo", "Valor costo", "Estado"];
-      rows = data.inventory.rows.map((row) => [row.nombre, row.codigo ?? "", row.units, row.minimum, row.costValue, row.state]);
-    } else if (active === "cuentas-cobrar") {
-      headers = ["Factura", "Cliente", "Fecha", "Deuda", "Pagado", "Saldo", "Estado"];
-      rows = data.receivables.rows.map((row) => [row.invoice, row.customer, row.date.slice(0, 10), row.debt, row.paid, row.balance, row.status]);
-    } else {
-      headers = ["Compra", "Proveedor", "Fecha", "Deuda", "Pagado", "Saldo", "Estado"];
-      rows = data.payables.rows.map((row) => [row.purchase, row.supplier, row.date.slice(0, 10), row.debt, row.paid, row.balance, row.status]);
-    }
-    const escape = (value: string | number) => `"${String(value).replaceAll('"', '""')}"`;
-    const csv = "\uFEFF" + [headers, ...rows].map((row) => row.map(escape).join(",")).join("\n");
-    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const table = document.querySelectorAll<HTMLTableElement>("#sales-report table");
+    if (!table.length || !active) return;
+    const csv = [...table]
+      .map((item) => [...item.rows].map((row) => [...row.cells].map((cell) => `"${cell.innerText.replace(/\s+/g, " ").replace(/"/g, '""')}"`).join(",")).join("\r\n"))
+      .join("\r\n\r\n");
+    const url = URL.createObjectURL(new Blob(["﻿", csv], { type: "text/csv;charset=utf-8" }));
     const link = document.createElement("a");
     link.href = url;
-    link.download = active === "ventas"
-      ? `orbix-ventas-${activeSalesReport ?? "informe"}.csv`
-      : `orbix-${active}.csv`;
+    link.download = `orbix-${active}.csv`;
     link.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
+  const input = "h-8 rounded border border-slate-300 bg-white px-2 text-sm";
+
   return (
-    <div className="flex min-h-[calc(100vh-180px)] flex-col overflow-hidden rounded-lg border border-slate-300 bg-white shadow-sm">
-      <header className="flex items-center gap-2 bg-[var(--orbix-brand)] px-4 py-2.5 text-white">
-        <FileText size={18} />
-        <h1 className="text-sm font-semibold uppercase">{active === "ventas" ? "Reporte de ventas" : "Informes y reportes"}</h1>
-      </header>
-      <div className="flex items-end border-b border-slate-300 bg-slate-100 px-2 pt-1">
-        <div className="relative">
-          <button type="button" onClick={() => setMenuOpen((value) => !value)} className="flex h-9 items-center gap-2 rounded-t-md border border-b-0 border-slate-300 bg-white px-3 text-sm font-medium text-slate-700">
-            {moduleOptions.find((option) => option.id === active)?.label ?? "Reportes"} <ChevronDown size={14} />
-          </button>
-          {menuOpen && (
-            <div className="absolute left-0 top-full z-20 min-w-56 rounded-b-md border border-slate-300 bg-white py-1 shadow-lg">
-              {moduleOptions.map(({ id, label, icon: Icon }) => (
-                <button key={id} type="button" onClick={() => openTab(id)} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50">
-                  <Icon size={15} /> {label}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-        <div className="ml-1 flex max-w-full overflow-x-auto">
-          {active === "ventas"
-            ? openSalesReports.map((report) => (
-                <div key={report} className={`flex h-9 shrink-0 items-center border border-b-0 ${activeSalesReport === report ? "border-slate-300 bg-white" : "border-transparent bg-slate-100"}`}>
-                  <button
-                    type="button"
-                    aria-current={activeSalesReport === report ? "page" : undefined}
-                    onClick={() => setActiveSalesReport(report)}
-                    className={`h-full whitespace-nowrap px-3 text-[11px] font-semibold uppercase ${activeSalesReport === report ? "text-slate-900" : "text-slate-500 hover:text-slate-800"}`}
-                  >
-                    Informe {report}
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`Cerrar informe ${report}`}
-                    onClick={() => closeSalesReport(report)}
-                    className="mr-1 rounded p-0.5 text-rose-600 hover:bg-rose-50"
-                  >
-                    <X size={12} />
-                  </button>
-                </div>
-              ))
-            : openTabs.map((tab) => {
-                const option = moduleOptions.find((item) => item.id === tab);
-                return (
-                  <button key={tab} type="button" onClick={() => setActive(tab)} className={`h-9 whitespace-nowrap border border-b-0 px-3 text-xs font-medium ${active === tab ? "border-slate-300 bg-white text-slate-900" : "border-transparent bg-slate-100 text-slate-500"}`}>
-                    {option?.label}
-                  </button>
-                );
-              })}
-        </div>
-      </div>
-
-      <div className="flex flex-wrap items-end gap-3 border-b border-slate-200 bg-white px-3 py-2.5">
-        <Filter label="Sucursal">
-          <select value={branch} onChange={(event) => setBranch(event.target.value)} className="h-8 min-w-44 rounded border border-slate-300 px-2 text-sm">
-            <option value="">Todas las sucursales</option>
-            {data?.branches.map((item) => <option key={item.id} value={item.id}>{item.nombre}</option>)}
-          </select>
-        </Filter>
-        <Filter label="Fecha inicial"><input type="date" value={from} onChange={(event) => setFrom(event.target.value)} className="h-8 rounded border border-slate-300 px-2 text-sm" /></Filter>
-        <Filter label="Fecha final"><input type="date" value={to} onChange={(event) => setTo(event.target.value)} className="h-8 rounded border border-slate-300 px-2 text-sm" /></Filter>
-        <Filter label="Buscar">
-          <div className="flex gap-1">
-            <input value={search} onChange={(event) => setSearch(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void load(); }} placeholder={active === "ventas" ? "Factura/Cliente..." : "Producto, factura, cliente..."} className="h-8 w-52 rounded border border-slate-300 px-2 text-sm" />
-            <button type="button" onClick={() => void load()} className="h-8 rounded bg-slate-700 px-3 text-xs font-semibold text-white">Buscar</button>
+    <>
+      <style jsx global>{`
+        @media print {
+          body * { visibility: hidden !important; }
+          .cash-print, .cash-print * { visibility: visible !important; }
+          .cash-print { display: block !important; position: fixed !important; inset: 0 !important; padding: 24px !important; }
+        }
+      `}</style>
+      <div className="flex min-h-[calc(100vh-180px)] flex-col overflow-hidden rounded-lg border border-slate-300 bg-white shadow-sm ga-root ga-report-root">
+        <header className="flex items-center gap-2 bg-[var(--orbix-brand)] px-4 py-2.5 text-white">
+          <FileText size={18} />
+          <h1 className="text-sm font-semibold">Reporte de ventas</h1>
+        </header>
+        {touch && (
+          <div className="ga-report-picker">
+            <label>
+              Tipo de informe
+              <select aria-label="Tipo de informe" value={active ?? ""} onChange={(event) => { if (event.target.value) openTab(event.target.value as ReportId); }}>
+                <option value="">Selecciona un informe…</option>
+                {reports.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+              </select>
+            </label>
           </div>
-        </Filter>
-        <button type="button" onClick={exportCsv} disabled={!data || (active === "ventas" && !activeSalesReport)} className="ml-auto h-8 rounded border border-slate-300 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Exportar CSV</button>
-      </div>
-
-      <main className="min-h-0 flex-1 overflow-auto bg-slate-50 p-3">
-        {error && <p role="alert" className="mb-3 rounded border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</p>}
-        {loading ? (
-          <p className="rounded border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">Calculando informe…</p>
-        ) : data && (
-          <>
-            {active === "ventas" && activeSalesReport && <SalesReport data={data.sales} view={activeSalesReport} />}
-            {active === "ventas" && !activeSalesReport && (
-              <p className="rounded border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
-                Selecciona “Ventas” en el menú para volver a abrir sus informes.
-              </p>
+        )}
+        <div className="flex items-end border-b border-slate-300 bg-slate-100 px-2 pt-1 ga-tabs-row">
+          <div className="relative">
+            <button type="button" aria-expanded={menuOpen} onClick={() => setMenuOpen((value) => !value)} className="flex h-9 items-center gap-2 rounded-t-md border border-b-0 border-slate-300 bg-white px-3 text-sm font-medium text-slate-700">
+              <ChevronDown size={14} /> Ventas
+            </button>
+            {menuOpen && (
+              <div role="menu" className="absolute left-0 top-full z-20 min-w-60 rounded-b-md border border-slate-300 bg-white py-1 shadow-lg">
+                {reports.map(({ id, label, icon: Icon }) => (
+                  <button key={id} type="button" role="menuitem" onClick={() => openTab(id)} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50">
+                    <Icon size={15} /> {label}
+                  </button>
+                ))}
+              </div>
             )}
-            {active === "compras" && <PurchasesReport data={data.purchases} />}
-            {active === "inventario" && <InventoryReport data={data.inventory} />}
-            {active === "cuentas-cobrar" && <ReceivablesReport data={data.receivables} />}
-            {active === "cuentas-pagar" && <PayablesReport data={data.payables} />}
+          </div>
+          <div className="ml-1 flex min-w-0 flex-1 overflow-x-auto">
+            {openTabs.map((id) => {
+              const label = reports.find((report) => report.id === id)!.label;
+              return (
+                <div key={id} className={`flex h-9 shrink-0 items-center border border-b-0 ${active === id ? "border-slate-300 bg-white" : "border-transparent"}`}>
+                  <button type="button" aria-current={active === id ? "page" : undefined} onClick={() => { setActive(id); setNotice(""); }} className={`h-full whitespace-nowrap px-3 text-[11px] font-semibold uppercase ${active === id ? "text-slate-900" : "text-slate-500"}`}>{label}</button>
+                  <button type="button" aria-label={`Cerrar ${label}`} onClick={() => closeTab(id)} className="mr-1 rounded p-0.5 text-rose-600 hover:bg-rose-50"><X size={12} /></button>
+                </div>
+              );
+            })}
+          </div>
+          <button type="button" title="Abrir todas las pestañas" aria-label="Abrir todas las pestañas" onClick={() => { setOpenTabs(reports.map((report) => report.id)); setActive((current) => current ?? reports[0].id); }} className="mb-1 grid size-7 shrink-0 place-items-center rounded text-slate-600 hover:bg-white">
+            <ChevronDown size={14} />
+          </button>
+        </div>
+
+        {active === null ? (
+          <div className="grid flex-1 place-content-center gap-1 p-10 text-center text-slate-500">
+            <p className="text-sm">Selecciona un tipo de informe del menú <strong>&quot;Ventas&quot;</strong></p>
+            <p className="text-xs">SIAT • General • Detallado • Récord</p>
+          </div>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-end gap-3 border-b border-slate-200 px-3 py-2.5 text-xs font-medium text-slate-600 ga-filters">
+              {active === "arqueo-cierre" && (
+                <label className="flex flex-col gap-1">Período:
+                  <select value={filters.periodo} onChange={(event) => update({ periodo: event.target.value, ...periodRange(event.target.value) })} className={input}>
+                    <option value="personalizado">Personalizado</option>
+                    <option value="hoy">Hoy</option>
+                    <option value="semana">Esta Semana</option>
+                    <option value="mes">Este Mes</option>
+                  </select>
+                </label>
+              )}
+              <label className="flex flex-col gap-1">{active === "arqueo-cierre" ? "Fecha inicial:" : "Desde"}
+                <input type="date" value={filters.from} onChange={(event) => update({ from: event.target.value, periodo: "personalizado" })} className={input} />
+              </label>
+              <label className="flex flex-col gap-1">{active === "arqueo-cierre" ? "Fecha final:" : "Hasta"}
+                <input type="date" value={filters.to} onChange={(event) => update({ to: event.target.value, periodo: "personalizado" })} className={input} />
+              </label>
+              {active === "arqueo-cierre" && (
+                <label className="flex flex-col gap-1">Estado
+                  <select value={filters.estado} onChange={(event) => update({ estado: event.target.value })} className={input}>
+                    <option value="">Todos</option>
+                    <option value="ABIERTA">Abierta</option>
+                    <option value="CERRADA">Cerrada</option>
+                  </select>
+                </label>
+              )}
+              <label className="flex flex-col gap-1">Buscar
+                <input value={filters.search} onChange={(event) => update({ search: event.target.value })} placeholder={active === "record-ventas" ? "Vendedor/Cliente..." : active === "arqueo-cierre" ? "Usuario/Caja..." : "Factura/Cliente..."} className={`${input} w-52`} />
+              </label>
+              <label className="flex flex-col gap-1">Sucursal
+                <select value={filters.branch} onChange={(event) => update({ branch: event.target.value })} className={`${input} min-w-44`}>
+                  <option value="">Todas las sucursales</option>
+                  {data?.branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.nombre}</option>)}
+                </select>
+              </label>
+              <button type="button" onClick={exportCsv} disabled={!ready} className="ml-auto h-8 rounded border border-slate-300 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Exportar CSV</button>
+            </div>
+            <div id="sales-report" className="min-h-0 flex-1 overflow-auto bg-slate-50 p-3 ga-scroll">
+              {error && <p role="alert" className="mb-3 rounded border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</p>}
+              {notice && <p role="status" className="mb-3 rounded border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-900">{notice}</p>}
+              {!ready ? (
+                <p className="p-8 text-center text-sm text-slate-500">{loading || !error ? "Cargando..." : ""}</p>
+              ) : (
+                <Report data={data} onView={(id) => setNotice(`Ver detalle arqueo #${id}`)} onPrint={setPrinting} />
+              )}
+            </div>
           </>
         )}
-      </main>
-    </div>
-  );
-}
-
-function Filter({ label, children }: { label: string; children: ReactNode }) {
-  return <label className="flex flex-col gap-1 text-xs font-medium text-slate-600">{label}{children}</label>;
-}
-
-function Metrics({ items }: { items: Array<{ label: string; value: string; danger?: boolean }> }) {
-  return (
-    <section className="mb-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-      {items.map((item) => (
-        <article key={item.label} className="rounded-lg border border-slate-200 bg-white p-3 shadow-sm">
-          <p className="text-xs text-slate-500">{item.label}</p>
-          <p className={`mt-1 text-xl font-bold ${item.danger ? "text-rose-700" : "text-slate-950"}`}>{item.value}</p>
-        </article>
-      ))}
-    </section>
-  );
-}
-
-function Table({ headers, rows, empty, dense = false }: { headers: string[]; rows: ReactNode[]; empty: string; dense?: boolean }) {
-  return (
-    <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
-      <div className="overflow-x-auto">
-        <table className={`w-full text-left ${dense ? "min-w-[1550px] text-[10px]" : "min-w-[760px] text-sm"}`}>
-          <thead className={dense ? "bg-[var(--orbix-brand)] text-[9px] uppercase tracking-wide text-white" : "bg-slate-100 text-xs uppercase text-slate-600"}>
-            <tr>{headers.map((header) => <th key={header} className={`${dense ? "px-1.5 py-2" : "px-3 py-2.5"} font-semibold`}>{header}</th>)}</tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">{rows}</tbody>
-        </table>
       </div>
-      {rows.length === 0 && <p className="py-10 text-center text-sm text-slate-500">{empty}</p>}
+      {printing && (
+        <div className="cash-print hidden bg-white text-sm text-slate-900">
+          <h2 className="text-base font-semibold">arqueo/cierre de caja #{printing.id}</h2>
+          <p>Usuario/Resp Ventas: {printing.usuario}</p>
+          <p>Fecha Apertura: {day(printing.fechaApertura)} {hour(printing.fechaApertura)}</p>
+          <p>Fecha Cierre: {day(printing.fechaCierre)} {hour(printing.fechaCierre)}</p>
+          <p>Total Descuento: {printing.descuento.toFixed(2)}</p>
+          <p>T.Venta Contado: {printing.ventaContado.toFixed(2)}</p>
+          <p>Total Ingresos: {printing.ingresos.toFixed(2)}</p>
+          <p>Total Declarado: {printing.declarado.toFixed(2)}</p>
+          <p>Diferencia: {printing.diferencia.toFixed(2)}</p>
+          <p>Observación: {printing.observacion || "-"}</p>
+        </div>
+      )}
+    </>
+  );
+}
+
+function Table({ headers, children }: { headers: string[]; children: ReactNode }) {
+  return (
+    <div className={`overflow-x-auto rounded-lg border border-slate-200 bg-white ${headers.length > 4 ? "" : "ga-narrow"}`}>
+      <table className={`w-full text-left text-[11px] ${headers.length > 4 ? "ga-stack" : ""}`} style={stackLabels(headers)}>
+        <thead className="bg-[var(--orbix-brand)] text-[10px] text-white">
+          <tr>{headers.map((header) => <th key={header} className="px-2 py-2 font-semibold">{header}</th>)}</tr>
+        </thead>
+        <tbody className="divide-y divide-slate-100 [&_td]:whitespace-nowrap [&_td]:px-2 [&_td]:py-1.5">{children}</tbody>
+      </table>
     </div>
   );
 }
 
-function SalesReport({ data, view }: { data: ReportData["sales"]; view: "general" | "detallado" }) {
-  if (view === "detallado") {
+function Totals({ items }: { items: string[] }) {
+  return <div className="mt-2 flex flex-wrap justify-end gap-x-6 gap-y-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800">{items.map((item) => <span key={item}>{item}</span>)}</div>;
+}
+
+const Empty = ({ text }: { text: string }) => <p className="p-8 text-center text-sm text-slate-500">{text}</p>;
+
+function Report({ data, onView, onPrint }: { data: ReportData; onView: (id: number) => void; onPrint: (row: CashRow) => void }) {
+  if (data.informe === "record-ventas") {
+    const products = data.products ?? [];
+    const customers = data.customers ?? [];
+    const days = data.days ?? [];
+    if (!products.length && !days.length) return <Empty text="No hay datos para el período seleccionado" />;
     return (
-      <Table
-        dense
-        headers={["ID", "Fecha factura", "NIT", "Código", "Nombre comercial", "Presentación", "Marca", "Cantidad", "P. venta", "Total venta", "Desc. %", "Desc. monto", "Total", "Responsable ventas"]}
-        empty="No hay detalle de ventas en el período seleccionado."
-        rows={data.invoices.flatMap((invoice) => invoice.detalles.map((detail) => (
-          <tr key={`${invoice.id}-${detail.id}`} className="hover:bg-slate-50">
-            <td className="whitespace-nowrap px-1.5 py-2">{invoice.id}</td>
-            <td className="whitespace-nowrap px-1.5 py-2">{invoice.fecha.slice(0, 10)}</td>
-            <td className="whitespace-nowrap px-1.5 py-2">{invoice.nitCi ?? "—"}</td>
-            <td className="whitespace-nowrap px-1.5 py-2">{detail.codigo ?? "—"}</td>
-            <td className="max-w-56 truncate px-1.5 py-2 font-medium text-slate-800" title={detail.nombre}>{detail.nombre}</td>
-            <td className="max-w-36 truncate px-1.5 py-2" title={detail.presentacion ?? ""}>{detail.presentacion ?? "—"}</td>
-            <td className="max-w-28 truncate px-1.5 py-2" title={detail.marca}>{detail.marca || "—"}</td>
-            <td className="whitespace-nowrap px-1.5 py-2 text-right tabular-nums">{quantity.format(detail.cantidad)}</td>
-            <td className="whitespace-nowrap px-1.5 py-2 text-right tabular-nums">{money.format(detail.precioUnitario)}</td>
-            <td className="whitespace-nowrap px-1.5 py-2 text-right tabular-nums">{money.format(detail.totalVenta)}</td>
-            <td className="whitespace-nowrap px-1.5 py-2 text-right tabular-nums">{detail.descuentoPorcentaje.toFixed(2)}</td>
-            <td className="whitespace-nowrap px-1.5 py-2 text-right tabular-nums">{money.format(detail.descuentoMonto)}</td>
-            <td className="whitespace-nowrap px-1.5 py-2 text-right font-semibold tabular-nums">{money.format(detail.total)}</td>
-            <td className="whitespace-nowrap px-1.5 py-2">{invoice.responsable}</td>
-          </tr>
-        )))}
-      />
+      <div className="space-y-4">
+        <section>
+          <h2 className="mb-1 text-sm font-semibold text-slate-800">Top 10 Productos Vendidos</h2>
+          <Table headers={["Producto", "Cantidad", "Monto (Bs.)"]}>
+            {products.map((row) => <tr key={row.nombre}><td>{row.nombre}</td><td>{row.cantidad.toFixed(2)}</td><td>{row.monto.toFixed(2)}</td></tr>)}
+          </Table>
+          <Totals items={[`TOTAL: ${sum(products, (row) => row.cantidad)} unidades | Bs. ${sum(products, (row) => row.monto)}`]} />
+        </section>
+        <section>
+          <h2 className="mb-1 text-sm font-semibold text-slate-800">Top 10 Clientes</h2>
+          <Table headers={["Cliente", "NIT", "Compras", "Monto (Bs.)"]}>
+            {customers.map((row) => <tr key={`${row.nit}-${row.nombre}`}><td>{row.nombre}</td><td>{row.nit}</td><td>{row.compras}</td><td>{row.monto.toFixed(2)}</td></tr>)}
+          </Table>
+        </section>
+        <section>
+          <h2 className="mb-1 text-sm font-semibold text-slate-800">Récord Diario</h2>
+          <Table headers={["Fecha", "Facturas", "Monto (Bs.)"]}>
+            {days.map((row) => <tr key={row.fecha}><td>{row.fecha.split("-").reverse().join("/")}</td><td>{row.facturas}</td><td>{row.monto.toFixed(2)}</td></tr>)}
+          </Table>
+        </section>
+      </div>
     );
   }
 
+  if (data.informe === "arqueo-cierre") {
+    const rows = (data.rows ?? []) as CashRow[];
+    if (!rows.length) return <Empty text="No hay datos de arqueo para la fecha seleccionada" />;
+    return (
+      <>
+        <Table headers={["Usuario/Resp Ventas", "Fecha", "Fecha Apertura", "Fecha Cierre", "Total Descuento", "T.Venta Contado", "Total Ingresos", "Total Declarado", "Diferencia", "Observación", "Actualiza"]}>
+          {rows.map((row) => (
+            <tr key={row.id}>
+              <td>{row.usuario}</td>
+              <td>{day(row.fechaApertura)}</td>
+              <td>{day(row.fechaApertura)} {hour(row.fechaApertura)}</td>
+              <td>{day(row.fechaCierre)} {hour(row.fechaCierre)}</td>
+              <td>{row.descuento.toFixed(2)}</td>
+              <td>{row.ventaContado.toFixed(2)}</td>
+              <td>{row.ingresos.toFixed(2)}</td>
+              <td>{row.declarado.toFixed(2)}</td>
+              <td className={row.diferencia < 0 ? "text-rose-700" : "text-emerald-700"}>{row.diferencia.toFixed(2)}</td>
+              <td>{row.observacion || "-"}</td>
+              <td>
+                <button type="button" onClick={() => onView(row.id)} className="mr-1 rounded bg-sky-600 px-2 py-0.5 text-[10px] font-semibold text-white">Ver</button>
+                <button type="button" onClick={() => onPrint(row)} className="rounded bg-slate-600 px-2 py-0.5 text-[10px] font-semibold text-white">Print</button>
+              </td>
+            </tr>
+          ))}
+        </Table>
+        <Totals items={[`Registros: ${rows.length}`, "TOTAL", `Descuento: ${sum(rows, (row) => row.descuento)}`, `Venta Contado: ${sum(rows, (row) => row.ventaContado)}`, `Ingresos: ${sum(rows, (row) => row.ingresos)}`, `Declarado: ${sum(rows, (row) => row.declarado)}`, `Diferencia: ${sum(rows, (row) => row.diferencia)}`]} />
+      </>
+    );
+  }
+
+  if (data.informe === "nota-debito-credito") {
+    const rows = (data.rows ?? []) as NoteRow[];
+    if (!rows.length) return <Empty text="No hay notas para el período seleccionado" />;
+    return (
+      <>
+        <Table headers={["Fecha Nota", "Nro. Nota", "Código Autorizacion", "NIT Cliente", "Tipo", "Razón Social Cliente", "Total Nota", "Fecha Factura", "Nro. Factura", "Total Original", "Estado"]}>
+          {rows.map((row) => (
+            <tr key={row.id}>
+              <td>{day(row.fechaNota)}</td>
+              <td>{row.nroNota || "-"}</td>
+              <td>---</td>
+              <td>{row.nit || "-"}</td>
+              <td>{row.tipo === "CREDITO" ? "Crédito" : "Débito"}</td>
+              <td>{row.nombre || "N/A"}</td>
+              <td>{row.total.toFixed(2)}</td>
+              <td>{day(row.fechaFactura)}</td>
+              <td>{row.facturaNo || "-"}</td>
+              <td>{row.totalOriginal.toFixed(2)}</td>
+              <td>{row.estado}</td>
+            </tr>
+          ))}
+        </Table>
+        <Totals items={[`Total Notas: ${rows.length}`, `Total Monto: ${sum(rows, (row) => row.total)}`]} />
+      </>
+    );
+  }
+
+  const invoices = (data.rows ?? []) as Invoice[];
+  const profitRate = data.utilidadPorcentaje ?? 15;
+
+  if (data.informe === "registro-siat") {
+    if (!invoices.length) return <Empty text="No hay facturas para el período seleccionado" />;
+    return (
+      <>
+        <Table headers={["Fecha Factura", "Nro. Factura", "Código Autorización", "NIT", "Razón Social", "Importe Total", "ICE", "IEHD", "IPI"]}>
+          {invoices.map((row) => (
+            <tr key={row.id}>
+              <td>{day(row.fecha)} {hour(row.fecha)}</td>
+              <td>{row.numeroFactura}</td>
+              <td>-----</td>
+              <td>{row.nit || "1"}</td>
+              <td>{row.nombre || "CONSUMIDOR FINAL"}</td>
+              <td>{row.total.toFixed(2)}</td>
+              <td>0.00</td>
+              <td>0.00</td>
+              <td>0.00</td>
+            </tr>
+          ))}
+        </Table>
+        <Totals items={[`Total facturas: ${invoices.length}`, `TOTAL Importe: ${sum(invoices, (row) => row.total)}`, "ICE: 0.00", "IEHD: 0.00", "IPI: 0.00"]} />
+      </>
+    );
+  }
+
+  if (data.informe === "informe-general") {
+    if (!invoices.length) return <Empty text="No hay datos para el período seleccionado" />;
+    // Mismas fórmulas que el informe de CHAVIX: la utilidad es un porcentaje del importe y la fila muestra ese porcentaje.
+    const profit = (row: Invoice) => (row.total > 0 ? row.total * (profitRate / 100) : 0);
+    return (
+      <>
+        <Table headers={["Fecha Factura", "Estado", "Nro. Factura", "NIT", "Nombre/Razón Social", "Código Venta", "Importe Total", "Descuentos/ Bonificaciones", "Total Pagar", "Total Pagado", "Total Saldo", "Utilidad Neta", "Responsable Ventas"]}>
+          {invoices.map((row) => (
+            <tr key={row.id}>
+              <td>{day(row.fecha)}</td>
+              <td className="text-center"><span className="rounded-[3px] bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white">{row.estado || "ACTIVO"}</span></td>
+              <td className="text-center"><strong>{row.numeroFactura || "-"}</strong></td>
+              <td className="text-center">{row.nit || "1"}</td>
+              <td>{row.nombre || "Consumidor Final"}</td>
+              <td className="text-center">{row.id}</td>
+              <td className="text-right">{row.total.toFixed(2)}</td>
+              <td className="text-right">{row.descuento.toFixed(2)}</td>
+              <td className="text-right"><strong>{(row.total - row.descuento).toFixed(2)}</strong></td>
+              <td className="text-right">{row.total.toFixed(2)}</td>
+              <td className="text-right">0.00</td>
+              <td className="text-right">{(row.total > 0 ? profitRate : 0).toFixed(2)}%</td>
+              <td>{row.responsable}</td>
+            </tr>
+          ))}
+        </Table>
+        <Totals items={[`Total ventas: ${invoices.length}`, `TOTAL Importe: ${sum(invoices, (row) => row.total)}`, `Descuento: ${sum(invoices, (row) => row.descuento)}`, `Total: ${sum(invoices, (row) => row.total - row.descuento)}`, `A Cuenta: ${sum(invoices, (row) => row.total)}`, "Saldo: 0.00", `UTILIDAD Neta: ${sum(invoices, profit)}`]} />
+      </>
+    );
+  }
+
+  const lines = invoices.flatMap((invoice, index) => invoice.detalles.map((line) => ({ invoice, index, line })));
+  if (!lines.length) return <Empty text="No hay datos para mostrar" />;
   return (
     <>
-      <Metrics items={[
-        { label: "Ventas registradas", value: quantity.format(data.count) },
-        { label: "Total vendido", value: money.format(data.total) },
-      ]} />
-      <Table
-        headers={["Factura", "Fecha", "NIT", "Cliente", "Método", "Total", "Estado", "Responsable"]}
-        empty="No hay ventas en el período."
-        rows={data.invoices.map((row) => (
-          <tr key={row.id}>
-            <td className="px-3 py-3 font-medium">#{row.numeroFactura ?? row.id}</td>
-            <td className="px-3 py-3">{row.fecha.slice(0, 10)}</td>
-            <td className="px-3 py-3">{row.nitCi ?? "—"}</td>
-            <td className="px-3 py-3">{row.nombreCliente ?? "Cliente general"}</td>
-            <td className="px-3 py-3">{row.metodoPago}</td>
-            <td className="px-3 py-3 text-right font-semibold">{money.format(row.montoTotal)}</td>
-            <td className="px-3 py-3">{row.estado}</td>
-            <td className="px-3 py-3">{row.responsable}</td>
+      <Table headers={["Id Venta", "Fecha Factura", "NIT", "Código", "Nombre Comercial", "Presentación", "Marca", "Cantidad", "P.Venta", "Total P.Venta", "Desc. %", "Desc. Monto", "Total", "Responsable Ventas"]}>
+        {lines.map(({ invoice, index, line }) => (
+          <tr key={line.id}>
+            <td>{index + 1}</td>
+            <td>{day(invoice.fecha)}</td>
+            <td>{invoice.nit || "1"}</td>
+            <td>{line.codigo || "---"}</td>
+            <td>{line.nombre}</td>
+            <td>{line.presentacion || "---"}</td>
+            <td>{line.marca || "---"}</td>
+            <td>{line.cantidad.toFixed(2)}</td>
+            <td>{line.precio.toFixed(2)}</td>
+            <td>{line.totalVenta.toFixed(2)}</td>
+            <td>{line.descuentoPorcentaje.toFixed(2)}</td>
+            <td>{line.descuentoMonto.toFixed(2)}</td>
+            <td>{line.total.toFixed(2)}</td>
+            <td>{invoice.responsable}</td>
           </tr>
         ))}
-      />
-    </>
-  );
-}
-
-function PurchasesReport({ data }: { data: ReportData["purchases"] }) {
-  return (
-    <>
-      <Metrics items={[{ label: "Compras", value: quantity.format(data.count) }, { label: "Total comprado", value: money.format(data.total) }, { label: "Pagado", value: money.format(data.paid) }, { label: "Saldo", value: money.format(data.balance), danger: data.balance > 0 }]} />
-      <Table headers={["Compra", "Fecha", "Proveedor", "Estado", "Total", "Pagado", "Saldo"]} empty="No hay compras en el período." rows={data.records.map((row) => (
-        <tr key={row.id}>
-          <td className="px-3 py-3 font-medium">#{row.nroFactura ?? row.id}</td>
-          <td className="px-3 py-3">{row.createdAt.slice(0, 10)}</td>
-          <td className="px-3 py-3">{row.razonSocial ?? "Proveedor no disponible"}</td>
-          <td className="px-3 py-3">{row.estado}</td>
-          <td className="px-3 py-3 text-right">{money.format(row.totalPagar)}</td>
-          <td className="px-3 py-3 text-right">{money.format(row.totalPagado)}</td>
-          <td className="px-3 py-3 text-right font-semibold">{money.format(row.totalSaldo)}</td>
-        </tr>
-      ))} />
-    </>
-  );
-}
-
-function InventoryReport({ data }: { data: ReportData["inventory"] }) {
-  return (
-    <>
-      <Metrics items={[{ label: "Productos", value: quantity.format(data.products) }, { label: "Unidades", value: quantity.format(data.units) }, { label: "Valor a costo", value: money.format(data.costValue) }, { label: "Sin stock", value: quantity.format(data.outOfStock), danger: data.outOfStock > 0 }]} />
-      <Table headers={["Producto", "Código", "Existencia", "Mínimo", "Valor costo", "Estado"]} empty="No hay productos con control de inventario." rows={data.rows.map((row) => (
-        <tr key={row.id}>
-          <td className="px-3 py-3 font-medium">{row.nombre}</td>
-          <td className="px-3 py-3">{row.codigo ?? "Sin código"}</td>
-          <td className="px-3 py-3 text-right">{quantity.format(row.units)}</td>
-          <td className="px-3 py-3 text-right">{quantity.format(row.minimum)}</td>
-          <td className="px-3 py-3 text-right">{money.format(row.costValue)}</td>
-          <td className="px-3 py-3">{row.state === "SIN_STOCK" ? "Sin stock" : row.state === "BAJO" ? "Stock bajo" : "Normal"}</td>
-        </tr>
-      ))} />
-    </>
-  );
-}
-
-function ReceivablesReport({ data }: { data: ReportData["receivables"] }) {
-  return (
-    <>
-      <Metrics items={[{ label: "Cuentas", value: quantity.format(data.count) }, { label: "Deuda", value: money.format(data.debt) }, { label: "Pagado", value: money.format(data.paid) }, { label: "Saldo pendiente", value: money.format(data.balance), danger: data.balance > 0 }]} />
-      <Table headers={["Factura", "Cliente", "Fecha", "Deuda", "Pagado", "Saldo", "Estado"]} empty="No hay cuentas por cobrar pendientes." rows={data.rows.map((row) => (
-        <tr key={row.id}>
-          <td className="px-3 py-3 font-medium">{row.invoice}</td>
-          <td className="px-3 py-3">{row.customer}</td>
-          <td className="px-3 py-3">{row.date.slice(0, 10)}</td>
-          <td className="px-3 py-3 text-right">{money.format(row.debt)}</td>
-          <td className="px-3 py-3 text-right">{money.format(row.paid)}</td>
-          <td className="px-3 py-3 text-right font-semibold">{money.format(row.balance)}</td>
-          <td className="px-3 py-3">{row.status}</td>
-        </tr>
-      ))} />
-    </>
-  );
-}
-
-function PayablesReport({ data }: { data: ReportData["payables"] }) {
-  return (
-    <>
-      <Metrics items={[{ label: "Cuentas", value: quantity.format(data.count) }, { label: "Deuda", value: money.format(data.debt) }, { label: "Pagado", value: money.format(data.paid) }, { label: "Saldo pendiente", value: money.format(data.balance), danger: data.balance > 0 }]} />
-      <Table headers={["Compra", "Proveedor", "Fecha", "Deuda", "Pagado", "Saldo", "Estado"]} empty="No hay cuentas por pagar pendientes." rows={data.rows.map((row) => (
-        <tr key={row.id}>
-          <td className="px-3 py-3 font-medium">{row.purchase}</td>
-          <td className="px-3 py-3">{row.supplier}</td>
-          <td className="px-3 py-3">{row.date.slice(0, 10)}</td>
-          <td className="px-3 py-3 text-right">{money.format(row.debt)}</td>
-          <td className="px-3 py-3 text-right">{money.format(row.paid)}</td>
-          <td className="px-3 py-3 text-right font-semibold">{money.format(row.balance)}</td>
-          <td className="px-3 py-3">{row.status}</td>
-        </tr>
-      ))} />
+      </Table>
+      <Totals items={[`Total Items: ${lines.length}`, `TOTAL Cantidad: ${sum(lines, (row) => row.line.cantidad)}`, `Subtotal: ${sum(lines, (row) => row.line.totalVenta)}`, `Dto: ${sum(lines, (row) => row.line.descuentoMonto)}`, `Total: ${sum(lines, (row) => row.line.total)}`, `UTILIDAD: ${(lines.reduce((total, row) => total + row.line.total, 0) * (profitRate / 100)).toFixed(2)}`]} />
     </>
   );
 }

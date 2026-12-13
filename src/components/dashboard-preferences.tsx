@@ -146,12 +146,15 @@ export function DashboardPreferences() {
       <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <div className="flex items-center justify-between gap-3">
           <div>
-            <h2 className="font-semibold text-slate-900">Esquema de colores</h2>
+            <h2 className="font-semibold text-slate-900">Personalización — Esquema de colores</h2>
             <p className="mt-1 text-xs text-slate-500">Personaliza la identidad visual de ORBIX.</p>
           </div>
-          <span className="size-6 rounded-full border border-slate-200" style={{ backgroundColor: primaryColor }} />
+          <span className="inline-flex items-center gap-2 rounded-full border border-slate-200 px-3 py-1 text-xs font-semibold text-slate-700">
+            <span className="size-3 rounded-full" style={{ backgroundColor: primaryColor }} />
+            {brandColorThemes.find((theme) => theme.color === primaryColor.toLowerCase())?.name ?? "Personalizado"}
+          </span>
         </div>
-        <div className="mt-4 grid grid-cols-1 gap-3">
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {brandColorThemes.map((theme) => {
             const selected = primaryColor.toLowerCase() === theme.color;
             return (

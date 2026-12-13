@@ -3,14 +3,13 @@
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { ArrowRight, LoaderCircle, LockKeyhole, UserRound } from "lucide-react";
+import { ArrowRight, Eye, EyeOff, LoaderCircle, LockKeyhole, UserRound } from "lucide-react";
 
 export function LoginForm({ redirectTo }: { redirectTo: string }) {
   const router = useRouter();
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [mfaRequired, setMfaRequired] = useState(false);
-  const [mfaCode, setMfaCode] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -25,12 +24,11 @@ export function LoginForm({ redirectTo }: { redirectTo: string }) {
         body: JSON.stringify({
           identifier: formData.get("identifier"),
           password: formData.get("password"),
-          mfaCode: mfaCode || undefined,
+          remember: formData.get("remember") === "on",
         }),
       });
-      const result = (await response.json()) as { error?: string; mfaRequired?: boolean };
+      const result = (await response.json()) as { error?: string };
       if (!response.ok) {
-        if (result.mfaRequired) setMfaRequired(true);
         setError(result.error || "No fue posible iniciar sesión.");
         return;
       }
@@ -50,7 +48,7 @@ export function LoginForm({ redirectTo }: { redirectTo: string }) {
     <form className="login-form" onSubmit={handleSubmit}>
       <div className="login-field">
         <label className="login-label" htmlFor="identifier">
-          Usuario o correo electrónico
+          Usuario
         </label>
         <div className="login-input-wrap">
           <UserRound size={17} aria-hidden="true" />
@@ -74,34 +72,25 @@ export function LoginForm({ redirectTo }: { redirectTo: string }) {
             id="password"
             autoComplete="current-password"
             name="password"
-            type="password"
+            type={showPassword ? "text" : "password"}
             maxLength={1024}
             className="login-input"
             placeholder="Ingresa tu contraseña"
           />
+          <button
+            type="button"
+            onClick={() => setShowPassword((current) => !current)}
+            aria-label={showPassword ? "Ocultar contraseña" : "Mostrar contraseña"}
+            style={{ position: "absolute", right: 12, top: "50%", transform: "translateY(-50%)", display: "grid", cursor: "pointer" }}
+          >
+            {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+          </button>
         </div>
       </div>
-      {mfaRequired && (
-        <div className="login-field">
-          <label className="login-label" htmlFor="mfaCode">Código MFA de 6 dígitos</label>
-          <div className="login-input-wrap">
-            <LockKeyhole size={17} aria-hidden="true" />
-            <input
-              required
-              id="mfaCode"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              name="mfaCode"
-              value={mfaCode}
-              onChange={(event) => setMfaCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
-              maxLength={6}
-              pattern="\d{6}"
-              className="login-input"
-              placeholder="000000"
-            />
-          </div>
-        </div>
-      )}
+      <label className="flex cursor-pointer items-center gap-2 text-[13px] text-slate-600">
+        <input type="checkbox" name="remember" className="size-4 accent-[var(--orbix-brand)]" />
+        Recordar sesión
+      </label>
       {error && (
         <p
           role="alert"
@@ -116,7 +105,7 @@ export function LoginForm({ redirectTo }: { redirectTo: string }) {
         className="login-submit"
       >
         {submitting ? <LoaderCircle size={17} className="animate-spin" /> : null}
-        {submitting ? "Ingresando…" : "Iniciar sesión"}
+        {submitting ? "Ingresando…" : "Iniciar Sesión"}
         {!submitting && <ArrowRight size={17} />}
       </button>
       <p className="login-protected">

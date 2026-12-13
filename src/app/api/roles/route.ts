@@ -1,98 +1,82 @@
 import { NextResponse } from "next/server";
-import { requireAdmin } from "@/lib/require-admin";
-import {
-  isPermissionActionAllowed,
-  permissionActions,
-  permissionCatalog,
-  permissionCatalogBySlug,
-} from "@/lib/permission-catalog";
+import { permissionCatalogBySlug, permissionCategories } from "@/lib/permission-catalog";
 import { prisma } from "@/lib/prisma";
 import { isDatabaseUnavailableError } from "@/lib/database-errors";
+import { activePermissions, canEditRole, denied, getOperator, recordAudit } from "@/lib/privileges";
+import { requirePermission } from "@/lib/require-permission";
+
+const roleSelect = {
+  id: true,
+  nombre: true,
+  descripcion: true,
+  esAdmin: true,
+  estado: true,
+  permisos: { select: { idPermiso: true } },
+  _count: { select: { usuarios: true } },
+} as const;
 
 export async function GET(request: Request) {
   try {
-    const result = await requireAdmin();
-    if ("error" in result) return NextResponse.json({ error: result.error }, { status: result.status });
-    if (!process.env.DATABASE_URL) {
-      return NextResponse.json({ error: "La base de datos no está configurada." }, { status: 503 });
-    }
+    const access = await requirePermission("usuariosyroles", "VER");
+    if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
 
     const roleId = Number(new URL(request.url).searchParams.get("roleId"));
     if (!Number.isSafeInteger(roleId) || roleId <= 0) {
       return NextResponse.json({ error: "Selecciona un rol válido." }, { status: 400 });
     }
-
-    const [role, permissions, rolePermissions] = await Promise.all([
-      prisma.rol.findFirst({
-        where: { id: roleId, estado: 1 },
-        select: { id: true, esAdmin: true },
-      }),
-      prisma.permiso.findMany({
-        where: { estado: 1, modulo: { estado: 1 } },
-        orderBy: [{ modulo: { orden: "asc" } }, { accion: "asc" }],
-        select: {
-          id: true,
-          accion: true,
-          modulo: { select: { id: true, slug: true, nombre: true, orden: true } },
-        },
-      }),
-      prisma.rolPermiso.findMany({
-        where: { idRol: roleId },
-        select: { idPermiso: true },
-      }),
+    const [operator, active, role] = await Promise.all([
+      getOperator(access.userId),
+      activePermissions(),
+      prisma.rol.findUnique({ where: { id: roleId }, select: roleSelect }),
     ]);
-    if (!role) return NextResponse.json({ error: "El rol no existe o está inactivo." }, { status: 404 });
+    if (!operator) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
+    if (!role) return NextResponse.json({ error: "El rol no existe." }, { status: 404 });
 
-    const modules = new Map<number, {
-      id: number;
-      slug: string;
-      nombre: string;
-      orden: number;
-      area: string;
-      description: string;
-      permissions: { id: number; accion: string; label: string }[];
-    }>();
-    const validPermissionIds = new Set<number>();
-    for (const permission of permissions) {
-      const catalogModule = permissionCatalogBySlug.get(permission.modulo.slug);
-      if (!catalogModule?.actions.includes(permission.accion as typeof catalogModule.actions[number])) continue;
-
-      const modulo = modules.get(permission.modulo.id) ?? {
-        ...permission.modulo,
-        nombre: catalogModule.name,
-        area: catalogModule.area,
-        description: catalogModule.description,
-        permissions: [],
-      };
-        modulo.permissions.push({
-          id: permission.id,
-          accion: permission.accion,
-          label: catalogModule.actionLabels?.[permission.accion as keyof typeof catalogModule.actionLabels] ??
-            permissionActions.find(({ slug }) => slug === permission.accion)?.name ??
-            permission.accion,
+    const ids = new Map(active.map((permission) => [`${permission.modulo.slug}:${permission.accion}`, permission.id]));
+    const assigned = new Set(role.permisos.map(({ idPermiso }) => idPermiso));
+    const categorias = permissionCategories.map((category) => ({
+      clave: category.key,
+      nombre: category.name,
+      icono: category.icon,
+      descripcion: category.description,
+      modulos: category.modules.flatMap((slug) => {
+        const catalogModule = permissionCatalogBySlug.get(slug);
+        if (!catalogModule) return [];
+        const acciones = Object.entries(catalogModule.actions).flatMap(([accion, definition]) => {
+          const id = ids.get(`${slug}:${accion}`);
+          if (!id) return [];
+          return [{
+            accion,
+            id_permiso: id,
+            etiqueta: definition.label,
+            descripcion: definition.description ?? "",
+            tipo: definition.nav ? "navegacion" : "accion",
+            sensible: Boolean(definition.sensitive),
+            activo: assigned.has(id),
+            asignable: operator.esAdmin || operator.permissionIds.has(id),
+          }];
         });
-      modules.set(permission.modulo.id, modulo);
-      validPermissionIds.add(permission.id);
-    }
-
-    const actionOrder = new Map<string, number>(
-      permissionActions.map(({ slug }, index) => [slug, index] as const),
-    );
-    for (const moduleData of modules.values()) {
-      moduleData.permissions.sort(
-        (left, right) => (actionOrder.get(left.accion) ?? 99) - (actionOrder.get(right.accion) ?? 99),
-      );
-    }
+        if (acciones.length === 0) return [];
+        return [{
+          slug,
+          nombre: catalogModule.name,
+          descripcion: catalogModule.description,
+          id_navegacion: acciones.find(({ tipo }) => tipo === "navegacion")?.id_permiso ?? null,
+          acciones,
+        }];
+      }),
+    })).filter(({ modulos }) => modulos.length > 0);
 
     return NextResponse.json({
-      role,
-      modules: permissionCatalog
-        .map((catalogModule) => Array.from(modules.values()).find(({ slug }) => slug === catalogModule.slug))
-        .filter((module) => module !== undefined),
-      actions: permissionActions,
-      permissionIds: rolePermissions
-        .map(({ idPermiso }) => idPermiso)
-        .filter((idPermiso) => validPermissionIds.has(idPermiso)),
+      rol: {
+        id: role.id,
+        nombre: role.nombre,
+        estado: role.estado,
+        es_admin: role.esAdmin,
+        usuarios_count: role._count.usuarios,
+        editable: canEditRole(operator, role, new Set(active.map(({ id }) => id))),
+      },
+      categorias,
     });
   } catch (error) {
     if (!isDatabaseUnavailableError(error)) throw error;
@@ -104,164 +88,150 @@ export async function GET(request: Request) {
   }
 }
 
-export async function POST(request: Request) {
-  const result = await requireAdmin();
-  if ("error" in result) return NextResponse.json({ error: result.error }, { status: result.status });
-  if (!process.env.DATABASE_URL) {
-    return NextResponse.json({ error: "La base de datos no está configurada." }, { status: 503 });
-  }
-
-  let body: unknown;
+async function readBody(request: Request): Promise<Record<string, unknown> | null> {
   try {
-    body = await request.json();
+    const body: unknown = await request.json();
+    return body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
   } catch {
-    return NextResponse.json({ error: "Solicitud inválida." }, { status: 400 });
+    return null;
   }
-  if (
-    !body ||
-    typeof body !== "object" ||
-    !("nombre" in body) ||
-    typeof body.nombre !== "string" ||
-    body.nombre.trim().length < 2 ||
-    body.nombre.trim().length > 80 ||
-    ("estado" in body && body.estado !== 0 && body.estado !== 1)
-  ) {
-    return NextResponse.json(
-      { error: "Revisa nombre, descripción y estado del rol." },
-      { status: 400 },
-    );
-  }
-  const name = body.nombre.trim();
-  const existing = await prisma.rol.findFirst({ where: { nombre: name }, select: { id: true } });
-  if (existing) return NextResponse.json({ error: "Ya existe un rol con ese nombre." }, { status: 409 });
+}
 
-  const description =
-    "descripcion" in body && typeof body.descripcion === "string"
-      ? body.descripcion.trim().slice(0, 250) || null
-      : null;
-  const roleState = "estado" in body && (body.estado === 0 || body.estado === 1)
-    ? body.estado
-    : 1;
-  const role = await prisma.rol.create({
-    data: {
-      nombre: name,
-      descripcion: description,
-      esAdmin: false,
-      estado: roleState,
-    },
-    select: { id: true, nombre: true, descripcion: true, esAdmin: true, estado: true },
+function parseRole(input: Record<string, unknown>) {
+  const nombre = typeof input.nombre === "string" ? input.nombre.trim() : "";
+  if (!nombre) return { error: "El nombre del rol es obligatorio" } as const;
+  if (nombre.length > 50) return { error: "El nombre del rol no puede superar 50 caracteres." } as const;
+  const descripcion = typeof input.descripcion === "string" ? input.descripcion.trim().slice(0, 250) || null : null;
+  return { data: { nombre, descripcion, estado: input.estado === 0 ? 0 : 1 } } as const;
+}
+
+async function nameTaken(nombre: string, exceptId?: number) {
+  return prisma.rol.findFirst({
+    where: { nombre: { equals: nombre, mode: "insensitive" }, ...(exceptId ? { id: { not: exceptId } } : {}) },
+    select: { id: true },
   });
-  return NextResponse.json({ role }, { status: 201 });
+}
+
+export async function POST(request: Request) {
+  const access = await requirePermission("usuariosyroles", "CREAR");
+  if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
+  const body = await readBody(request);
+  if (!body) return NextResponse.json({ error: "Solicitud inválida." }, { status: 400 });
+  const parsed = parseRole(body);
+  if ("error" in parsed) return NextResponse.json({ error: parsed.error }, { status: 400 });
+  if (await nameTaken(parsed.data.nombre)) {
+    return NextResponse.json({ error: `Ya existe un rol con el nombre "${parsed.data.nombre}".` }, { status: 409 });
+  }
+  const role = await prisma.rol.create({
+    data: { ...parsed.data, esAdmin: false },
+    select: { id: true, nombre: true, estado: true },
+  });
+  await recordAudit(request, access.userId, "roles", "CREAR_ROL", role.id, null, { nombre: role.nombre, estado: role.estado });
+  return NextResponse.json({ role, message: "Rol creado correctamente" }, { status: 201 });
 }
 
 export async function PATCH(request: Request) {
-  const result = await requireAdmin();
-  if ("error" in result) return NextResponse.json({ error: result.error }, { status: result.status });
-  if (!process.env.DATABASE_URL) {
-    return NextResponse.json({ error: "La base de datos no está configurada." }, { status: 503 });
-  }
+  const body = await readBody(request);
+  if (!body) return NextResponse.json({ error: "Solicitud inválida." }, { status: 400 });
+  const toggling = body.action === "SET_STATE";
+  const access = await requirePermission("usuariosyroles", toggling ? "ESTADO" : "EDITAR");
+  if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Solicitud inválida." }, { status: 400 });
+  const roleId = body.roleId;
+  if (typeof roleId !== "number" || !Number.isSafeInteger(roleId) || roleId <= 0) {
+    return NextResponse.json({ error: "Selecciona un rol válido." }, { status: 400 });
   }
-  if (
-    body &&
-    typeof body === "object" &&
-    "action" in body &&
-    body.action === "UPDATE"
-  ) {
-    const input = body as Record<string, unknown>;
-    const roleId = input.roleId;
-    const roleName = input.nombre;
-    const roleState = input.estado;
-    const roleDescription = input.descripcion;
-    if (
-      typeof roleId !== "number" ||
-      !Number.isSafeInteger(roleId) ||
-      roleId <= 0 ||
-      typeof roleName !== "string" ||
-      roleName.trim().length < 2 ||
-      roleName.trim().length > 80 ||
-      (roleState !== 0 && roleState !== 1) ||
-      (roleDescription !== undefined && roleDescription !== null && typeof roleDescription !== "string") ||
-      (typeof roleDescription === "string" && roleDescription.length > 250)
-    ) {
-      return NextResponse.json({ error: "Revisa nombre, descripción y estado del rol." }, { status: 400 });
+  const [operator, active, role] = await Promise.all([
+    getOperator(access.userId),
+    activePermissions(),
+    prisma.rol.findUnique({ where: { id: roleId }, select: roleSelect }),
+  ]);
+  if (!operator) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
+  if (!role) return NextResponse.json({ error: "El rol no existe." }, { status: 404 });
+  const activeIds = new Set(active.map(({ id }) => id));
+
+  if (toggling || body.action === "UPDATE") {
+    if (!canEditRole(operator, role, activeIds)) return denied("No tienes privilegios para modificar este rol.");
+    let data: { nombre?: string; descripcion?: string | null; estado: number };
+    if (toggling) {
+      data = { estado: role.estado === 1 ? 0 : 1 };
+    } else {
+      const parsed = parseRole(body);
+      if ("error" in parsed) return NextResponse.json({ error: parsed.error }, { status: 400 });
+      if (await nameTaken(parsed.data.nombre, role.id)) {
+        return NextResponse.json({ error: `Ya existe un rol con el nombre "${parsed.data.nombre}".` }, { status: 409 });
+      }
+      data = parsed.data;
     }
-
-    const role = await prisma.rol.findFirst({
-      where: { id: roleId, esAdmin: false },
-      select: { id: true },
-    });
-    if (!role) return NextResponse.json({ error: "El rol no existe o no puede modificarse." }, { status: 404 });
-
-    const name = roleName.trim();
-    const duplicate = await prisma.rol.findFirst({
-      where: { id: { not: role.id }, nombre: name },
-      select: { id: true },
-    });
-    if (duplicate) return NextResponse.json({ error: "Ya existe un rol con ese nombre." }, { status: 409 });
-
+    // Nunca dejar el sistema sin un administrador que pueda entrar.
+    if (data.estado === 0 && role.esAdmin) {
+      const otherAdmins = await prisma.usuario.count({
+        where: { estado: "ACTIVO", idRol: { not: role.id }, rol: { esAdmin: true, estado: 1 } },
+      });
+      if (otherAdmins === 0) {
+        return NextResponse.json({ error: "No se puede desactivar al ultimo administrador activo." }, { status: 422 });
+      }
+    }
     const updated = await prisma.rol.update({
       where: { id: role.id },
-      data: {
-        nombre: name,
-        descripcion: typeof roleDescription === "string" ? roleDescription.trim().slice(0, 250) || null : null,
-        estado: roleState,
-      },
-      select: { id: true, nombre: true, descripcion: true, esAdmin: true, estado: true },
+      data,
+      select: { id: true, nombre: true, estado: true },
     });
-    return NextResponse.json({ role: updated });
-  }
-  if (
-    !body ||
-    typeof body !== "object" ||
-    !("roleId" in body) ||
-    typeof body.roleId !== "number" ||
-    !Number.isSafeInteger(body.roleId) ||
-    body.roleId <= 0 ||
-    !("permissionIds" in body) ||
-    !Array.isArray(body.permissionIds) ||
-    body.permissionIds.length > 500 ||
-    body.permissionIds.some((id) => typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) ||
-    new Set(body.permissionIds).size !== body.permissionIds.length
-  ) {
-    return NextResponse.json({ error: "El rol o la lista de permisos no es válida." }, { status: 400 });
+    await recordAudit(
+      request,
+      operator.id,
+      "roles",
+      toggling ? "CAMBIAR_ESTADO_ROL" : "EDITAR_ROL",
+      role.id,
+      { nombre: role.nombre, estado: role.estado },
+      { nombre: updated.nombre, estado: updated.estado },
+    );
+    const message = toggling ? (updated.estado === 1 ? "Rol activado" : "Rol desactivado") : "Rol actualizado";
+    return NextResponse.json({ role: updated, message });
   }
 
-  const role = await prisma.rol.findFirst({
-    where: { id: body.roleId, estado: 1 },
-    select: { id: true },
-  });
-  if (!role) return NextResponse.json({ error: "El rol no existe o no puede modificarse." }, { status: 404 });
-
-  const permissionIds = body.permissionIds as number[];
-  const permissions = permissionIds.length
-    ? await prisma.permiso.findMany({
-        where: { id: { in: permissionIds }, estado: 1, modulo: { estado: 1 } },
-        select: { id: true, accion: true, modulo: { select: { slug: true } } },
-      })
-    : [];
+  // Guardar la matriz de permisos.
+  const requested = body.permissionIds;
   if (
-    permissions.length !== permissionIds.length ||
-    permissions.some(({ accion, modulo }) => !isPermissionActionAllowed(modulo.slug, accion))
+    !Array.isArray(requested) ||
+    requested.length > 500 ||
+    requested.some((id) => typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0)
   ) {
+    return NextResponse.json({ error: "La lista de permisos no es válida." }, { status: 400 });
+  }
+  if (!canEditRole(operator, role, activeIds)) {
+    return denied("No tienes privilegios para modificar los permisos de este rol.");
+  }
+  const selected = Array.from(new Set(requested as number[]));
+  // Solo se otorgan y retiran permisos que el propio operador posee.
+  if (selected.some((id) => !operator.permissionIds.has(id))) return denied("No puedes otorgar permisos que no posees.");
+
+  const current = new Set(role.permisos.map(({ idPermiso }) => idPermiso));
+  const added = selected.filter((id) => !current.has(id));
+  const sensitive = active.filter(
+    ({ id, accion, modulo }) => added.includes(id) && permissionCatalogBySlug.get(modulo.slug)?.actions[accion]?.sensitive,
+  );
+  if (sensitive.length > 0 && body.confirmarPrivilegios !== true) {
     return NextResponse.json(
-      { error: "Uno o más permisos no existen, están inactivos o no corresponden a su módulo." },
-      { status: 400 },
+      { error: "Se van a otorgar privilegios sensibles; confirme la operacion.", requiereConfirmacion: true },
+      { status: 422 },
     );
   }
 
-  await prisma.$transaction(async (transaction) => {
-    await transaction.rolPermiso.deleteMany({ where: { idRol: role.id } });
-    if (permissionIds.length) {
-      await transaction.rolPermiso.createMany({
-        data: permissionIds.map((idPermiso) => ({ idRol: role.id, idPermiso })),
-      });
-    }
+  const editable = Array.from(operator.permissionIds);
+  await prisma.$transaction([
+    prisma.rolPermiso.deleteMany({ where: { idRol: role.id, idPermiso: { in: editable } } }),
+    prisma.rolPermiso.createMany({ data: selected.map((idPermiso) => ({ idRol: role.id, idPermiso })) }),
+  ]);
+  await recordAudit(request, operator.id, "rol_permiso", "ASIGNAR_PERMISOS", role.id, null, {
+    rol: role.nombre,
+    total_permisos: selected.length,
+    ids_otorgados: added,
+    ids_retirados: Array.from(current).filter((id) => operator.permissionIds.has(id) && !selected.includes(id)),
+    sensibles_otorgados: sensitive.map(({ id }) => id),
   });
-  return NextResponse.json({ ok: true, roleId: role.id, permissionCount: permissionIds.length });
+  return NextResponse.json({
+    message: `Permisos guardados correctamente para "${role.nombre}"`,
+    total: selected.length,
+  });
 }

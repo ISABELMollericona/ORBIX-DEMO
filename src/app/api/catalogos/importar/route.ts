@@ -32,6 +32,9 @@ export async function POST(request: Request) {
   }
 
   const entity = body.entity;
+  if (entity === "unidad") {
+    return NextResponse.json({ error: "Las unidades de medida son el catálogo oficial del SIAT y no se pueden modificar." }, { status: 403 });
+  }
   const categories =
     entity === "subcategoria"
       ? await prisma.categoria.findMany({
@@ -44,7 +47,6 @@ export async function POST(request: Request) {
   const categoryRows: Prisma.CategoriaCreateManyInput[] = [];
   const subcategoryRows: Prisma.SubcategoriaCreateManyInput[] = [];
   const brandRows: Prisma.MarcaCreateManyInput[] = [];
-  const unitRows: Prisma.UnidadMedidaCreateManyInput[] = [];
   const validRows: Array<{ row: number; key: string }> = [];
 
   body.rows.forEach((value, index) => {
@@ -106,19 +108,6 @@ export async function POST(request: Request) {
         mostrarEnTienda: showInStore ?? true,
         estado: status,
       });
-    } else {
-      const abbreviation = getOptionalText(value.abreviatura, 12);
-      const siatCode = getOptionalInteger(value.codigoSiat, true);
-      if (abbreviation === false || siatCode === false) {
-        errors.push({ row, reason: "La abreviatura admite hasta 12 caracteres y el código SIAT debe ser positivo." });
-        return;
-      }
-      unitRows.push({
-        nombre: name,
-        abreviatura: abbreviation,
-        codigoSiat: typeof siatCode === "number" ? siatCode : null,
-        estado: status,
-      });
     }
 
     if (seen.has(duplicateKey)) {
@@ -126,7 +115,6 @@ export async function POST(request: Request) {
       if (entity === "categoria") categoryRows.pop();
       if (entity === "subcategoria") subcategoryRows.pop();
       if (entity === "marca") brandRows.pop();
-      if (entity === "unidad") unitRows.pop();
       return;
     }
     seen.add(duplicateKey);
@@ -168,14 +156,9 @@ export async function POST(request: Request) {
       data: filterByIndexes(subcategoryRows, allowedIndexes),
       skipDuplicates: true,
     })).count;
-  } else if (entity === "marca") {
+  } else {
     created = (await prisma.marca.createMany({
       data: filterByIndexes(brandRows, allowedIndexes),
-      skipDuplicates: true,
-    })).count;
-  } else {
-    created = (await prisma.unidadMedida.createMany({
-      data: filterByIndexes(unitRows, allowedIndexes),
       skipDuplicates: true,
     })).count;
   }
@@ -202,11 +185,7 @@ async function findExisting(entity: CatalogEntity) {
     const rows = await prisma.subcategoria.findMany({ select: { nombre: true, idCategoria: true } });
     return new Set(rows.map((item) => `${item.idCategoria}:${normalize(item.nombre)}`));
   }
-  if (entity === "marca") {
-    const rows = await prisma.marca.findMany({ select: { nombre: true } });
-    return new Set(rows.map((item) => normalize(item.nombre)));
-  }
-  const rows = await prisma.unidadMedida.findMany({ select: { nombre: true } });
+  const rows = await prisma.marca.findMany({ select: { nombre: true } });
   return new Set(rows.map((item) => normalize(item.nombre)));
 }
 
@@ -249,13 +228,6 @@ function getInteger(value: unknown, minimum: number): number | null {
     return number >= minimum ? number : null;
   }
   return null;
-}
-
-function getOptionalInteger(value: unknown, positive = false): number | null | false {
-  if (value === undefined || value === null || value === "") return null;
-  const number = getInteger(value, positive ? 1 : 0);
-  if (number === null || number > 2_147_483_647) return false;
-  return number;
 }
 
 function normalize(value: string): string {

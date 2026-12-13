@@ -6,34 +6,14 @@ const require = createRequire(import.meta.url);
 const { modules } = require("../src/lib/permission-catalog.json");
 
 async function main() {
-  const slugs = modules.map(({ slug }) => slug);
-  const obsoleteModules = await prisma.modulo.findMany({
-    where: { slug: { notIn: slugs } },
-    select: { id: true },
-  });
-  for (const module of obsoleteModules) {
-    await prisma.permiso.updateMany({
-      where: { idModulo: module.id, estado: 1 },
-      data: { estado: 0 },
-    });
-  }
-  await prisma.modulo.updateMany({
-    where: { slug: { notIn: slugs }, estado: 1 },
-    data: { estado: 0 },
-  });
-
   for (let index = 0; index < modules.length; index += 1) {
-    const { slug, name, actions } = modules[index];
+    const { slug, name } = modules[index];
+    const actions = Object.keys(modules[index].actions);
     const modulo = await prisma.modulo.upsert({
       where: { slug },
       update: { nombre: name, orden: index + 1, estado: 1 },
       create: { slug, nombre: name, orden: index + 1, estado: 1 },
       select: { id: true },
-    });
-
-    await prisma.permiso.updateMany({
-      where: { idModulo: modulo.id, accion: { notIn: actions }, estado: 1 },
-      data: { estado: 0 },
     });
 
     for (const action of actions) {
@@ -54,7 +34,21 @@ async function main() {
     }
   }
 
-  console.log("ORBIX module-specific permissions are ready.");
+  // Como en CHAVIX, los roles administradores figuran con todos los permisos asignados.
+  const catalog = new Map(modules.map((entry) => [entry.slug, entry.actions]));
+  const permissions = (
+    await prisma.permiso.findMany({
+      where: { estado: 1 },
+      select: { id: true, accion: true, modulo: { select: { slug: true } } },
+    })
+  ).filter(({ accion, modulo }) => catalog.get(modulo.slug)?.[accion]);
+  const adminRoles = await prisma.rol.findMany({ where: { esAdmin: true }, select: { id: true } });
+  await prisma.rolPermiso.createMany({
+    data: adminRoles.flatMap((role) => permissions.map(({ id }) => ({ idRol: role.id, idPermiso: id }))),
+    skipDuplicates: true,
+  });
+
+  console.log(`ORBIX permissions are ready: ${permissions.length} permisos, ${adminRoles.length} roles administradores.`);
 }
 
 main()

@@ -2,8 +2,11 @@ import { randomUUID } from "node:crypto";
 import { compare } from "bcryptjs";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { createSession, sessionCookieName } from "@/lib/session";
-import { verifyTotp } from "@/lib/mfa";
+import { createSession, rememberedSessionSeconds, sessionCookieName, sessionSeconds } from "@/lib/session";
+
+// Igual que CHAVIX: 5 intentos fallidos por minuto para cada usuario + IP.
+const maxAttempts = 5;
+const attemptWindowMs = 60_000;
 
 export async function POST(request: Request) {
   let body: unknown;
@@ -50,59 +53,60 @@ export async function POST(request: Request) {
       OR: [{ username: identifier }, { email: identifier }],
       estado: "ACTIVO",
     },
-    select: { id: true, username: true, password: true, mfaEnabled: true, mfaSecret: true, lockedUntil: true, failedLoginCount: true },
+    select: { id: true, username: true, password: true },
   });
 
-  const validPassword = user ? await compare(body.password, user.password) : false;
-  if (user?.lockedUntil && user.lockedUntil.getTime() > Date.now()) {
-    await prisma.intentoLogin.create({ data: { usuarioId: user.id, identifier, ip, exitoso: false, motivo: "CUENTA_BLOQUEADA" } });
-    return NextResponse.json({ error: "La cuenta está temporalmente bloqueada. Inténtalo más tarde." }, { status: 423 });
+  // El intento se anota antes de comprobar la contraseña, para que las peticiones
+  // simultáneas también cuenten para el límite.
+  const attempt = await prisma.intentoLogin.create({
+    data: { usuarioId: user?.id, identifier, ip, exitoso: false, motivo: user ? "CREDENCIALES_INVALIDAS" : "USUARIO_NO_EXISTENTE" },
+  });
+  const since = new Date(attempt.createdAt.getTime() - attemptWindowMs);
+  const lastSuccess = await prisma.intentoLogin.findFirst({
+    where: { identifier, ip, exitoso: true, createdAt: { gt: since } },
+    orderBy: { createdAt: "desc" },
+    select: { createdAt: true },
+  });
+  const recent = await prisma.intentoLogin.findMany({
+    where: { identifier, ip, exitoso: false, createdAt: { gt: lastSuccess?.createdAt ?? since } },
+    orderBy: { createdAt: "asc" },
+    select: { createdAt: true },
+    take: maxAttempts + 1,
+  });
+  if (recent.length > maxAttempts) {
+    // Los intentos rechazados no alargan la espera.
+    await prisma.intentoLogin.delete({ where: { id: attempt.id } });
+    const seconds = Math.max(1, Math.ceil((recent[0].createdAt.getTime() + attemptWindowMs - Date.now()) / 1000));
+    return NextResponse.json(
+      { error: `Demasiados intentos fallidos. Intente de nuevo en ${seconds} segundos.` },
+      { status: 429, headers: { "Retry-After": String(seconds) } },
+    );
   }
+
+  const validPassword = user ? await compare(body.password, user.password) : false;
   if (!user || !validPassword) {
-    if (user) {
-      const failedCount = user.failedLoginCount + 1;
-      await prisma.usuario.update({
-        where: { id: user.id },
-        data: {
-          failedLoginCount: failedCount,
-          lastFailedAt: new Date(),
-          lockedUntil: failedCount >= 5 ? new Date(Date.now() + 15 * 60 * 1000) : null,
-        },
-      });
-      await prisma.intentoLogin.create({ data: { usuarioId: user.id, identifier, ip, exitoso: false, motivo: "CREDENCIALES_INVALIDAS" } });
-    } else {
-      await prisma.intentoLogin.create({ data: { identifier, ip, exitoso: false, motivo: "USUARIO_NO_EXISTENTE" } });
-    }
     return NextResponse.json(
       { error: "Usuario o contraseña incorrectos." },
       { status: 401 },
     );
   }
 
-  if (user.mfaEnabled) {
-    const mfaCode = "mfaCode" in body && typeof body.mfaCode === "string" ? body.mfaCode.trim() : "";
-    if (!user.mfaSecret || !verifyTotp(user.mfaSecret, mfaCode)) {
-      await prisma.intentoLogin.create({ data: { usuarioId: user.id, identifier, ip, exitoso: false, motivo: "MFA_INVALIDO" } });
-      return NextResponse.json({ error: "Código MFA inválido.", mfaRequired: true }, { status: 401 });
-    }
-  }
-
   const sessionId = randomUUID();
-  const expiresAt = new Date(Date.now() + 60 * 60 * 8 * 1000);
+  const seconds = "remember" in body && body.remember === true ? rememberedSessionSeconds : sessionSeconds;
+  const expiresAt = new Date(Date.now() + seconds * 1000);
   await prisma.$transaction([
-    prisma.usuario.update({ where: { id: user.id }, data: { failedLoginCount: 0, lockedUntil: null, lastFailedAt: null } }),
     prisma.sesionUsuario.create({ data: { id: sessionId, usuarioId: user.id, ip, agente: agent, activa: true, expiresAt } }),
-    prisma.intentoLogin.create({ data: { usuarioId: user.id, identifier, ip, exitoso: true, motivo: "LOGIN_EXITOSO" } }),
+    prisma.intentoLogin.update({ where: { id: attempt.id }, data: { exitoso: true, motivo: "LOGIN_EXITOSO" } }),
     prisma.auditoriaSystem.create({ data: { tabla: "usuarios", accion: "INICIAR_SESION", registroId: user.id, idUsuario: user.id, datosDespues: { ip, sessionId } } }),
   ]);
 
   const response = NextResponse.json({ ok: true });
-  response.cookies.set(sessionCookieName, createSession(user.id, user.username, sessionId), {
+  response.cookies.set(sessionCookieName, createSession(user.id, user.username, sessionId, seconds), {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
     path: "/",
-    maxAge: 60 * 60 * 8,
+    maxAge: seconds,
   });
   return response;
 }

@@ -23,13 +23,16 @@ function signature(input: string, secret: string) {
   return createHmac("sha256", secret).update(input).digest("base64url");
 }
 
-export function createSession(userId: number, username: string, sessionId = randomUUID()) {
+export const sessionSeconds = 60 * 60 * 8;
+export const rememberedSessionSeconds = 60 * 60 * 24 * 30;
+
+export function createSession(userId: number, username: string, sessionId = randomUUID(), seconds = sessionSeconds) {
   const now = Math.floor(Date.now() / 1000);
   const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString(
     "base64url",
   );
   const payload = Buffer.from(
-    JSON.stringify({ sub: String(userId), username, sid: sessionId, iat: now, exp: now + 60 * 60 * 8 }),
+    JSON.stringify({ sub: String(userId), username, sid: sessionId, iat: now, exp: now + seconds }),
   ).toString("base64url");
   const input = `${header}.${payload}`;
   return `${input}.${signature(input, sessionSecret())}`;

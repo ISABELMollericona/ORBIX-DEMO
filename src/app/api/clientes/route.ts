@@ -11,6 +11,8 @@ const documentPatterns: Record<string, RegExp> = {
   OD: /^[A-Z0-9-]{1,15}$/,
 };
 
+const duplicateDocumentError = "Ya existe un cliente con ese número de documento.";
+
 function isValidDocument(type: string, value: string) {
   const pattern = Object.prototype.hasOwnProperty.call(documentPatterns, type)
     ? documentPatterns[type]
@@ -114,7 +116,7 @@ export async function POST(request: Request) {
     body.nitCi.trim().length > 40 ||
     !isValidDocument(body.tipoDocumento, body.nitCi.trim())
   ) {
-    return NextResponse.json({ error: "Nombre o tipo de documento inválidos." }, { status: 400 });
+    return NextResponse.json({ error: "Documento inválido" }, { status: 400 });
   }
   if (
     ("complemento" in body && body.complemento !== null && typeof body.complemento !== "string") ||
@@ -125,7 +127,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Los datos de contacto deben ser texto válido." }, { status: 400 });
   }
 
-  const nitCi = body.nitCi.trim();
+  const nitCi = body.nitCi.trim().toUpperCase();
+  const estado = "estado" in body && body.estado === "INACTIVO" ? "INACTIVO" : "ACTIVO";
   const complemento =
     "complemento" in body && typeof body.complemento === "string"
       ? body.complemento.trim().slice(0, 20) || null
@@ -148,9 +151,16 @@ export async function POST(request: Request) {
   });
   if (!user) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
 
+  // En CHAVIX el número de documento es único.
+  const duplicate = await prisma.cliente.findFirst({
+    where: { nitCi: { equals: nitCi, mode: "insensitive" } },
+    select: { id: true },
+  });
+  if (duplicate) return NextResponse.json({ error: duplicateDocumentError }, { status: 409 });
+
   const customer = await prisma.cliente.create({
     data: {
-      nombre: body.nombre.trim(),
+      nombre: body.nombre.trim().toUpperCase(),
       tipoDocumento: body.tipoDocumento,
       nitCi,
       complemento,
@@ -160,11 +170,11 @@ export async function POST(request: Request) {
           ? body.telefono.trim().slice(0, 40) || null
           : null,
       direccion,
-      estado: "ACTIVO",
+      estado,
     },
     select: { id: true, nombre: true, tipoDocumento: true, nitCi: true },
   });
-  return NextResponse.json({ customer }, { status: 201 });
+  return NextResponse.json({ customer, message: "Cliente registrado correctamente" }, { status: 201 });
 }
 
 export async function PATCH(request: Request) {
@@ -203,7 +213,12 @@ export async function PATCH(request: Request) {
       data: { estado: body.estado },
     });
     if (!result.count) return NextResponse.json({ error: "El cliente no existe." }, { status: 404 });
-    return NextResponse.json({ ok: true, id: body.id, estado: body.estado });
+    return NextResponse.json({
+      ok: true,
+      id: body.id,
+      estado: body.estado,
+      message: body.estado === "ACTIVO" ? "Cliente activado correctamente" : "Cliente desactivado correctamente",
+    });
   }
 
   if (
@@ -219,14 +234,15 @@ export async function PATCH(request: Request) {
     body.nitCi.trim().length > 40 ||
     !isValidDocument(body.tipoDocumento, body.nitCi.trim())
   ) {
-    return NextResponse.json({ error: "Nombre o tipo de documento inválidos." }, { status: 400 });
+    return NextResponse.json({ error: "Documento inválido" }, { status: 400 });
   }
   const optionalText = (key: string, limit: number) => {
     const value = key in body ? body[key as keyof typeof body] : undefined;
     if (value !== undefined && value !== null && typeof value !== "string") return undefined;
     return typeof value === "string" ? value.trim().slice(0, limit) || null : null;
   };
-  const nitCi = optionalText("nitCi", 40);
+  const nitCi = optionalText("nitCi", 40)?.toUpperCase();
+  const estado = "estado" in body && (body.estado === "ACTIVO" || body.estado === "INACTIVO") ? body.estado : undefined;
   const complemento = optionalText("complemento", 20);
   const correo = optionalText("correo", 254);
   const telefono = optionalText("telefono", 40);
@@ -237,13 +253,29 @@ export async function PATCH(request: Request) {
   if (correo && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo)) {
     return NextResponse.json({ error: "El correo del cliente no es válido." }, { status: 400 });
   }
+  if (estado === "INACTIVO") {
+    const deleteAccess = await requirePermission("clientes", "ELIMINAR");
+    if ("error" in deleteAccess) {
+      return NextResponse.json({ error: deleteAccess.error }, { status: deleteAccess.status });
+    }
+  }
+  // Solo se comprueba si cambia el número, para poder editar registros ya duplicados.
+  const current = await prisma.cliente.findUnique({ where: { id: body.id }, select: { nitCi: true } });
+  if (nitCi && current && current.nitCi?.toLowerCase() !== nitCi.toLowerCase()) {
+    const duplicate = await prisma.cliente.findFirst({
+      where: { id: { not: body.id }, nitCi: { equals: nitCi, mode: "insensitive" } },
+      select: { id: true },
+    });
+    if (duplicate) return NextResponse.json({ error: duplicateDocumentError }, { status: 409 });
+  }
   try {
     const customer = await prisma.cliente.update({
       where: { id: body.id },
       data: {
-        nombre: body.nombre.trim(),
+        nombre: body.nombre.trim().toUpperCase(),
         tipoDocumento: body.tipoDocumento,
         nitCi,
+        estado,
         complemento,
         correo,
         telefono,
@@ -260,7 +292,7 @@ export async function PATCH(request: Request) {
         estado: true,
       },
     });
-    return NextResponse.json({ customer });
+    return NextResponse.json({ customer, message: "Cliente actualizado correctamente" });
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {
       return NextResponse.json({ error: "El cliente no existe." }, { status: 404 });

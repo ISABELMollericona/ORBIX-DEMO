@@ -20,7 +20,7 @@ export async function GET() {
     });
   }
 
-  const [pendingInvoices, sentCount, packages] = await Promise.all([
+  const [pendingInvoices, sentCount, packages, config] = await Promise.all([
     prisma.factura.findMany({
       where: {
         sucursalId: { in: branchIds },
@@ -39,7 +39,7 @@ export async function GET() {
         nitCi: true,
         sucursalId: true,
         sucursal: { select: { nombre: true } },
-        siatFactura: { select: { estado: true, respuestaSiat: true } },
+        siatFactura: { select: { estado: true, respuestaSiat: true, sector: true } },
       },
     }),
     prisma.factura.count({
@@ -50,6 +50,7 @@ export async function GET() {
       },
     }),
     prisma.siatPaquete.findMany({
+      where: { idEvento: null },
       orderBy: { id: "desc" },
       take: 50,
       select: {
@@ -64,10 +65,12 @@ export async function GET() {
         estadoEnvio: true,
         intentosEnvio: true,
         proximoReintento: true,
+        sector: true,
         createdAt: true,
         updatedAt: true,
       },
     }),
+    prisma.siatConfig.findFirst({ where: { activo: true }, orderBy: { id: "desc" }, select: { cufd: true, codigoPuntoVenta: true } }),
   ]);
   const failedPackages = packages.filter((item) =>
     ["ERROR", "RECHAZADA", "FALLIDO"].includes(item.estadoEnvio.toUpperCase()) ||
@@ -76,6 +79,8 @@ export async function GET() {
 
   return NextResponse.json({
     branches,
+    cufdActivo: config?.cufd ? `${config.cufd.slice(0, 24)}...` : null,
+    puntoVenta: config?.codigoPuntoVenta ?? "0",
     summary: { pending: pendingInvoices.length, sent: sentCount, packages: packages.length, failedPackages },
     pendingInvoices: pendingInvoices.map((invoice) => ({
       id: invoice.id,
@@ -83,6 +88,7 @@ export async function GET() {
       date: invoice.fecha,
       state: invoice.estado,
       siatState: invoice.siatFactura?.estado ?? null,
+      sector: invoice.siatFactura?.sector ?? 1,
       amount: Number(invoice.montoTotal),
       customer: invoice.nombreCliente,
       nitCi: invoice.nitCi,

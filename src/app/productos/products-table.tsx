@@ -1,15 +1,17 @@
 "use client";
 
+import { desktopApi, printPage } from "@/lib/desktop";
 import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
-import Link from "next/link";
+import { loadColumnWidths, productColumnResizeKey, saveColumnWidths } from "@/lib/column-resize";
 import { useRouter } from "next/navigation";
 import ExcelJS from "exceljs";
-import { Columns3, Download, Eye, FileSpreadsheet, FileUp, Menu, Pencil, Printer, RefreshCw, Search, ToggleLeft } from "lucide-react";
-import { ModalDialog } from "@/components/modal-dialog";
-import { ProductDetailsDialog } from "@/components/product-details-dialog";
+import { Columns3, Download, Eye, FileSpreadsheet, FileText, FileUp, MoreVertical, Pencil, Plus, RefreshCw, Search, Tags, ToggleLeft, Wrench } from "lucide-react";
+import { ActionsMenu, type MenuItem } from "@/components/actions-menu";
 import { useRowContextMenu } from "@/components/row-context-menu";
-import { ProductCreator } from "./product-creator";
-import { ProductRow, type ProductColumnKey } from "./product-row";
+import { confirmDialog, toast } from "@/lib/notify";
+import { useTouchLayout } from "@/lib/use-touch-layout";
+import { ProductForm } from "./product-form";
+import { ProductRow, productColumnText, productColumnValue, type Product, type ProductColumnKey } from "./product-row";
 
 type Subcategory = {
   id: number;
@@ -17,8 +19,7 @@ type Subcategory = {
   estado: string;
   categoria: { id: number; nombre: string; estado: string };
 };
-type CatalogOption = { id: number; nombre: string; estado: string; abreviatura?: string | null };
-type CategoryOption = { id: number; nombre: string; estado: string };
+type CatalogOption = { id: number; nombre: string; estado: string };
 type ImportField =
   | "codigo"
   | "nombre"
@@ -51,71 +52,35 @@ type ImportReport = {
   additionalErrors: number;
   concurrentDuplicates: number;
 };
-type Product = {
-  id: number;
-  codigo: string | null;
-  codigoBarras: string | null;
-  nombre: string;
-  nombreGenerico: string | null;
-  presentacion: string | null;
-  alertaCaducidadDias: number | null;
-  ubicacion: string | null;
-  precioCompra: number;
-  precioVenta: number;
-  margenUtilidad: number | null;
-  codigoProductoSin: number | null;
-  codigoActividadSin: string | null;
-  cantMinInventario: number | null;
-  cantMaxInventario: number | null;
-  cantMinPedido: number | null;
-  idSubcategoria: number | null;
-  idMarca: number | null;
-  idUnidadMedida: number | null;
-  estado: string;
-  createdAt: string;
-  updatedAt: string;
-  granel: boolean;
-  perecedero: boolean;
-  controlInventario: boolean;
-  disponible: number;
-  subcategoria: { nombre: string; categoria: { nombre: string } } | null;
-  marca: { nombre: string } | null;
-  unidadMedida: { nombre: string; abreviatura: string | null } | null;
-};
-
-const productMoney = new Intl.NumberFormat("es-BO", { style: "currency", currency: "BOB" });
-
 const columnOptions: Array<{ key: ProductColumnKey; label: string }> = [
   { key: "codigo", label: "Código" },
-  { key: "nombre", label: "Nombre comercial" },
-  { key: "nombreGenerico", label: "Nombre genérico" },
+  { key: "nombre", label: "Nombre Comercial" },
+  { key: "nombreGenerico", label: "Nombre Genérico" },
   { key: "presentacion", label: "Presentación" },
   { key: "marca", label: "Marca" },
   { key: "categoria", label: "Categoría" },
-  { key: "subcategoria", label: "Sub categoría" },
-  { key: "unidadMedida", label: "Unidad de medida" },
-  { key: "codigoBarras", label: "Código de barras" },
-  { key: "codigoProductoSin", label: "Código de producto SIN" },
-  { key: "codigoActividadSin", label: "Código de actividad SIN" },
-  { key: "precioCompra", label: "Precio de compra" },
-  { key: "margenUtilidad", label: "Margen de utilidad (%)" },
-  { key: "precioVenta", label: "Precio de venta" },
+  { key: "subcategoria", label: "Sub Categoría" },
+  { key: "unidadMedida", label: "Unidad Medida" },
+  { key: "codigoBarras", label: "Código Barras" },
+  { key: "codigoProductoSin", label: "Código Impuestos" },
+  { key: "productoSin", label: "Producto Impuestos" },
+  { key: "codigoActividadSin", label: "Código Actividad" },
+  { key: "precioCompra", label: "Precio Compra" },
+  { key: "margenUtilidad", label: "Margen Utilidad[%]" },
+  { key: "precioVenta", label: "Precio Venta" },
   { key: "disponible", label: "Stock" },
-  { key: "cantMinInventario", label: "Mínimo stock" },
-  { key: "cantMaxInventario", label: "Máximo stock" },
-  { key: "cantMinPedido", label: "Cantidad mínima de pedido" },
-  { key: "controlInventario", label: "Control inventario" },
+  { key: "cantMinInventario", label: "Mínimo Stock" },
+  { key: "cantMaxInventario", label: "Máximo Stock" },
+  { key: "controlInventario", label: "Ctrl. Inventario" },
   { key: "estado", label: "Estado" },
   { key: "createdAt", label: "Fecha creación" },
   { key: "updatedAt", label: "Fecha actualización" },
-  { key: "alertaCaducidadDias", label: "Alerta de caducidad (días)" },
-  { key: "ubicacion", label: "Ubicación" },
-  { key: "granel", label: "A granel" },
-  { key: "perecedero", label: "Perecedero" },
 ];
 
-const columnStorageKey = "orbix_product_columns_v2";
-const columnWidthsStorageKey = "orbix_product_column_widths_v1";
+const searchColumns: ProductColumnKey[] = ["codigo", "nombre", "nombreGenerico", "presentacion", "marca", "categoria", "subcategoria", "codigoBarras"];
+
+const columnStorageKey = "orbix_product_columns_v3";
+const columnWidthsStorageKey = productColumnResizeKey;
 const allColumnKeys = columnOptions.map((column) => column.key);
 const defaultColumnWidths: Partial<Record<ProductColumnKey, number>> = {
   codigo: 100,
@@ -128,6 +93,7 @@ const defaultColumnWidths: Partial<Record<ProductColumnKey, number>> = {
   unidadMedida: 125,
   codigoBarras: 150,
   codigoProductoSin: 155,
+  productoSin: 220,
   codigoActividadSin: 155,
   precioCompra: 125,
   margenUtilidad: 135,
@@ -135,15 +101,10 @@ const defaultColumnWidths: Partial<Record<ProductColumnKey, number>> = {
   disponible: 100,
   cantMinInventario: 115,
   cantMaxInventario: 115,
-  cantMinPedido: 130,
   controlInventario: 135,
   estado: 105,
   createdAt: 135,
   updatedAt: 145,
-  alertaCaducidadDias: 150,
-  ubicacion: 150,
-  granel: 100,
-  perecedero: 110,
 };
 const importHeaderAliases: Record<string, ImportField> = {
   codigo: "codigo",
@@ -330,111 +291,49 @@ function buildImportRows(matrix: string[][]): { rows: Record<string, ImportValue
   return { rows, errors };
 }
 
-function getColumnValue(product: Product, column: ProductColumnKey): string | number | null {
-  switch (column) {
-    case "codigo":
-      return product.codigo;
-    case "nombre":
-      return product.nombre;
-    case "nombreGenerico":
-      return product.nombreGenerico;
-    case "presentacion":
-      return product.presentacion;
-    case "marca":
-      return product.marca?.nombre ?? null;
-    case "subcategoria":
-      return product.subcategoria?.nombre ?? null;
-    case "unidadMedida":
-      return product.unidadMedida?.abreviatura || product.unidadMedida?.nombre || null;
-    case "alertaCaducidadDias":
-      return product.alertaCaducidadDias;
-    case "ubicacion":
-      return product.ubicacion;
-    case "categoria":
-      return product.subcategoria?.categoria.nombre ?? null;
-    case "codigoBarras":
-      return product.codigoBarras;
-    case "codigoProductoSin":
-      return product.codigoProductoSin;
-    case "codigoActividadSin":
-      return product.codigoActividadSin;
-    case "precioCompra":
-      return product.precioCompra;
-    case "margenUtilidad":
-      return product.margenUtilidad ??
-        (product.precioCompra > 0
-          ? ((product.precioVenta - product.precioCompra) / product.precioCompra) * 100
-          : null);
-    case "disponible":
-      return product.controlInventario ? product.disponible : null;
-    case "precioVenta":
-      return product.precioVenta;
-    case "cantMinInventario":
-      return product.cantMinInventario;
-    case "cantMaxInventario":
-      return product.cantMaxInventario;
-    case "cantMinPedido":
-      return product.cantMinPedido;
-    case "controlInventario":
-      return product.controlInventario ? "Sí" : "No";
-    case "estado":
-      return product.estado;
-    case "createdAt":
-      return product.createdAt;
-    case "updatedAt":
-      return product.updatedAt;
-    case "granel":
-      return product.granel ? "Sí" : "No";
-    case "perecedero":
-      return product.perecedero ? "Sí" : "No";
-  }
-}
-
 export function ProductsTable({
   products,
   categories,
   subcategories,
   brands,
-  units,
+  sinCodes,
+  viewBar,
   canCreate,
   canEdit,
   canDeactivate,
   initialEditProductId,
 }: {
   products: Product[];
-  categories: CategoryOption[];
+  categories: CatalogOption[];
   subcategories: Subcategory[];
   brands: CatalogOption[];
-  units: CatalogOption[];
+  sinCodes: Array<{ codigo: number; descripcion: string }>;
+  viewBar: { current: string; value: string; options: Array<{ value: string; label: string }> } | null;
   canCreate: boolean;
   canEdit: boolean;
   canDeactivate: boolean;
   initialEditProductId?: number;
 }) {
   const router = useRouter();
+  const touchLayout = useTouchLayout();
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const gb = (name: string) => (touchLayout === "desktop" ? "" : ` ${name}`);
   const [query, setQuery] = useState("");
   const [secondQuery, setSecondQuery] = useState("");
   const [searchColumn, setSearchColumn] = useState<"all" | ProductColumnKey>("all");
   const [categoryFilter, setCategoryFilter] = useState("");
   const [subcategoryFilter, setSubcategoryFilter] = useState("");
   const [brandFilter, setBrandFilter] = useState("");
-  const [unitFilter, setUnitFilter] = useState("");
-  const [granelOnly, setGranelOnly] = useState(false);
-  const [perecederoOnly, setPerecederoOnly] = useState(false);
-  const [inventoryOnly, setInventoryOnly] = useState(false);
   const [visibleColumns, setVisibleColumns] = useState<ProductColumnKey[]>(allColumnKeys);
   const [draftColumns, setDraftColumns] = useState<ProductColumnKey[]>(allColumnKeys);
   const [columnWidths, setColumnWidths] = useState<Partial<Record<ProductColumnKey, number>>>({});
   const [columnWidthsLoaded, setColumnWidthsLoaded] = useState(false);
-  const [storageError, setStorageError] = useState("");
-  const [detailsProduct, setDetailsProduct] = useState<Product | null>(null);
   const [deactivating, setDeactivating] = useState(false);
-  const [confirmStatusChange, setConfirmStatusChange] = useState(false);
   const [actionError, setActionError] = useState("");
-  const [exportDialogOpen, setExportDialogOpen] = useState(false);
   const [printCatalog, setPrintCatalog] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [assigning, setAssigning] = useState(false);
   const columnsMenuRef = useRef<HTMLDetailsElement>(null);
-  const actionsMenuRef = useRef<HTMLDetailsElement>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
   const columnResizeRef = useRef<{ key: ProductColumnKey; startX: number; startWidth: number } | null>(null);
   const [importing, setImporting] = useState(false);
@@ -468,7 +367,7 @@ export function ProductsTable({
     {
       label: "Ver detalles",
       icon: <Eye size={14} />,
-      onSelect: () => setDetailsProduct(product),
+      onSelect: () => toast("Funcionalidad de ver detalles próximamente disponible", "info"),
     },
   ]);
 
@@ -487,7 +386,7 @@ export function ProductsTable({
         }
       }
     } catch {
-      setStorageError("No se pudieron cargar las columnas guardadas en este navegador.");
+      setActionError("No se pudieron cargar las columnas guardadas en este navegador.");
     }
   }, []);
 
@@ -514,17 +413,24 @@ export function ProductsTable({
         setColumnWidths(savedWidths);
       }
     } catch {
-      setStorageError("No se pudieron cargar los anchos de columna guardados en este navegador.");
+      setActionError("No se pudieron cargar los anchos de columna guardados en este navegador.");
     } finally {
       setColumnWidthsLoaded(true);
     }
+    // Los anchos del servidor mandan, como en CHAVIX.
+    void loadColumnWidths(productColumnResizeKey).then((saved) => {
+      if (saved) setColumnWidths(Object.fromEntries(Object.entries(saved).filter(([key]) => isProductColumnKey(key))));
+    });
   }, []);
+
+  // Se envía al servidor cuando el usuario deja de arrastrar.
+  const serverWidthsTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     if (!printCatalog) return;
     const handleAfterPrint = () => setPrintCatalog(false);
     window.addEventListener("afterprint", handleAfterPrint);
-    const frame = window.requestAnimationFrame(() => window.print());
+    const frame = window.requestAnimationFrame(() => void printPage("letter", true).then(() => { if (desktopApi()) handleAfterPrint(); }));
     return () => {
       window.cancelAnimationFrame(frame);
       window.removeEventListener("afterprint", handleAfterPrint);
@@ -538,8 +444,10 @@ export function ProductsTable({
     try {
       localStorage.setItem(columnWidthsStorageKey, JSON.stringify(nextWidths));
     } catch {
-      setStorageError("No se pudieron guardar los anchos de columna en este navegador.");
+      setActionError("No se pudieron guardar los anchos de columna en este navegador.");
     }
+    window.clearTimeout(serverWidthsTimer.current);
+    serverWidthsTimer.current = window.setTimeout(() => void saveColumnWidths(productColumnResizeKey, nextWidths as Record<string, number>), 600);
   }
 
   const effectiveColumns = visibleColumns.length ? visibleColumns : [columnOptions[0].key];
@@ -571,46 +479,23 @@ export function ProductsTable({
   }
 
   const filteredProducts = useMemo(() => {
-    const firstQuery = query.trim().toLocaleLowerCase("es");
-    const normalizedSecondQuery = secondQuery.trim().toLocaleLowerCase("es");
-    const filtered = products.filter((product) => {
-      if (
-        categoryFilter &&
-        product.subcategoria?.categoria.nombre !== categoryFilter
-      ) {
-        return false;
-      }
-      if (subcategoryFilter && String(product.idSubcategoria ?? "") !== subcategoryFilter) {
-        return false;
-      }
-      if (brandFilter && String(product.idMarca ?? "") !== brandFilter) {
-        return false;
-      }
-      if (unitFilter && String(product.idUnidadMedida ?? "") !== unitFilter) {
-        return false;
-      }
-      if (granelOnly && !product.granel) return false;
-      if (perecederoOnly && !product.perecedero) return false;
-      if (inventoryOnly && !product.controlInventario) return false;
-
-      const matchesQuery = (value: string) => {
-        if (!value) return true;
-        const values =
-          searchColumn === "all"
-            ? columnOptions.map((column) => getColumnValue(product, column.key))
-            : [getColumnValue(product, searchColumn)];
-        return values.some((candidate) =>
-          String(candidate ?? "").toLocaleLowerCase("es").includes(value),
-        );
-      };
-
-      return matchesQuery(firstQuery) && matchesQuery(normalizedSecondQuery);
-    });
+    const matches = (product: Product, text: string, columns: ProductColumnKey[]) => {
+      const term = text.trim().toLocaleLowerCase("es");
+      return !term || columns.some((column) => productColumnText(product, column).toLocaleLowerCase("es").includes(term));
+    };
+    const everyColumn = columnOptions.map((column) => column.key);
+    const filtered = products.filter((product) =>
+      (!categoryFilter || String(product.subcategoria?.idCategoria ?? "") === categoryFilter) &&
+      (!subcategoryFilter || String(product.idSubcategoria ?? "") === subcategoryFilter) &&
+      (!brandFilter || String(product.idMarca ?? "") === brandFilter) &&
+      matches(product, query, searchColumn === "all" || touchLayout === "mobile" ? searchColumns : [searchColumn]) &&
+      matches(product, secondQuery, everyColumn),
+    );
 
     if (!sort) return filtered;
     return filtered.sort((left, right) => {
-      const leftValue = getColumnValue(left, sort.column);
-      const rightValue = getColumnValue(right, sort.column);
+      const leftValue = productColumnValue(left, sort.column);
+      const rightValue = productColumnValue(right, sort.column);
       const comparison =
         typeof leftValue === "number" && typeof rightValue === "number"
           ? leftValue - rightValue
@@ -620,20 +505,7 @@ export function ProductsTable({
             });
       return sort.direction === "asc" ? comparison : -comparison;
     });
-  }, [
-    products,
-    query,
-    secondQuery,
-    searchColumn,
-    categoryFilter,
-    subcategoryFilter,
-    brandFilter,
-    unitFilter,
-    granelOnly,
-    perecederoOnly,
-    inventoryOnly,
-    sort,
-  ]);
+  }, [products, query, secondQuery, searchColumn, categoryFilter, subcategoryFilter, brandFilter, sort, touchLayout]);
 
   const selectedProduct =
     filteredProducts.find((product) => product.id === selectedProductId) ?? null;
@@ -649,16 +521,16 @@ export function ProductsTable({
   }, [initialEditProductId, products]);
   function applyColumns() {
     if (!draftColumns.length) {
-      setStorageError("Selecciona al menos una columna para mostrar.");
+      toast("Selecciona al menos una columna para mostrar.", "warning");
       return;
     }
-    setVisibleColumns(draftColumns);
+    const ordered = allColumnKeys.filter((key) => draftColumns.includes(key));
+    setVisibleColumns(ordered);
     if (columnsMenuRef.current) columnsMenuRef.current.open = false;
-    setStorageError("");
     try {
-      localStorage.setItem(columnStorageKey, JSON.stringify(draftColumns));
+      localStorage.setItem(columnStorageKey, JSON.stringify(ordered));
     } catch {
-      setStorageError("No se pudieron guardar las columnas en este navegador.");
+      setActionError("No se pudieron guardar las columnas en este navegador.");
     }
   }
 
@@ -670,79 +542,32 @@ export function ProductsTable({
     );
   }
 
-  function exportVisibleProducts() {
-    const header = effectiveColumns.map((key) =>
-      columnOptions.find((column) => column.key === key)?.label ?? key,
-    );
-    const rows = filteredProducts.map((product) =>
-      effectiveColumns.map((key) => {
-        const value = getColumnValue(product, key);
-        if (key === "createdAt" || key === "updatedAt") {
-          return value ? new Date(String(value)).toLocaleDateString("es-BO") : "";
-        }
-        return value ?? "";
-      }),
-    );
-    const csv = `\uFEFF${[header, ...rows]
-      .map((row) =>
-        row
-          .map((value) => {
-            const text = String(value);
-            const safeText = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
-            return `"${safeText.replace(/"/g, '""')}"`;
-          })
-          .join(","),
-      )
-      .join("\r\n")}`;
-    const file = new Blob([csv], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(file);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `orbix-productos-${new Date().toISOString().slice(0, 10)}.csv`;
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    setExportDialogOpen(false);
-    if (actionsMenuRef.current) actionsMenuRef.current.open = false;
-  }
-
-  async function exportVisibleProductsXlsx() {
+  // Las columnas de exportación son fijas, como en CHAVIX.
+  async function exportXlsx() {
     setActionError("");
     try {
+      const columns: Array<[string, (product: Product) => string | number]> = [
+        ["Código", (product) => product.codigo ?? ""],
+        ["Nombre Comercial", (product) => product.nombre],
+        ["Nombre Genérico", (product) => product.nombreGenerico ?? ""],
+        ["Marca", (product) => product.marca?.nombre ?? ""],
+        ["Categoría", (product) => product.subcategoria?.categoria.nombre ?? ""],
+        ["Subcategoría", (product) => product.subcategoria?.nombre ?? ""],
+        ["Precio Compra", (product) => product.precioCompra],
+        ["Precio Venta", (product) => product.precioVenta],
+        ["Stock Mínimo", (product) => product.cantMinInventario ?? ""],
+        ["Código Barras", (product) => product.codigoBarras ?? ""],
+        ["Unidad de Medida", (product) => product.unidadMedida?.nombre ?? ""],
+      ];
       const workbook = new ExcelJS.Workbook();
       workbook.creator = "ORBIX";
       const worksheet = workbook.addWorksheet("Productos");
-      const header = effectiveColumns.map((key) =>
-        columnOptions.find((column) => column.key === key)?.label ?? key,
-      );
-      const rows = filteredProducts.map((product) =>
-        effectiveColumns.map((key) => {
-          const value = getColumnValue(product, key);
-          if (key === "createdAt" || key === "updatedAt") {
-            return value ? new Date(String(value)).toLocaleDateString("es-BO") : "";
-          }
-          return value ?? "";
-        }),
-      );
-      worksheet.addRows([header, ...rows]);
-      worksheet.getRow(1).font = { bold: true, color: { argb: "FFFFFFFF" } };
-      const themeColor = getComputedStyle(document.documentElement)
-        .getPropertyValue("--orbix-brand")
-        .trim()
-        .replace(/^#/, "")
-        .toUpperCase();
-      worksheet.getRow(1).fill = {
-        type: "pattern",
-        pattern: "solid",
-        fgColor: { argb: `FF${themeColor}` },
-      };
-      worksheet.views = [{ state: "frozen", ySplit: 1 }];
-      worksheet.autoFilter = {
-        from: { row: 1, column: 1 },
-        to: { row: 1, column: Math.max(1, header.length) },
-      };
-      worksheet.columns = header.map((label) => ({
-        width: Math.min(Math.max(label.length + 3, 14), 36),
-      }));
+      worksheet.addRows([
+        columns.map(([header]) => header),
+        ...filteredProducts.map((product) => columns.map(([, value]) => value(product))),
+      ]);
+      worksheet.getRow(1).font = { bold: true };
+      worksheet.columns = columns.map(([header]) => ({ width: Math.max(header.length + 3, 14) }));
 
       const buffer = await workbook.xlsx.writeBuffer();
       const file = new Blob([new Uint8Array(buffer)], {
@@ -751,14 +576,11 @@ export function ProductsTable({
       const url = URL.createObjectURL(file);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `orbix-productos-${new Date().toISOString().slice(0, 10)}.xlsx`;
+      link.download = `productos_${new Date().toISOString().slice(0, 10)}.xlsx`;
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      setExportDialogOpen(false);
     } catch (error) {
       setActionError(error instanceof Error ? error.message : "No se pudo exportar el archivo XLSX.");
-    } finally {
-      if (actionsMenuRef.current) actionsMenuRef.current.open = false;
     }
   }
 
@@ -839,18 +661,28 @@ export function ProductsTable({
       setActionError(error instanceof Error ? error.message : "No se pudo importar el archivo.");
     } finally {
       setImporting(false);
-      if (actionsMenuRef.current) actionsMenuRef.current.open = false;
     }
   }
 
-  function printVisibleProducts() {
-    setExportDialogOpen(false);
-    setPrintCatalog(true);
-    if (actionsMenuRef.current) actionsMenuRef.current.open = false;
+  function editSelected() {
+    if (!selectedProduct) {
+      toast("Selecciona primero un producto haciendo clic en una fila.", "warning");
+      return;
+    }
+    setEditingProductId(selectedProduct.id);
   }
 
   async function toggleSelectedProductStatus() {
-    if (!selectedProduct || !canDeactivate) return;
+    if (!canDeactivate) return;
+    if (!selectedProduct) {
+      toast("Selecciona un producto primero haciendo clic en una fila.", "warning");
+      return;
+    }
+    const active = selectedProduct.estado === "ACTIVO";
+    const accepted = await confirmDialog(
+      `Producto: "${selectedProduct.nombre}"\nEstado actual: ${selectedProduct.estado}\n\n¿Deseas ${active ? "INACTIVAR" : "ACTIVAR"} este producto?`,
+    );
+    if (!accepted) return;
 
     setActionError("");
     setDeactivating(true);
@@ -862,139 +694,143 @@ export function ProductsTable({
       });
       const result = (await response.json()) as { error?: string };
       if (!response.ok) throw new Error(result.error || "No se pudo actualizar el estado del producto.");
-      setSelectedProductId(null);
+      toast(`Producto ${active ? "inactivado" : "activado"} correctamente`, "success");
       router.refresh();
     } catch (deactivateError) {
-      setActionError(
-        deactivateError instanceof Error
-          ? deactivateError.message
-          : "No se pudo actualizar el estado del producto.",
-      );
+      toast(deactivateError instanceof Error ? deactivateError.message : "No se pudo actualizar el estado del producto.", "error");
     } finally {
       setDeactivating(false);
     }
   }
 
+  const menuItems: MenuItem[] = [
+    ...(canEdit
+      ? [{
+          label: "Asignar código de impuestos",
+          icon: <Tags size={14} />,
+          onSelect: () => setAssigning(true),
+        }]
+      : []),
+    {
+      label: "Exportar",
+      icon: <Download size={14} />,
+      children: [
+        { label: "Excel (XLSX)", icon: <FileSpreadsheet size={14} />, onSelect: () => void exportXlsx() },
+        { label: "PDF", icon: <FileText size={14} />, onSelect: () => setPrintCatalog(true) },
+      ],
+    },
+    ...(canCreate
+      ? [{
+          label: "Importar",
+          icon: <FileUp size={14} />,
+          children: [{ label: "Excel", icon: <FileSpreadsheet size={14} />, onSelect: () => importInputRef.current?.click() }],
+        }]
+      : []),
+    {
+      label: "Otras actualizaciones",
+      icon: <Wrench size={14} />,
+      onSelect: () => toast('Funcionalidad de "Otras actualizaciones" disponible próximamente.\n\nAquí podrás actualizar precios masivos, estados y otros campos de productos.', "info"),
+    },
+    { label: "Actualizar", icon: <RefreshCw size={14} />, hint: "F5", onSelect: () => router.refresh() },
+  ];
+
   return (
     <section className="products-workspace flex min-h-0 flex-1 flex-col overflow-hidden bg-white">
+      {viewBar && (
+        <div className={`flex shrink-0 items-center gap-2 border-b border-slate-200 px-3.5 py-1.5 text-xs text-slate-600 ${viewBar.value ? "bg-amber-50" : "bg-white"}`}>
+          <label className="flex items-center gap-2 font-semibold">
+            Ver datos de:
+            <select
+              value={viewBar.value}
+              onChange={(event) => router.push(event.target.value ? `/productos?filtro_sucursal=${event.target.value}` : "/productos")}
+              className="h-7 min-w-[210px] rounded-md border border-slate-300 bg-white px-2 text-xs font-normal"
+            >
+              <option value="">{viewBar.current}</option>
+              {viewBar.options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+            </select>
+          </label>
+          {viewBar.value && (
+            <span className="ml-auto rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] text-amber-800">
+              Solo lectura · lo que registres se guarda en {viewBar.current}
+            </span>
+          )}
+        </div>
+      )}
+      {touchLayout === "mobile" && (
+        <button type="button" className="gb-filters-toggle" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)}>
+          <Search size={16} aria-hidden="true" /> Filtros{brandFilter || categoryFilter || subcategoryFilter ? " (activos)" : ""}
+        </button>
+      )}
       <div className="products-filter-panel shrink-0 space-y-2 border-b border-slate-200 bg-white px-3.5 py-2.5">
-        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-          <Filter label="Marca">
-            <select value={brandFilter} onChange={(event) => setBrandFilter(event.target.value)}>
-              <option value="">Todos</option>
-              {brands.map((brand) => <option key={brand.id} value={brand.id}>{brand.nombre}</option>)}
-            </select>
-          </Filter>
-          <Filter label="Categoría">
-            <select
-              value={categoryFilter}
-              onChange={(event) => {
-                setCategoryFilter(event.target.value);
-                setSubcategoryFilter("");
-              }}
-            >
-              <option value="">Todas</option>
-              {categories
-                .filter((category) => category.estado === "ACTIVO")
-                .map((category) => <option key={category.id} value={category.nombre}>{category.nombre}</option>)}
-            </select>
-          </Filter>
-          <Filter label="Sub categoría">
-            <select
-              value={subcategoryFilter}
-              onChange={(event) => setSubcategoryFilter(event.target.value)}
-            >
-              <option value="">Todas</option>
-              {subcategories
-                .filter((subcategory) => !categoryFilter || subcategory.categoria.nombre === categoryFilter)
-                .map((subcategory) => (
-                  <option key={subcategory.id} value={subcategory.id}>{subcategory.nombre}</option>
-                ))}
-            </select>
-          </Filter>
-          <div className="flex min-w-0 items-end gap-1">
-            <div className="min-w-0 flex-1">
-              <Filter label="Unidad de medida">
-                <select value={unitFilter} onChange={(event) => setUnitFilter(event.target.value)}>
-                  <option value="">Todas</option>
-                  {units.map((unit) => <option key={unit.id} value={unit.id}>{unit.nombre}</option>)}
-                </select>
-              </Filter>
-            </div>
-            <details ref={actionsMenuRef} className="relative shrink-0">
-              <summary
-                aria-label="Más opciones del catálogo"
-                className="flex h-[31px] cursor-pointer list-none items-center rounded-lg border border-slate-200 px-2.5 text-slate-600 hover:bg-slate-50"
-              >
-                <Menu size={17} />
-              </summary>
-              <div className="products-actions-menu absolute right-0 z-30 mt-1 w-64 rounded-lg border border-slate-200 bg-white py-1 shadow-xl">
-                <button type="button" onClick={() => { setExportDialogOpen(true); if (actionsMenuRef.current) actionsMenuRef.current.open = false; }}>
-                  <Download size={14} /> Exportar resultados
-                </button>
-                {canCreate && (
-                  <button
-                    type="button"
-                    disabled={importing}
-                    onClick={() => {
-                      if (actionsMenuRef.current) actionsMenuRef.current.open = false;
-                      importInputRef.current?.click();
-                    }}
-                  >
-                    <FileUp size={14} /> {importing ? "Importando…" : "Importar CSV / XLSX"}
-                  </button>
-                )}
-                <Link href="/productos/catalogos" onClick={() => { if (actionsMenuRef.current) actionsMenuRef.current.open = false; }}>
-                  <Columns3 size={14} /> Administrar catálogos
-                </Link>
-                <Link href="/siat/homologacion" onClick={() => { if (actionsMenuRef.current) actionsMenuRef.current.open = false; }}>
-                  <Search size={14} /> Homologación de productos SIAT
-                </Link>
-                <button type="button" onClick={() => { router.refresh(); if (actionsMenuRef.current) actionsMenuRef.current.open = false; }}>
-                  <RefreshCw size={14} /> Actualizar
-                </button>
-              </div>
-            </details>
-            <input
-              ref={importInputRef}
-              type="file"
-              accept=".csv,.xlsx"
-              className="hidden"
-              aria-label="Importar productos desde CSV o XLSX"
-              onChange={(event) => {
-                const file = event.target.files?.[0];
-                event.target.value = "";
-                if (file) void importProducts(file);
-              }}
-            />
+        <div className={`flex flex-wrap items-end gap-2${gb("gb-filter-row")}${filtersOpen ? " gb-open" : ""}`}>
+          <div className={`w-52${gb("gb-filter-field")}`}>
+            <Filter label="Marca">
+              <select value={brandFilter} onChange={(event) => setBrandFilter(event.target.value)}>
+                <option value="">Todos</option>
+                {brands.filter((brand) => brand.estado === "ACTIVO").map((brand) => <option key={brand.id} value={brand.id}>{brand.nombre}</option>)}
+              </select>
+            </Filter>
           </div>
+          <div className={`w-52${gb("gb-filter-field")}`}>
+            <Filter label="Categoría">
+              <select
+                value={categoryFilter}
+                onChange={(event) => {
+                  setCategoryFilter(event.target.value);
+                  setSubcategoryFilter("");
+                }}
+              >
+                <option value="">Todos</option>
+                {categories.filter((category) => category.estado === "ACTIVO").map((category) => <option key={category.id} value={category.id}>{category.nombre}</option>)}
+              </select>
+            </Filter>
+          </div>
+          <div className={`w-52${gb("gb-filter-field")}`}>
+            <Filter label="Sub Categoría">
+              <select value={subcategoryFilter} onChange={(event) => setSubcategoryFilter(event.target.value)}>
+                <option value="">Todos</option>
+                {subcategories
+                  .filter((subcategory) => subcategory.estado === "ACTIVO" && (!categoryFilter || String(subcategory.categoria.id) === categoryFilter))
+                  .map((subcategory) => <option key={subcategory.id} value={subcategory.id}>{subcategory.nombre}</option>)}
+              </select>
+            </Filter>
+          </div>
+          <ActionsMenu label="Más opciones del catálogo" items={menuItems} />
+          <button type="button" onClick={() => router.refresh()} className="ml-auto inline-flex h-[31px] items-center gap-1.5 rounded-lg bg-[var(--orbix-brand)] px-4 text-xs font-semibold text-white">
+            <Search size={14} /> Buscar
+          </button>
+          <input
+            ref={importInputRef}
+            type="file"
+            accept=".xlsx,.csv"
+            className="hidden"
+            aria-label="Importar productos desde Excel"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (file) void importProducts(file);
+            }}
+          />
         </div>
 
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-slate-100 pt-2">
-          <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-            Mostrar productos:
-          </span>
-          <CheckboxFilter label="A granel" checked={granelOnly} onChange={setGranelOnly} />
-          <CheckboxFilter label="Perecederos" checked={perecederoOnly} onChange={setPerecederoOnly} />
-          <CheckboxFilter label="Control de inventario" checked={inventoryOnly} onChange={setInventoryOnly} />
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2">
+        <div className={`flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2${gb("gb-search-row")}`}>
           <span className="text-[11px] font-semibold text-slate-500">
             Selecciona la columna que deseas buscar
           </span>
-          <select
-            aria-label="Columna para buscar"
-            value={searchColumn}
-            onChange={(event) => {
-              const value = event.target.value;
-              setSearchColumn(value === "all" ? "all" : isProductColumnKey(value) ? value : "all");
-            }}
-            className="h-8 max-w-[190px] rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 focus:border-[var(--orbix-brand)] focus:outline-none"
-          >
-            <option value="all">— Todas —</option>
-            {columnOptions.map((column) => <option key={column.key} value={column.key}>{column.label}</option>)}
-          </select>
+          {touchLayout !== "mobile" && (
+            <select
+              aria-label="Columna para buscar"
+              value={searchColumn}
+              onChange={(event) => {
+                const value = event.target.value;
+                setSearchColumn(isProductColumnKey(value) ? value : "all");
+              }}
+              className="h-8 max-w-[190px] rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 focus:border-[var(--orbix-brand)] focus:outline-none"
+            >
+              <option value="all">— Todos —</option>
+              {searchColumns.map((key) => <option key={key} value={key}>{columnOptions.find((column) => column.key === key)?.label}</option>)}
+            </select>
+          )}
           <div className="flex h-8 min-w-[180px] flex-1 items-center gap-2 rounded-lg border border-slate-200 px-2.5 focus-within:border-[var(--orbix-brand)]">
             <Search size={14} className="shrink-0 text-slate-400" />
             <input
@@ -1012,9 +848,9 @@ export function ProductsTable({
             aria-label="Buscar otro término"
             className="h-8 min-w-[140px] flex-1 rounded-lg border border-slate-200 px-2.5 text-xs text-slate-700 outline-none placeholder:text-slate-400 focus:border-[var(--orbix-brand)]"
           />
-          <details ref={columnsMenuRef} className="relative">
-            <summary className="flex h-8 cursor-pointer list-none items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
-              <Columns3 size={14} /> Columnas
+          <details ref={columnsMenuRef} className={`relative${gb("gb-columns-menu")}`}>
+            <summary aria-label="Seleccionar columnas" title="Seleccionar columnas" className="flex h-8 cursor-pointer list-none items-center rounded-lg border border-slate-200 px-2.5 text-slate-700 hover:bg-slate-50">
+              <Columns3 size={15} />
             </summary>
             <div className="absolute right-0 z-30 mt-1 w-72 rounded-xl border border-slate-200 bg-white p-3 shadow-lg">
               <p className="mb-2 border-b border-slate-100 pb-2 text-xs font-bold text-slate-700">Seleccionar columnas</p>
@@ -1046,29 +882,9 @@ export function ProductsTable({
               </div>
             </div>
           </details>
-          <button
-            type="button"
-            onClick={() => {
-              setQuery("");
-              setSecondQuery("");
-              setSearchColumn("all");
-              setBrandFilter("");
-              setCategoryFilter("");
-              setSubcategoryFilter("");
-              setUnitFilter("");
-              setGranelOnly(false);
-              setPerecederoOnly(false);
-              setInventoryOnly(false);
-            }}
-            className="h-8 rounded-lg border border-slate-200 px-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
-          >
-            Limpiar
-          </button>
-          <span className="ml-auto whitespace-nowrap text-[11px] text-slate-500">
-            Arrastra el borde del encabezado para ajustar · {filteredProducts.length} de {products.length} productos
-          </span>
         </div>
-        {storageError && <p role="alert" className="text-xs text-rose-700">{storageError}</p>}
+        {actionError && <p role="alert" className="text-xs text-rose-700">{actionError}</p>}
+        {importing && <p role="status" className="text-xs text-slate-600">Importando…</p>}
         {importReport && (
           <div role="status" className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
             <p>
@@ -1093,6 +909,37 @@ export function ProductsTable({
         )}
       </div>
 
+      {touchLayout === "mobile" ? (
+        <ul className="gb-cards" aria-label="Productos">
+          {filteredProducts.map((product) => (
+            <li key={product.id} className="gb-card" data-selected={selectedProductId === product.id}>
+              <button type="button" className="gb-card-main" onClick={() => setSelectedProductId(product.id)}>
+                <strong>{product.nombre}</strong>
+                <span>{product.codigo ? `Cód. ${product.codigo}` : "Sin código"}{product.marca ? ` · ${product.marca.nombre}` : ""}</span>
+                <span className="gb-card-meta">
+                  <b>Bs {product.precioVenta.toFixed(2)}</b>
+                  {product.controlInventario && <span>Stock: {product.disponible}</span>}
+                  <em data-status={product.estado}>{product.estado}</em>
+                </span>
+              </button>
+              <button
+                type="button"
+                className="gb-card-more"
+                aria-label={`Acciones de ${product.nombre}`}
+                onClick={(event) => {
+                  setSelectedProductId(product.id);
+                  productContextMenu.openContextMenu(event, product);
+                }}
+              >
+                <MoreVertical size={20} aria-hidden="true" />
+              </button>
+            </li>
+          ))}
+          {!filteredProducts.length && (
+            <li className="gb-empty">{products.length ? "No hay productos que coincidan con los filtros o la búsqueda." : "No hay productos registrados en esta sucursal."}</li>
+          )}
+        </ul>
+      ) : (
       <div className="products-grid-scroll min-h-0 flex-1 overflow-auto bg-white">
         <table
           className="spreadsheet-grid w-full border-collapse text-xs"
@@ -1146,19 +993,13 @@ export function ProductsTable({
               <ProductRow
                 key={product.id}
                 product={product}
-                subcategories={subcategories}
-                brands={brands}
-                units={units}
                 visibleColumns={effectiveColumns}
-                canEdit={canEdit}
                 selected={selectedProductId === product.id}
-                editing={editingProductId === product.id}
                 onSelect={() => setSelectedProductId(product.id)}
                 onContextMenu={(event) => {
                   setSelectedProductId(product.id);
                   productContextMenu.openContextMenu(event, product);
                 }}
-                onCancelEdit={() => setEditingProductId(null)}
               />
             ))}
             {!filteredProducts.length && (
@@ -1171,70 +1012,46 @@ export function ProductsTable({
           </tbody>
         </table>
       </div>
+      )}
 
-      <div className="z-20 flex shrink-0 flex-wrap items-center gap-2 border-t border-slate-200 bg-white px-3.5 py-2.5">
+      <div className={`z-20 flex shrink-0 flex-wrap items-center gap-2 border-t border-slate-200 bg-white px-3.5 py-2.5${gb("gb-actions")}`}>
         {canCreate && (
-          <ProductCreator
-            categories={categories}
-            subcategories={subcategories.filter(
-              (subcategory) =>
-                subcategory.estado === "ACTIVO" && subcategory.categoria.estado === "ACTIVO",
-            )}
-            brands={brands.filter((brand) => brand.estado === "ACTIVO")}
-            units={units.filter((unit) => unit.estado === "ACTIVO")}
-          />
+          <button type="button" onClick={() => setCreating(true)} className={`inline-flex h-9 items-center gap-2 rounded-md bg-emerald-700 px-4 text-xs font-semibold text-white hover:bg-emerald-800${gb("gb-add-inline")}`}>
+            <Plus size={14} /> Agregar nuevo
+          </button>
         )}
         {canEdit && (
-          <button
-            type="button"
-            disabled={!selectedProduct}
-            onClick={() => {
-              if (selectedProduct) setEditingProductId(selectedProduct.id);
-            }}
-            className="inline-flex h-9 items-center gap-2 rounded-md bg-[var(--orbix-brand)] px-4 text-xs font-semibold text-white transition hover:bg-[var(--orbix-brand-dark)] disabled:cursor-not-allowed disabled:opacity-45"
-          >
+          <button type="button" onClick={editSelected} className="inline-flex h-9 items-center gap-2 rounded-md bg-[var(--orbix-brand)] px-4 text-xs font-semibold text-white hover:bg-[var(--orbix-brand-dark)]">
             <Pencil size={14} /> Editar
           </button>
         )}
         {canDeactivate && (
-          <button
-            type="button"
-            disabled={!selectedProduct || deactivating}
-            onClick={() => setConfirmStatusChange(true)}
-            className="inline-flex h-9 items-center gap-2 rounded-md bg-[var(--orbix-brand)] px-4 text-xs font-semibold text-white transition hover:bg-[var(--orbix-brand-dark)] disabled:cursor-not-allowed disabled:opacity-45"
-          >
+          <button type="button" disabled={deactivating} onClick={() => void toggleSelectedProductStatus()} className="inline-flex h-9 items-center gap-2 rounded-md bg-orange-600 px-4 text-xs font-semibold text-white hover:bg-orange-700 disabled:opacity-50">
             <ToggleLeft size={15} /> {deactivating ? "Guardando…" : "Inactivar / Activar"}
           </button>
         )}
-        {selectedProduct && (
-          <span className="ml-auto max-w-[35%] truncate text-xs text-slate-500">
-            Seleccionado: {selectedProduct.nombre}
-          </span>
-        )}
-        {actionError && <p role="alert" className="basis-full text-xs text-rose-700">{actionError}</p>}
       </div>
-      <div className="products-print-document">
-        <h1>Catálogo de productos</h1>
-        <p>Generado: {new Date().toLocaleString("es-BO")} · {filteredProducts.length} producto(s)</p>
-        <table>
-          <thead>
-            <tr>{effectiveColumns.map((key) => <th key={key}>{columnOptions.find((column) => column.key === key)?.label ?? key}</th>)}</tr>
-          </thead>
-          <tbody>
-            {filteredProducts.map((product) => (
-              <tr key={product.id}>
-                {effectiveColumns.map((key) => {
-                  const value = getColumnValue(product, key);
-                  const formatted = (key === "createdAt" || key === "updatedAt") && value
-                    ? new Date(String(value)).toLocaleDateString("es-BO")
-                    : value ?? "";
-                  return <td key={key}>{formatted}</td>;
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      {touchLayout === "mobile" && canCreate && (
+        <button type="button" className="orbix-fab" onClick={() => setCreating(true)}><Plus size={20} aria-hidden="true" /> Agregar nuevo</button>
+      )}
+      {printCatalog && (
+        <div className="products-print-document">
+          <h1>Catálogo de Productos</h1>
+          <p>Generado: {new Date().toLocaleString("es-BO")} — {filteredProducts.length} producto(s)</p>
+          <table>
+            <thead>
+              <tr>{["Código", "Nombre Comercial", "Nombre Genérico", "Marca", "Precio Compra", "Precio Venta"].map((header) => <th key={header}>{header}</th>)}</tr>
+            </thead>
+            <tbody>
+              {filteredProducts.map((product) => (
+                <tr key={product.id}>
+                  {(["codigo", "nombre", "nombreGenerico", "marca", "precioCompra", "precioVenta"] as const).map((key) => <td key={key}>{productColumnText(product, key)}</td>)}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
       <style>{`
         .products-print-document { display: none; }
         @media print {
@@ -1266,64 +1083,100 @@ export function ProductsTable({
           .products-print-document tr:nth-child(even) { background: color-mix(in srgb, var(--orbix-brand) 3%, white); }
         }
       `}</style>
-      {exportDialogOpen && (
-        <div
-          className="fixed inset-0 z-[70] grid place-items-center bg-slate-950/50 p-4"
-          onMouseDown={(event) => { if (event.target === event.currentTarget) setExportDialogOpen(false); }}
-        >
-          <section role="dialog" aria-modal="true" aria-labelledby="products-export-title" aria-describedby="products-export-description" className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl">
-            <h2 id="products-export-title" className="text-lg font-semibold text-slate-950">Exportar catálogo</h2>
-            <p id="products-export-description" className="mt-2 text-sm text-slate-600">Elige el formato. CSV y Excel se descargarán directamente; PDF abrirá el diálogo de impresión para guardarlo.</p>
-            {actionError && <p role="alert" className="mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">{actionError}</p>}
-            <div className="mt-5 grid gap-2">
-              <button type="button" onClick={exportVisibleProducts} className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"><Download size={15} /> Descargar CSV</button>
-              <button type="button" onClick={() => void exportVisibleProductsXlsx()} className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"><FileSpreadsheet size={15} /> Descargar Excel (.xlsx)</button>
-              <button type="button" onClick={printVisibleProducts} className="inline-flex h-10 items-center gap-2 rounded-lg bg-[var(--orbix-brand)] px-3 text-sm font-semibold text-white hover:bg-[var(--orbix-brand-dark)]"><Printer size={15} /> Guardar como PDF</button>
-            </div>
-            <div className="mt-5 flex justify-end">
-              <button type="button" onClick={() => setExportDialogOpen(false)} className="h-9 rounded-lg border border-slate-200 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50">Cerrar</button>
-            </div>
-          </section>
-        </div>
-      )}
-      {confirmStatusChange && selectedProduct && (
-        <ModalDialog
-          title={selectedProduct.estado === "ACTIVO" ? "Inactivar producto" : "Activar producto"}
-          description={selectedProduct.estado === "ACTIVO"
-            ? `¿Inactivar ${selectedProduct.nombre}? No aparecerá en nuevas ventas.`
-            : `¿Activar ${selectedProduct.nombre}? Volverá a aparecer en el catálogo.`}
-          confirmLabel={selectedProduct.estado === "ACTIVO" ? "Inactivar" : "Activar"}
-          destructive={selectedProduct.estado === "ACTIVO"}
-          onClose={() => setConfirmStatusChange(false)}
-          onConfirm={() => {
-            setConfirmStatusChange(false);
-            void toggleSelectedProductStatus();
-          }}
-        />
-      )}
       {productContextMenu.contextMenu}
-      {detailsProduct && (
-        <ProductDetailsDialog
-          name={detailsProduct.nombre}
-          description="Datos del producto del catálogo."
-          onClose={() => setDetailsProduct(null)}
-          fields={[
-            { label: "Código", value: detailsProduct.codigo ?? "—" },
-            { label: "Código de barras", value: detailsProduct.codigoBarras ?? "—" },
-            { label: "Nombre genérico", value: detailsProduct.nombreGenerico ?? "—" },
-            { label: "Presentación", value: detailsProduct.presentacion ?? "—" },
-            { label: "Categoría", value: detailsProduct.subcategoria?.categoria.nombre ?? "—" },
-            { label: "Subcategoría", value: detailsProduct.subcategoria?.nombre ?? "—" },
-            { label: "Marca", value: detailsProduct.marca?.nombre ?? "—" },
-            { label: "Unidad", value: detailsProduct.unidadMedida?.abreviatura ?? detailsProduct.unidadMedida?.nombre ?? "—" },
-            { label: "Precio de venta", value: productMoney.format(detailsProduct.precioVenta) },
-            { label: "Disponible", value: detailsProduct.controlInventario ? String(detailsProduct.disponible) : "Sin control de inventario" },
-            { label: "Ubicación", value: detailsProduct.ubicacion ?? "—" },
-            { label: "Estado", value: detailsProduct.estado },
-          ]}
+      {creating && <ProductForm onClose={() => setCreating(false)} onSaved={() => router.refresh()} />}
+      {editingProductId !== null && (
+        <ProductForm productId={editingProductId} onClose={() => setEditingProductId(null)} onSaved={() => router.refresh()} />
+      )}
+      {assigning && (
+        <SinCodeDialog
+          codes={sinCodes}
+          productId={selectedProduct?.id ?? null}
+          onClose={() => setAssigning(false)}
+          onAssigned={() => router.refresh()}
         />
       )}
     </section>
+  );
+}
+
+function SinCodeDialog({
+  codes,
+  productId,
+  onClose,
+  onAssigned,
+}: {
+  codes: Array<{ codigo: number; descripcion: string }>;
+  productId: number | null;
+  onClose: () => void;
+  onAssigned: () => void;
+}) {
+  const [search, setSearch] = useState("");
+  const [code, setCode] = useState<number | null>(null);
+  const [saving, setSaving] = useState(false);
+  const term = search.trim().toLocaleLowerCase("es");
+  const matches = codes
+    .filter((item) => `${item.codigo} ${item.descripcion}`.toLocaleLowerCase("es").includes(term))
+    .slice(0, 200);
+  const selected = codes.find((item) => item.codigo === code);
+
+  async function assign() {
+    if (code === null) {
+      toast("Selecciona un código del catálogo primero.", "warning");
+      return;
+    }
+    if (productId === null) {
+      toast("Selecciona uno o más productos en la tabla de productos y luego abre esta opción.", "warning");
+      return;
+    }
+    setSaving(true);
+    try {
+      const response = await fetch("/api/productos/codigo-sin", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ productId, codigoProductoSin: code }),
+      });
+      const result = (await response.json()) as { error?: string; message?: string };
+      if (!response.ok) throw new Error(result.error || "Error al asignar el código.");
+      toast(result.message ?? "Código de impuestos asignado correctamente.", "success");
+      onAssigned();
+      onClose();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Error al asignar el código.", "error");
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="sin-code-title"
+      onKeyDown={(event) => { if (event.key === "Escape") onClose(); }}
+      onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}
+      className="orbix-modal-overlay fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3"
+    >
+      <section className="orbix-modal orbix-modal-scroll flex max-h-[85vh] w-full max-w-2xl flex-col rounded-xl bg-white p-5 shadow-2xl">
+        <h2 id="sin-code-title" className="text-base font-bold text-slate-900">Catálogo de Productos/Servicios SIN</h2>
+        <p className="mt-1 text-xs text-slate-500">Selecciona un código para asignarlo a los productos seleccionados en la tabla.</p>
+        <input autoFocus value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar código o descripción..." className="mt-3 h-9 rounded-lg border border-slate-300 px-3 text-sm" />
+        <ul className="mt-2 min-h-40 flex-1 overflow-y-auto rounded-lg border border-slate-200">
+          {matches.map((item) => (
+            <li key={item.codigo}>
+              <button type="button" aria-pressed={code === item.codigo} onClick={() => setCode(item.codigo)} className={`block w-full px-3 py-1.5 text-left text-xs ${code === item.codigo ? "bg-[var(--orbix-brand-soft)]" : "hover:bg-slate-50"}`}>
+                <strong>{item.codigo}</strong> — {item.descripcion}
+              </button>
+            </li>
+          ))}
+          {!matches.length && <li className="px-3 py-3 text-xs text-slate-500">Sin resultados</li>}
+        </ul>
+        <p className="mt-2 text-xs text-slate-600">{selected ? `${selected.codigo} — ${selected.descripcion}` : "Ningún código seleccionado"}</p>
+        <div className="orbix-modal-actions mt-3 flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="h-9 rounded-md border border-slate-300 px-4 text-sm font-semibold text-slate-700">Cancelar</button>
+          <button type="button" disabled={saving} onClick={() => void assign()} className="h-9 rounded-md bg-[var(--orbix-brand)] px-4 text-sm font-semibold text-white disabled:opacity-50">Asignar</button>
+        </div>
+      </section>
+    </div>
   );
 }
 
@@ -1336,28 +1189,6 @@ function Filter({ label, children }: { label: string; children: ReactNode }) {
       <span className="block [&>select]:h-[31px] [&>select]:w-full [&>select]:rounded-lg [&>select]:border [&>select]:border-slate-200 [&>select]:bg-white [&>select]:px-2.5 [&>select]:text-xs [&>select]:text-slate-700 [&>select]:focus:border-[var(--orbix-brand)] [&>select]:focus:outline-none">
         {children}
       </span>
-    </label>
-  );
-}
-
-function CheckboxFilter({
-  label,
-  checked,
-  onChange,
-}: {
-  label: string;
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-}) {
-  return (
-    <label className="inline-flex items-center gap-1.5 text-xs text-slate-700">
-      <input
-        type="checkbox"
-        checked={checked}
-        onChange={(event) => onChange(event.target.checked)}
-        className="size-3.5 accent-[var(--orbix-brand)]"
-      />
-      {label}
     </label>
   );
 }

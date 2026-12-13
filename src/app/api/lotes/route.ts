@@ -17,7 +17,7 @@ function getBoliviaDateValue(date = new Date()) {
 }
 
 export async function GET(request: Request) {
-  const access = await requirePermission("inventario", "VER");
+  const access = await requirePermission("inventario_lotes", "VER");
   if ("error" in access) {
     return NextResponse.json({ error: access.error }, { status: access.status });
   }
@@ -29,7 +29,8 @@ export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
   const rawBranchId = params.get("branchId");
   let selectedBranchId = branches[0]?.id ?? null;
-  if (rawBranchId !== null) {
+  const all = rawBranchId === "todas" || (rawBranchId === null && branchAccess.consolidated);
+  if (rawBranchId !== null && !all) {
     const requestedBranchId = Number(rawBranchId);
     if (!Number.isSafeInteger(requestedBranchId) || requestedBranchId <= 0) {
       return NextResponse.json({ error: "Sucursal inválida." }, { status: 400 });
@@ -53,7 +54,7 @@ export async function GET(request: Request) {
   const lotes = selectedBranchId
     ? await prisma.lote.findMany({
         where: {
-          sucursalId: selectedBranchId,
+          sucursalId: all ? { in: branchAccess.branchIds } : selectedBranchId,
           ...(alertMode
             ? {
                 estado: "ACTIVO",
@@ -70,7 +71,7 @@ export async function GET(request: Request) {
           proveedor: { select: { nombreFiscal: true } },
           stockLotes: { select: { cantidad: true } },
           detallesCompra: {
-            where: { compra: { sucursalId: selectedBranchId } },
+            where: all ? {} : { compra: { sucursalId: selectedBranchId } },
             take: 1,
             select: {
               compra: {
@@ -87,7 +88,7 @@ export async function GET(request: Request) {
 
   return NextResponse.json({
     branches,
-    selectedBranchId,
+    selectedBranchId: all && branchAccess.consolidated ? "todas" : selectedBranchId,
     period,
     lotes: lotes.map((lote) => ({
       id: lote.id,

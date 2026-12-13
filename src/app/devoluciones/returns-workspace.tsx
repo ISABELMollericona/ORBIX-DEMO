@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Archive, Check, Trash2, X } from "lucide-react";
 import { ModalDialog } from "@/components/modal-dialog";
 import { useRowContextMenu } from "@/components/row-context-menu";
+import { useTouchLayout } from "@/lib/use-touch-layout";
 
 type Invoice = {
   id: number;
@@ -51,6 +52,7 @@ export function ReturnsWorkspace() {
   const [rejectionTargetId, setRejectionTargetId] = useState<number | null>(null);
   const [rejectionObservation, setRejectionObservation] = useState("");
   const [confirmRemoveDetail, setConfirmRemoveDetail] = useState(false);
+  const touch = useTouchLayout() !== "desktop";
 
   const selectedInvoice = data.invoices.find((invoice) => String(invoice.id) === invoiceId);
   const returnableDetails = useMemo(
@@ -149,7 +151,7 @@ export function ReturnsWorkspace() {
   }
 
   return (
-    <div className="space-y-7">
+    <div className="space-y-7 ga-root">
       <header>
         <p className="text-sm font-semibold uppercase tracking-[0.16em] text-emerald-700">Ventas</p>
         <h1 className="mt-2 text-3xl font-semibold tracking-tight text-slate-950">Devoluciones</h1>
@@ -184,7 +186,8 @@ export function ReturnsWorkspace() {
                   <span className="ml-2 text-slate-500">
                     {selectedDetail.lote ? `Lote ${selectedDetail.lote.numeroLote}` : "Sin lote"} · disponibles {selectedDetail.cantidadDisponible}
                   </span>
-                  <p className="mt-1 text-[10px] text-slate-500">Clic derecho para quitar este producto de la solicitud.</p>
+                  <p className="mt-1 text-[10px] text-slate-500 ga-hide-touch">Clic derecho para quitar este producto de la solicitud.</p>
+                  {touch && <button type="button" className="ga-row-button ga-row-button-bad" onClick={(event) => { event.preventDefault(); setConfirmRemoveDetail(true); }}><Trash2 size={14} /> Quitar producto</button>}
                 </div>
               )}
             </label>
@@ -205,7 +208,7 @@ export function ReturnsWorkspace() {
               Motivo
               <input maxLength={250} value={reason} onChange={(event) => setReason(event.target.value)} className="h-10 w-full rounded-xl border border-slate-200 px-3 text-sm" placeholder="Describe el motivo" />
             </label>
-            <div className="md:col-span-2">
+            <div className="md:col-span-2 ga-fill">
               <button disabled={saving || !invoiceId || !detailId || !selectedDetail || Number(quantity) > (selectedDetail?.cantidadDisponible ?? 0)} className="h-10 rounded-xl bg-emerald-700 px-5 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50">{saving ? "Procesando…" : "Solicitar devolución"}</button>
               <p className="mt-2 text-xs text-slate-500">Los productos a granel permiten cantidades decimales; las facturas SIAT requieren el flujo fiscal correspondiente.</p>
             </div>
@@ -216,14 +219,14 @@ export function ReturnsWorkspace() {
             {data.returns.length === 0 ? <p className="px-5 py-10 text-center text-sm text-slate-500">Todavía no hay devoluciones registradas.</p> : (
               <div className="divide-y divide-slate-100">
                 {data.returns.map((item) => (
-                  <article key={item.id} className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center">
+                  <article key={item.id} className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center ga-return-item">
                     <div className="min-w-0 flex-1">
                       <p className="font-semibold text-slate-800">{item.producto.nombre} × {item.cantidad}{item.lote ? ` · Lote ${item.lote.numeroLote}` : ""} · Nota #{item.idFactura}</p>
                       <p className="mt-1 text-xs text-slate-500">{item.factura.nombreCliente ?? "Consumidor final"} · {item.estado} · {item.motivo ?? "Sin motivo"}</p>
                       {item.observacion && <p className="mt-1 text-xs text-slate-500">{item.observacion}</p>}
                     </div>
                     {item.estado === "PENDIENTE" && (
-                      <div className="flex gap-2">
+                      <div className="flex gap-2 ga-return-actions">
                         <button disabled={saving} onClick={() => void processReturn(item.id, "APROBAR")} className="inline-flex h-9 items-center gap-1 rounded-lg bg-emerald-700 px-3 text-xs font-semibold text-white disabled:opacity-50"><Check size={14} />Aprobar y reembolsar</button>
                         <button disabled={saving} onClick={() => { setRejectionObservation(""); setRejectionTargetId(item.id); }} className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 disabled:opacity-50"><X size={14} />Rechazar</button>
                       </div>

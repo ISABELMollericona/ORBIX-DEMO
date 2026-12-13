@@ -42,7 +42,7 @@ export function ModalDialog({
 
   return (
     <div
-      className="fixed inset-0 z-[70] grid place-items-center bg-slate-950/50 p-4"
+      className="orbix-modal-overlay fixed inset-0 z-[70] grid place-items-center bg-slate-950/50 p-4"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget && !busy) onClose();
       }}
@@ -52,7 +52,7 @@ export function ModalDialog({
         aria-modal="true"
         aria-labelledby="modal-dialog-title"
         aria-describedby="modal-dialog-description"
-        className={`w-full ${
+        className={`orbix-modal orbix-modal-scroll w-full ${
           size === "xl" ? "max-w-4xl" : size === "lg" ? "max-w-2xl" : "max-w-md"
         } rounded-2xl bg-white p-5 shadow-2xl ${scrollable ? "max-h-[90vh] overflow-y-auto" : ""}`}
       >
@@ -64,7 +64,7 @@ export function ModalDialog({
         </p>
         {children && <div className="mt-4">{children}</div>}
         {onConfirm && (
-          <div className="mt-6 flex justify-end gap-2">
+          <div className="orbix-modal-actions mt-6 flex justify-end gap-2">
             <button
               type="button"
               disabled={busy}

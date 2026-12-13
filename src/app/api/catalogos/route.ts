@@ -8,6 +8,28 @@ function isCatalogEntity(value: string | null): value is CatalogEntity {
   return value === "categoria" || value === "subcategoria" || value === "marca" || value === "unidad";
 }
 
+const catalogModules = {
+  categoria: "catalogo_categorias",
+  subcategoria: "catalogo_subcategorias",
+  marca: "catalogo_marcas",
+  unidad: "sistema_unidades_medida",
+} as const;
+const allCatalogModules = Object.values(catalogModules);
+// En CHAVIX, marcas y categorías se desactivan con "eliminar"; subcategorías y unidades con "estado".
+const removeAction = (entity: CatalogEntity) =>
+  entity === "marca" || entity === "categoria" ? "ELIMINAR" : "ESTADO";
+
+// Las unidades de medida son el catálogo oficial del SIAT: solo lectura, como en CHAVIX.
+const unitsReadOnly = () =>
+  NextResponse.json({ error: "Las unidades de medida son el catálogo oficial del SIAT y no se pueden modificar." }, { status: 403 });
+
+const duplicateMessages = {
+  categoria: "Ya existe una categoría con ese nombre",
+  subcategoria: "Ya existe una subcategoría con ese nombre en esta categoría",
+  marca: "Ya existe una marca con ese nombre",
+  unidad: "Ya existe una unidad con ese nombre",
+} as const;
+
 function isObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
@@ -19,8 +41,8 @@ async function nameExists(
   categoryId?: number,
 ) {
   const where = {
+    // CHAVIX cuenta también los registros inactivos.
     nombre: { equals: name, mode: "insensitive" as const },
-    estado: "ACTIVO",
     ...(exceptId ? { id: { not: exceptId } } : {}),
     ...(entity === "subcategoria" && categoryId ? { idCategoria: categoryId } : {}),
   };
@@ -37,7 +59,7 @@ async function nameExists(
 }
 
 export async function GET() {
-  const access = await requirePermission("productos", "VER");
+  const access = await requirePermission(["productos", ...allCatalogModules], "VER");
   if ("error" in access) {
     return NextResponse.json({ error: access.error }, { status: access.status });
   }
@@ -55,7 +77,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const access = await requirePermission("productos", "CREAR");
+  const access = await requirePermission(allCatalogModules, "CREAR");
   if ("error" in access) {
     return NextResponse.json({ error: access.error }, { status: access.status });
   }
@@ -70,99 +92,49 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Tipo de catálogo inválido." }, { status: 400 });
   }
   const entity = body.entity;
-  if (
-    typeof body.nombre !== "string" ||
-    body.nombre.trim().length < 2 ||
-    body.nombre.trim().length > 120 ||
-    (body.mostrarEnTienda !== undefined && typeof body.mostrarEnTienda !== "boolean") ||
-    (body.descripcion !== undefined &&
-      body.descripcion !== null &&
-      (typeof body.descripcion !== "string" || body.descripcion.trim().length > 500))
-  ) {
-    return NextResponse.json({ error: "Nombre o descripción inválidos." }, { status: 400 });
+  if (entity === "unidad") return unitsReadOnly();
+  const entityAccess = await requirePermission(catalogModules[entity], "CREAR");
+  if ("error" in entityAccess) {
+    return NextResponse.json({ error: entityAccess.error }, { status: entityAccess.status });
   }
-  const name = body.nombre.trim();
-  const description =
-    typeof body.descripcion === "string" ? body.descripcion.trim() || null : null;
+  const fields = readFields(body);
+  if (!fields) return NextResponse.json({ error: "Nombre o descripción inválidos." }, { status: 400 });
+  const data = {
+    nombre: fields.nombre,
+    descripcion: fields.descripcion,
+    mostrarEnTienda: fields.mostrarEnTienda ?? true,
+    estado: fields.estado ?? "ACTIVO",
+  };
 
   if (entity === "subcategoria") {
-    if (
-      typeof body.categoriaId !== "number" ||
-      !Number.isSafeInteger(body.categoriaId) ||
-      body.categoriaId <= 0
-    ) {
-      return NextResponse.json({ error: "Selecciona una categoría válida." }, { status: 400 });
+    if (typeof body.categoriaId !== "number" || !Number.isSafeInteger(body.categoriaId) || body.categoriaId <= 0) {
+      return NextResponse.json({ error: "Debes seleccionar la categoría de la subcategoría." }, { status: 400 });
     }
     const category = await prisma.categoria.findFirst({
       where: { id: body.categoriaId, estado: "ACTIVO" },
       select: { id: true },
     });
     if (!category) {
-      return NextResponse.json({ error: "La categoría seleccionada no está activa." }, { status: 400 });
+      return NextResponse.json({ error: "La categoría seleccionada no existe o está inactiva." }, { status: 400 });
     }
-    if (await nameExists(entity, name, undefined, category.id)) {
-      return NextResponse.json({ error: "Ya existe esa subcategoría en la categoría seleccionada." }, { status: 409 });
+    if (await nameExists(entity, data.nombre, undefined, category.id)) {
+      return NextResponse.json({ error: duplicateMessages[entity] }, { status: 409 });
     }
-    const subcategory = await prisma.subcategoria.create({
-      data: {
-        nombre: name,
-        descripcion: description,
-        mostrarEnTienda: body.mostrarEnTienda ?? true,
-        idCategoria: category.id,
-      },
-    });
-    return NextResponse.json({ item: subcategory }, { status: 201 });
-  }
-
-  if (await nameExists(entity, name)) {
-    return NextResponse.json({ error: "Ya existe un registro activo con ese nombre." }, { status: 409 });
-  }
-  if (entity === "categoria") {
-    const item = await prisma.categoria.create({
-      data: {
-        nombre: name,
-        descripcion: description,
-        mostrarEnTienda: body.mostrarEnTienda ?? true,
-      },
-    });
-    return NextResponse.json({ item }, { status: 201 });
-  }
-  if (entity === "marca") {
-    const item = await prisma.marca.create({
-      data: {
-        nombre: name,
-        descripcion: description,
-        mostrarEnTienda: body.mostrarEnTienda ?? true,
-      },
-    });
+    const item = await prisma.subcategoria.create({ data: { ...data, idCategoria: category.id } });
     return NextResponse.json({ item }, { status: 201 });
   }
 
-  if (
-    (body.abreviatura !== undefined &&
-      body.abreviatura !== null &&
-      (typeof body.abreviatura !== "string" || body.abreviatura.trim().length > 12)) ||
-    (body.codigoSiat !== undefined &&
-      body.codigoSiat !== null &&
-      (typeof body.codigoSiat !== "number" ||
-        !Number.isSafeInteger(body.codigoSiat) ||
-      body.codigoSiat <= 0 ||
-      body.codigoSiat > 2_147_483_647))
-  ) {
-    return NextResponse.json({ error: "Abreviatura o código SIAT inválidos." }, { status: 400 });
+  if (await nameExists(entity, data.nombre)) {
+    return NextResponse.json({ error: duplicateMessages[entity] }, { status: 409 });
   }
-  const item = await prisma.unidadMedida.create({
-    data: {
-      nombre: name,
-      abreviatura: typeof body.abreviatura === "string" ? body.abreviatura.trim() || null : null,
-      codigoSiat: typeof body.codigoSiat === "number" ? body.codigoSiat : null,
-    },
-  });
+  const item = entity === "categoria"
+    ? await prisma.categoria.create({ data })
+    : await prisma.marca.create({ data });
   return NextResponse.json({ item }, { status: 201 });
 }
 
 export async function PATCH(request: Request) {
-  const access = await requirePermission("productos", "EDITAR");
+  const access = await requirePermission(allCatalogModules, "EDITAR");
   if ("error" in access) {
     return NextResponse.json({ error: access.error }, { status: access.status });
   }
@@ -184,13 +156,20 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: "Registro de catálogo inválido." }, { status: 400 });
   }
   const entity = body.entity;
+  if (entity === "unidad") return unitsReadOnly();
   const catalogId = Number(body.id);
+  if (body.operation !== "estado") {
+    const entityAccess = await requirePermission(catalogModules[entity], "EDITAR");
+    if ("error" in entityAccess) {
+      return NextResponse.json({ error: entityAccess.error }, { status: entityAccess.status });
+    }
+  }
   if (body.operation === "estado") {
     if (body.estado !== "ACTIVO" && body.estado !== "INACTIVO") {
       return NextResponse.json({ error: "Estado inválido." }, { status: 400 });
     }
     if (body.estado === "INACTIVO") {
-      const deleteAccess = await requirePermission("productos", "ELIMINAR");
+      const deleteAccess = await requirePermission(catalogModules[entity], removeAction(entity));
       if ("error" in deleteAccess) {
         return NextResponse.json({ error: deleteAccess.error }, { status: deleteAccess.status });
       }
@@ -198,16 +177,12 @@ export async function PATCH(request: Request) {
     if (body.estado === "ACTIVO") {
       const current = await findCatalogItem(entity, catalogId);
       if (!current) return NextResponse.json({ error: "El registro no existe." }, { status: 404 });
-      const name = current.nombre;
       const categoryId =
         entity === "subcategoria" &&
         "idCategoria" in current &&
         typeof current.idCategoria === "number"
           ? current.idCategoria
           : undefined;
-      if (await nameExists(entity, name, catalogId, categoryId)) {
-        return NextResponse.json({ error: "Ya existe otro registro activo con ese nombre." }, { status: 409 });
-      }
       if (entity === "subcategoria" && categoryId) {
         const category = await prisma.categoria.findFirst({
           where: { id: categoryId, estado: "ACTIVO" },
@@ -223,110 +198,76 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ ok: true, id: catalogId, estado: body.estado });
   }
 
-  if (
-    typeof body.nombre !== "string" ||
-    body.nombre.trim().length < 2 ||
-    body.nombre.trim().length > 120 ||
-    (body.mostrarEnTienda !== undefined && typeof body.mostrarEnTienda !== "boolean") ||
-    (body.descripcion !== undefined &&
-      body.descripcion !== null &&
-      (typeof body.descripcion !== "string" || body.descripcion.trim().length > 500))
-  ) {
-    return NextResponse.json({ error: "Nombre o descripción inválidos." }, { status: 400 });
-  }
-  const name = body.nombre.trim();
-  const description =
-    typeof body.descripcion === "string" ? body.descripcion.trim() || null : null;
+  const fields = readFields(body);
+  if (!fields) return NextResponse.json({ error: "Nombre o descripción inválidos." }, { status: 400 });
+  const data = {
+    nombre: fields.nombre,
+    descripcion: fields.descripcion,
+    ...(fields.mostrarEnTienda === undefined ? {} : { mostrarEnTienda: fields.mostrarEnTienda }),
+    ...(fields.estado === undefined ? {} : { estado: fields.estado }),
+  };
 
   if (entity === "subcategoria") {
-    if (
-      typeof body.categoriaId !== "number" ||
-      !Number.isSafeInteger(body.categoriaId) ||
-      body.categoriaId <= 0
-    ) {
-      return NextResponse.json({ error: "Selecciona una categoría válida." }, { status: 400 });
+    if (typeof body.categoriaId !== "number" || !Number.isSafeInteger(body.categoriaId) || body.categoriaId <= 0) {
+      return NextResponse.json({ error: "Debes seleccionar la categoría de la subcategoría." }, { status: 400 });
     }
+    const current = await prisma.subcategoria.findUnique({ where: { id: catalogId }, select: { idCategoria: true } });
+    if (!current) return NextResponse.json({ error: "El registro no existe." }, { status: 404 });
+    // Se puede conservar la categoría actual aunque esté inactiva; una nueva debe estar activa.
     const category = await prisma.categoria.findFirst({
-      where: { id: body.categoriaId, estado: "ACTIVO" },
+      where: { id: body.categoriaId, ...(body.categoriaId === current.idCategoria ? {} : { estado: "ACTIVO" }) },
       select: { id: true },
     });
     if (!category) {
-      return NextResponse.json({ error: "La categoría seleccionada no está activa." }, { status: 400 });
+      return NextResponse.json({ error: "La categoría seleccionada no existe o está inactiva." }, { status: 400 });
     }
-    if (await nameExists(entity, name, catalogId, category.id)) {
-      return NextResponse.json({ error: "Ya existe esa subcategoría en la categoría seleccionada." }, { status: 409 });
+    if (await nameExists(entity, data.nombre, catalogId, category.id)) {
+      return NextResponse.json({ error: duplicateMessages[entity] }, { status: 409 });
     }
-    const item = await prisma.subcategoria.update({
-      where: { id: catalogId },
-      data: {
-        nombre: name,
-        descripcion: description,
-        ...(body.mostrarEnTienda === undefined ? {} : { mostrarEnTienda: body.mostrarEnTienda }),
-        idCategoria: category.id,
-      },
-    });
+    const item = await prisma.subcategoria.update({ where: { id: catalogId }, data: { ...data, idCategoria: category.id } });
     return NextResponse.json({ item });
   }
 
-  if (await nameExists(entity, name, catalogId)) {
-    return NextResponse.json({ error: "Ya existe otro registro activo con ese nombre." }, { status: 409 });
+  if (await nameExists(entity, data.nombre, catalogId)) {
+    return NextResponse.json({ error: duplicateMessages[entity] }, { status: 409 });
   }
-  if (entity === "categoria") {
-    const item = await prisma.categoria.update({
-      where: { id: catalogId },
-      data: {
-        nombre: name,
-        descripcion: description,
-        ...(body.mostrarEnTienda === undefined ? {} : { mostrarEnTienda: body.mostrarEnTienda }),
-      },
-    });
-    return NextResponse.json({ item });
-  }
-  if (entity === "marca") {
-    const item = await prisma.marca.update({
-      where: { id: catalogId },
-      data: {
-        nombre: name,
-        descripcion: description,
-        ...(body.mostrarEnTienda === undefined ? {} : { mostrarEnTienda: body.mostrarEnTienda }),
-      },
-    });
-    return NextResponse.json({ item });
-  }
-  if (
-    (body.abreviatura !== undefined &&
-      body.abreviatura !== null &&
-      (typeof body.abreviatura !== "string" || body.abreviatura.trim().length > 12)) ||
-    (body.codigoSiat !== undefined &&
-      body.codigoSiat !== null &&
-      (typeof body.codigoSiat !== "number" ||
-        !Number.isSafeInteger(body.codigoSiat) ||
-      body.codigoSiat <= 0 ||
-      body.codigoSiat > 2_147_483_647))
-  ) {
-    return NextResponse.json({ error: "Abreviatura o código SIAT inválidos." }, { status: 400 });
-  }
-  const item = await prisma.unidadMedida.update({
-    where: { id: catalogId },
-    data: {
-      nombre: name,
-      abreviatura: typeof body.abreviatura === "string" ? body.abreviatura.trim() || null : null,
-      codigoSiat: typeof body.codigoSiat === "number" ? body.codigoSiat : null,
-    },
-  });
+  const item = entity === "categoria"
+    ? await prisma.categoria.update({ where: { id: catalogId }, data })
+    : await prisma.marca.update({ where: { id: catalogId }, data });
   return NextResponse.json({ item });
 }
 
-export async function DELETE(request: Request) {
-  const access = await requirePermission("productos", "ELIMINAR");
-  if ("error" in access) {
-    return NextResponse.json({ error: access.error }, { status: access.status });
+function readFields(body: Record<string, unknown>) {
+  const { nombre, descripcion, mostrarEnTienda, estado } = body;
+  if (
+    typeof nombre !== "string" ||
+    !nombre.trim() ||
+    nombre.trim().length > 100 ||
+    (mostrarEnTienda !== undefined && typeof mostrarEnTienda !== "boolean") ||
+    (estado !== undefined && estado !== "ACTIVO" && estado !== "INACTIVO") ||
+    (descripcion !== undefined && descripcion !== null && (typeof descripcion !== "string" || descripcion.trim().length > 255))
+  ) {
+    return null;
   }
+  return {
+    nombre: nombre.trim(),
+    descripcion: typeof descripcion === "string" ? descripcion.trim() || null : null,
+    mostrarEnTienda,
+    estado: estado as "ACTIVO" | "INACTIVO" | undefined,
+  };
+}
+
+export async function DELETE(request: Request) {
   const params = new URL(request.url).searchParams;
   const entityParam = params.get("entity");
   const id = Number(params.get("id"));
   if (!isCatalogEntity(entityParam) || !Number.isSafeInteger(id) || id <= 0) {
     return NextResponse.json({ error: "Registro de catálogo inválido." }, { status: 400 });
+  }
+  if (entityParam === "unidad") return unitsReadOnly();
+  const access = await requirePermission(catalogModules[entityParam], removeAction(entityParam));
+  if ("error" in access) {
+    return NextResponse.json({ error: access.error }, { status: access.status });
   }
   const changed = await setCatalogStatus(entityParam, id, "INACTIVO");
   if (!changed) return NextResponse.json({ error: "El registro no existe." }, { status: 404 });

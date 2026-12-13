@@ -1,32 +1,20 @@
-import Link from "next/link";
 import { redirect } from "next/navigation";
 import {
-  ArrowDownRight,
-  BarChart3,
   Package,
-  ReceiptText,
   ShoppingCart,
   Truck,
-  UserPlus,
   Users,
-  Warehouse,
 } from "lucide-react";
 import { DashboardClock } from "@/components/dashboard-clock";
 import { DashboardPreferences } from "@/components/dashboard-preferences";
+import { QuickAccess } from "@/components/quick-access";
 import { getBranchAccess } from "@/lib/branch-access";
+import { formatDashboardDate, formatDashboardTime } from "@/lib/dashboard-clock-format";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
 
 export const dynamic = "force-dynamic";
 
-const dateFormatter = new Intl.DateTimeFormat("es-BO", {
-  dateStyle: "full",
-  timeZone: "America/La_Paz",
-});
-const timeFormatter = new Intl.DateTimeFormat("es-BO", {
-  timeStyle: "medium",
-  timeZone: "America/La_Paz",
-});
 
 export default async function DashboardPage() {
   const databaseConfigured = Boolean(process.env.DATABASE_URL);
@@ -70,14 +58,13 @@ export default async function DashboardPage() {
 
     const branchAccess = await getBranchAccess(user.id);
     if (!branchAccess) redirect("/login");
-    const selectedBranchId = branchAccess.selectedBranchId ?? -1;
     const [sales, customers, products, purchases] = await Promise.all([
       prisma.factura.count({
-        where: { sucursalId: selectedBranchId, fecha: { gte: startOfDay }, estado: { not: "ANULADA" } },
+        where: { fecha: { gte: startOfDay }, estado: { not: "ANULADA" } },
       }),
       prisma.cliente.count(),
       prisma.producto.count(),
-      prisma.compra.count({ where: { sucursalId: selectedBranchId, createdAt: { gte: startOfMonth } } }),
+      prisma.compra.count({ where: { createdAt: { gte: startOfMonth } } }),
     ]);
 
     metrics = {
@@ -86,7 +73,7 @@ export default async function DashboardPage() {
       products,
       purchases,
       userName: [user.nombre, user.apellidos].filter(Boolean).join(" "),
-      branchName: branchAccess.branches.find(({ id }) => id === branchAccess.selectedBranchId)?.nombre ?? "Principal",
+      branchName: branchAccess.consolidated ? "Todas (consolidado)" : branchAccess.branches.find(({ id }) => id === branchAccess.selectedBranchId)?.nombre ?? "Principal",
     };
   }
 
@@ -97,16 +84,6 @@ export default async function DashboardPage() {
     { label: "Compras mes", value: metrics.purchases, icon: Truck, tone: "violet" },
   ];
 
-  const shortcuts = [
-    { href: "/ventas", label: "Nueva Venta", icon: ReceiptText },
-    { href: "/clientes", label: "Clientes", icon: UserPlus },
-    { href: "/reportes", label: "Informes", icon: BarChart3 },
-    { href: "/compras/registro", label: "Reg. Compra", icon: ShoppingCart },
-    { href: "/productos", label: "Productos", icon: Package },
-    { href: "/reportes", label: "Reportes", icon: BarChart3 },
-    { href: "/inventario/ingresos", label: "Inventario", icon: Warehouse },
-  ];
-
   return (
     <div className="dashboard-home mx-auto w-full max-w-[1680px] space-y-7">
       <section className="dashboard-welcome relative flex flex-col gap-5 overflow-hidden rounded-2xl bg-[linear-gradient(120deg,var(--orbix-brand),var(--orbix-brand-dark))] p-6 text-white shadow-sm sm:flex-row sm:items-center sm:p-8">
@@ -115,12 +92,12 @@ export default async function DashboardPage() {
         </span>
         <div className="dashboard-welcome-copy min-w-0">
           <h1 className="text-2xl font-bold tracking-tight">Bienvenido, {metrics.userName}</h1>
-          <p className="dashboard-welcome-subtitle">Tu operación, de un vistazo</p>
+          <p className="dashboard-welcome-subtitle">Sistema de facturación ORBIX — Panel de control</p>
         </div>
         <div className="dashboard-welcome-meta sm:ml-auto sm:text-right">
           <DashboardClock
-            initialDate={dateFormatter.format(now)}
-            initialTime={timeFormatter.format(now)}
+            initialDate={formatDashboardDate(now)}
+            initialTime={formatDashboardTime(now)}
           />
           <p className="mt-1 text-sm text-white/80">Sucursal: {metrics.branchName}</p>
         </div>
@@ -152,27 +129,13 @@ export default async function DashboardPage() {
         ))}
       </section>
 
-      <section>
-        <div className="dashboard-shortcuts-heading mb-4 flex items-center gap-2">
-          <ArrowDownRight size={18} className="text-[var(--orbix-brand)]" />
-          <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-900">Accesos rápidos</h2>
-        </div>
-        <div className="dashboard-shortcuts grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3">
-          {shortcuts.map(({ href, label, icon: Icon }) => (
-            <Link
-              key={href + label}
-              href={href}
-              className={`dashboard-shortcut group flex min-h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold uppercase tracking-wide text-slate-700 shadow-sm transition hover:-translate-y-0.5 hover:border-[var(--orbix-brand)] hover:text-[var(--orbix-brand)]${href === "/ventas" ? " dashboard-shortcut-primary" : ""}`}
-            >
-              <Icon size={16} />
-              {label}
-            </Link>
-          ))}
-        </div>
-      </section>
+      <QuickAccess />
 
       <DashboardPreferences />
 
+      <footer className="border-t border-slate-200 pt-4 text-center text-xs text-slate-400">
+        ORBIX v1.0 — Sistema de Facturación &nbsp;|&nbsp; © 2025
+      </footer>
     </div>
   );
 }

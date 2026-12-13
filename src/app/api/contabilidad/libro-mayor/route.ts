@@ -1,15 +1,11 @@
 import { NextResponse } from "next/server";
+import { dayEnd, dayStart } from "@/lib/analysis-scope";
+import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
 
-function parseDate(value: string | null): Date | null {
-  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
-  const date = new Date(`${value}T00:00:00.000Z`);
-  return Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value ? null : date;
-}
-
 export async function GET(request: Request) {
-  const access = await requirePermission("finanzas", "VER");
+  const access = await requirePermission("contabilidad_libromayor", "VER");
   if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
 
   const search = new URL(request.url).searchParams;
@@ -22,43 +18,39 @@ export async function GET(request: Request) {
   const accounts = await prisma.planCuenta.findMany({
     where: { estado: "ACTIVO", esDetalle: true },
     orderBy: { codigo: "asc" },
-    select: { id: true, codigo: true, nombre: true, naturaleza: true },
+    select: { id: true, codigo: true, nombre: true, naturaleza: true, tipo: true },
   });
   if (!accountIdValue) return NextResponse.json({ accounts, ledger: null });
 
-  const from = parseDate(fromValue);
-  const to = parseDate(toValue);
-  if (!from || !to || to < from || to.getTime() - from.getTime() > 366 * 24 * 60 * 60 * 1000) {
-    return NextResponse.json({ error: "Indica un rango de fechas válido de hasta 367 días." }, { status: 400 });
-  }
+  // Las fechas son opcionales, como en CHAVIX; los días se cuentan en hora de Bolivia.
+  const from = dayStart(fromValue);
+  const to = dayEnd(toValue);
+  const branches = await getBranchAccess(access.userId);
+  const sucursalId = branches?.consolidated ? { in: branches.branchIds } : branches?.selectedBranchId ?? 1;
   const accountId = Number(accountIdValue);
   const account = accounts.find((item) => item.id === accountId);
   if (!account) return NextResponse.json({ error: "La cuenta no existe, está inactiva o no admite movimientos." }, { status: 404 });
 
-  const until = new Date(to);
-  until.setUTCDate(until.getUTCDate() + 1);
   const [opening, details] = await Promise.all([
-    prisma.detalleLibroDiario.aggregate({
-      where: {
-        idCuenta: accountId,
-        asiento: { estado: "ACTIVO", fecha: { lt: from } },
-      },
-      _sum: { debe: true, haber: true },
-    }),
+    from
+      ? prisma.detalleLibroDiario.aggregate({
+          where: { idCuenta: accountId, asiento: { sucursalId, estado: { not: "ANULADO" }, fecha: { lt: from } } },
+          _sum: { debe: true, haber: true },
+        })
+      : { _sum: { debe: null, haber: null } },
     prisma.detalleLibroDiario.findMany({
       where: {
         idCuenta: accountId,
-        asiento: { estado: "ACTIVO", fecha: { gte: from, lt: until } },
+        asiento: { sucursalId, estado: { not: "ANULADO" }, fecha: { gte: from, lte: to } },
       },
       orderBy: [{ asiento: { fecha: "asc" } }, { id: "asc" }],
-      take: 1_000,
       select: {
         id: true,
         debe: true,
         haber: true,
         glosa: true,
         asiento: {
-          select: { fecha: true, nroAsiento: true, glosa: true, tipoAsiento: true, referencia: true },
+          select: { fecha: true, numero: true, glosa: true, tipoAsiento: true, referencia: true },
         },
       },
     }),
@@ -74,7 +66,8 @@ export async function GET(request: Request) {
     return {
       id: detail.id,
       fecha: detail.asiento.fecha,
-      nroAsiento: detail.asiento.nroAsiento,
+      nroAsiento: String(detail.asiento.numero),
+      asientoGlosa: detail.asiento.glosa ?? "",
       glosa: detail.glosa || detail.asiento.glosa || "—",
       tipoAsiento: detail.asiento.tipoAsiento,
       referencia: detail.asiento.referencia,
@@ -96,7 +89,7 @@ export async function GET(request: Request) {
       debitTotal: ledgerLines.reduce((sum, line) => sum + line.debe, 0),
       creditTotal: ledgerLines.reduce((sum, line) => sum + line.haber, 0),
       closingBalance: runningBalance,
-      truncated: ledgerLines.length === 1_000,
+      truncated: false,
       lines: ledgerLines,
     },
   });

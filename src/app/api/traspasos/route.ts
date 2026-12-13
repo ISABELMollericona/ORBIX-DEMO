@@ -26,7 +26,14 @@ export async function GET() {
       where: { estado: "ACTIVO", controlInventario: true },
       orderBy: { nombre: "asc" },
       take: 500,
-      select: { id: true, nombre: true, codigo: true, granel: true },
+      select: {
+        id: true,
+        nombre: true,
+        codigo: true,
+        codigoBarras: true,
+        granel: true,
+        stock: { where: { sucursalId: branchAccess.selectedBranchId ?? -1 }, select: { cantidadDisponible: true } },
+      },
     }),
     branchIds.length
       ? prisma.traspaso.findMany({
@@ -63,7 +70,11 @@ export async function GET() {
 
   return NextResponse.json({
     branches: branchAccess.branches,
-    products,
+    originId: branchAccess.selectedBranchId,
+    products: products.map(({ stock, ...product }) => ({
+      ...product,
+      existencia: stock.reduce((total, row) => total + Number(row.cantidadDisponible), 0),
+    })),
     transfers: transfers.map((transfer) => ({
       ...transfer,
       detalles: transfer.detalles.map((detail) => ({
@@ -126,7 +137,7 @@ export async function POST(request: Request) {
       !Number.isFinite(item.quantity) ||
       item.quantity <= 0 ||
       item.quantity > 100_000 ||
-      Math.round(item.quantity * 100) / 100 !== item.quantity
+      Math.round(item.quantity * 1_000) / 1_000 !== item.quantity
     ) {
       return NextResponse.json({ error: "Hay un producto o cantidad inválida." }, { status: 400 });
     }
@@ -177,7 +188,7 @@ export async function POST(request: Request) {
             detalles: {
               create: products.map((product) => ({
                 idProducto: product.id,
-                cantidad: new Prisma.Decimal(quantities.get(product.id)!.toFixed(2)),
+                cantidad: new Prisma.Decimal(quantities.get(product.id)!.toFixed(3)),
               })),
             },
           },
@@ -194,7 +205,7 @@ export async function POST(request: Request) {
           if (!product.granel && !Number.isInteger(amount)) {
             throw new TransferError(`${product.nombre} solo se traspasa en unidades enteras.`, 400);
           }
-          const quantity = new Prisma.Decimal(amount.toFixed(2));
+          const quantity = new Prisma.Decimal(amount.toFixed(3));
           const stock = await transaction.stock.findFirst({
             where: { idProducto: product.id, sucursalId: originId },
             select: { id: true, cantidadDisponible: true, stockTotal: true },
@@ -281,7 +292,7 @@ export async function POST(request: Request) {
 
         return { id: created.id, codigo: code };
       },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 10_000, timeout: 60_000 },
     );
     return NextResponse.json({ transfer }, { status: 201 });
   } catch (error) {
@@ -398,6 +409,7 @@ export async function PATCH(request: Request) {
           let movementStock = previous;
           for (const movement of outboundMovements) {
             const amount = new Prisma.Decimal(movement.cantidad);
+            let discardReturned = false;
             let targetLotId: number | null = null;
             let lotNumber: string | null = null;
             let expiryDate: Date | null = null;
@@ -485,25 +497,29 @@ export async function PATCH(request: Request) {
                 lotNumber = targetLot.numeroLote;
                 expiryDate = targetLot.fechaVencimiento;
               } else {
-                const sourceLotStock = await transaction.stockLote.findFirst({
-                  where: { idLote: sourceLot.id },
-                  orderBy: { id: "asc" },
-                  select: { id: true },
-                });
-                if (sourceLotStock) {
-                  await transaction.stockLote.update({
-                    where: { id: sourceLotStock.id },
-                    data: { cantidad: { increment: amount } },
+                // Un lote descartado mientras viajaba no revive: lo que vuelve se da de baja.
+                discardReturned = sourceLot.estado === "DESCARTADO";
+                if (!discardReturned) {
+                  const sourceLotStock = await transaction.stockLote.findFirst({
+                    where: { idLote: sourceLot.id },
+                    orderBy: { id: "asc" },
+                    select: { id: true },
                   });
-                } else {
-                  await transaction.stockLote.create({
-                    data: { idLote: sourceLot.id, cantidad: amount },
+                  if (sourceLotStock) {
+                    await transaction.stockLote.update({
+                      where: { id: sourceLotStock.id },
+                      data: { cantidad: { increment: amount } },
+                    });
+                  } else {
+                    await transaction.stockLote.create({
+                      data: { idLote: sourceLot.id, cantidad: amount },
+                    });
+                  }
+                  await transaction.lote.update({
+                    where: { id: sourceLot.id },
+                    data: { estado: "ACTIVO" },
                   });
                 }
-                await transaction.lote.update({
-                  where: { id: sourceLot.id },
-                  data: { estado: "ACTIVO" },
-                });
                 targetLotId = sourceLot.id;
                 lotNumber = sourceLot.numeroLote;
                 expiryDate = sourceLot.fechaVencimiento;
@@ -530,6 +546,35 @@ export async function PATCH(request: Request) {
               },
             });
             movementStock = next;
+
+            if (discardReturned) {
+              await transaction.stock.updateMany({
+                where: { idProducto: detail.idProducto, sucursalId: targetBranchId, cantidadDisponible: { gte: amount } },
+                data: {
+                  cantidadDisponible: { decrement: amount },
+                  stockTotal: { decrement: amount },
+                },
+              });
+              const afterDiscard = movementStock.minus(amount);
+              await transaction.movimientoInventario.create({
+                data: {
+                  tipo: "SALIDA",
+                  subtipo: "DESCARTE",
+                  motivo: "descarte",
+                  observacion: `Lote descartado: unidades devueltas por cancelar ${reference}`,
+                  idProducto: detail.idProducto,
+                  cantidad: amount,
+                  stockAnterior: movementStock,
+                  stockPosterior: afterDiscard,
+                  idUsuario: access.userId,
+                  idLote: targetLotId,
+                  numeroLote: lotNumber,
+                  fechaVencimientoLote: expiryDate,
+                  sucursalId: targetBranchId,
+                },
+              });
+              movementStock = afterDiscard;
+            }
           }
         }
 
@@ -539,7 +584,7 @@ export async function PATCH(request: Request) {
         });
         if (updated.count !== 1) throw new TransferError("El traspaso ya fue procesado.", 409);
       },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 10_000, timeout: 60_000 },
     );
     return NextResponse.json({ ok: true, state: action === "RECIBIR" ? "RECIBIDO" : "CANCELADO" });
   } catch (error) {

@@ -1,0 +1,1034 @@
+/*
+ * Vista móvil y tablet — grupo e.
+ * REGLA: todo va dentro de @media (max-width: 1023.98px) and (pointer: coarse) (o sus variantes móvil/tablet de responsive.css) o de @media print. Nada suelto.
+ */
+
+/* ───────────── Móvil: Ingresos, Salidas, Kardex, Informes, Traspasos, Movimientos, ABC ───────────── */
+@media (max-width: 767.98px) and (pointer: coarse) {
+  /* Pestañas Líneas / Buscar producto / Historial */
+  .ge-tabs {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+  }
+
+  .ge-tabs button {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 44px;
+    padding: 4px 8px;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    background: #fff;
+    color: #475569;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.2;
+  }
+
+  .ge-tabs button[aria-selected="true"] {
+    border-color: #047857;
+    background: #047857;
+    color: #fff;
+  }
+
+  /* Una sola sección visible a la vez */
+  .ge-ws[data-ge-mtab="lineas"] {
+    padding-bottom: 150px;
+  }
+
+  .ge-ws[data-ge-mtab="lineas"] .ge-main > aside,
+  .ge-ws:not([data-ge-mtab="lineas"]) .ge-main > section {
+    display: none;
+  }
+
+  .ge-ws .ge-main {
+    height: auto;
+    min-height: 0;
+  }
+
+  .ge-ws .ge-main > aside {
+    min-height: 0;
+  }
+
+  /* Las pestañas internas del panel se sustituyen por las de arriba */
+  .ge-ws .ge-main > aside > div:first-child {
+    display: none;
+  }
+
+  .ge-ws .ge-lines-table {
+    display: none;
+  }
+
+  /* Formularios en una columna */
+  .ge-ws .ge-main > section > div:not(.ge-cards, .ge-lines-table, .ge-foot) {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .ge-ws .ge-main > section > div.grid {
+    grid-template-columns: 1fr;
+  }
+
+  .ge-ws .ge-main > section > div.grid > * {
+    grid-column: auto;
+  }
+
+  .ge-ws .ge-main > section label {
+    width: 100%;
+    min-width: 0;
+    margin-left: 0;
+  }
+
+  .ge-ws .ge-main > section label > :is(input, select) {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
+    max-width: none;
+  }
+
+  .ge-ws .ge-main > section label:has(input[type="checkbox"]) {
+    display: none;
+  }
+
+  .ge-ws .ge-main > section label > span.flex > :is(input, select) {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .ge-ws .ge-main > section input[aria-label="Código de barras"] {
+    width: 100%;
+  }
+
+  .ge-ws aside .grid-cols-3 {
+    grid-template-columns: 1fr;
+  }
+
+  .ge-ws aside .col-span-3 {
+    grid-column: auto;
+  }
+
+  .ge-ws aside :is(td, th) {
+    padding: 10px 8px;
+    font-size: 13px;
+  }
+
+  .ge-ws aside tbody tr {
+    min-height: 48px;
+  }
+
+  .ge-ws aside .flex.gap-2 {
+    flex-wrap: wrap;
+  }
+
+  .ge-ws aside .flex.gap-2 > :is(input, select) {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+
+  /* Guardar fijo abajo */
+  .ge-ws .ge-foot {
+    position: fixed;
+    right: 0;
+    bottom: var(--orbix-bottom-nav);
+    left: 0;
+    z-index: 30;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 6px;
+    background: #fff;
+    box-shadow: 0 -4px 14px rgb(15 23 42 / 12%);
+  }
+
+  .ge-ws .ge-foot > div {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 6px 14px;
+  }
+
+  .ge-ws .ge-foot button {
+    flex: 1;
+    min-height: 44px;
+    justify-content: center;
+    padding: 0 8px;
+  }
+
+  /* Kardex */
+  .ge-kx {
+    height: auto;
+    min-height: 0;
+  }
+
+  .ge-kx aside,
+  .ge-kx-table,
+  .ge-report-table {
+    display: none;
+  }
+
+  .ge-kx form {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .ge-kx form > label:first-of-type {
+    display: none;
+  }
+
+  .ge-kx form :is(input, select) {
+    width: 100%;
+    max-width: none;
+  }
+
+  .ge-kx form > button:not(.ge-kx-pick) {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+
+  .ge-kx-pick {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    width: 100%;
+    padding: 6px 12px;
+    border: 1px solid #cbd5e1;
+    border-radius: 12px;
+    background: #fff;
+    text-align: left;
+  }
+
+  .ge-kx-pick span {
+    color: #64748b;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+  }
+
+  .ge-kx-pick strong {
+    color: #0f172a;
+    font-size: 14px;
+    overflow-wrap: anywhere;
+  }
+
+  .ge-sheet-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 80;
+    display: flex;
+    align-items: flex-end;
+    background: rgb(2 6 23 / 45%);
+  }
+
+  .ge-sheet {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-height: 85dvh;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    border-radius: 18px 18px 0 0;
+    background: #fff;
+  }
+
+  .ge-sheet > header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 8px 6px 16px;
+  }
+
+  .ge-sheet > header h3 {
+    font-size: 16px;
+    font-weight: 600;
+  }
+
+  .ge-sheet > header button {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+  }
+
+  .ge-sheet > input {
+    height: 44px;
+    margin: 0 16px 8px;
+    padding: 0 12px;
+    border: 1px solid #cbd5e1;
+    border-radius: 10px;
+  }
+
+  .ge-sheet > ul {
+    overflow-y: auto;
+    border-top: 1px solid #e2e8f0;
+  }
+
+  .ge-sheet li > button {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    width: 100%;
+    min-height: 48px;
+    padding: 8px 16px;
+    border-bottom: 1px solid #f1f5f9;
+    text-align: left;
+  }
+
+  .ge-sheet li > button small {
+    color: #64748b;
+    font-size: 12px;
+  }
+
+  .ge-sheet li > button[data-active="true"] {
+    background: #ecfdf5;
+    color: #065f46;
+    font-weight: 600;
+  }
+
+  /* Traspasos */
+  .ge-tr-table {
+    display: none;
+  }
+
+  /* Movimientos y ABC */
+  .ge-table-wrap {
+    display: none;
+  }
+
+  .ge-an header > div {
+    width: 100%;
+  }
+
+  .ge-an header > div > button {
+    flex: 1;
+    justify-content: center;
+  }
+
+  .ge-an > .flex.flex-wrap:not(.ge-abc-groups) > :is(input, select, button) {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .ge-abc-stats {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+  }
+
+  .ge-abc-stats section {
+    padding: 10px 4px;
+  }
+
+  .ge-abc-stats section p:nth-child(1) {
+    font-size: 20px;
+  }
+
+  .ge-abc-stats section p:not(:nth-child(1)) {
+    font-size: 10px;
+    overflow-wrap: anywhere;
+  }
+
+  /* Todos los botones de clase a la vista, sin desplazamiento lateral */
+  .ge-abc-groups > button {
+    flex: 1 1 calc(50% - 8px);
+    justify-content: center;
+  }
+
+  /* En móvil el panel no se oculta: estos interruptores no hacen nada */
+  .ge-ws > div:first-child label:has(input[type="checkbox"]),
+  .ge-kx [role="switch"] {
+    display: none;
+  }
+
+  .ge-sheet > ul {
+    min-height: 0;
+    overscroll-behavior: contain;
+  }
+}
+
+/* ───────────── Tarjetas (móvil, y líneas de Ingresos/Salidas en tablet) ───────────── */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  /* Tarjetas comunes */
+  .ge-cards {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 10px;
+  }
+
+  .ge-card {
+    padding: 12px;
+    border: 1px solid #e2e8f0;
+    border-radius: 14px;
+    background: #fff;
+    box-shadow: 0 1px 2px rgb(15 23 42 / 6%);
+  }
+
+  .ge-card[data-over="true"] {
+    border-color: #f43f5e;
+    background: #fff1f2;
+  }
+
+  .ge-card[data-selected="true"] {
+    border-color: #10b981;
+    background: #ecfdf5;
+  }
+
+  .ge-card[data-abc="A"] {
+    border-left: 5px solid #e74c3c;
+  }
+
+  .ge-card[data-abc="B"] {
+    border-left: 5px solid #f39c12;
+  }
+
+  .ge-card[data-abc="C"] {
+    border-left: 5px solid #27ae60;
+  }
+
+  .ge-card > header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .ge-card > header strong {
+    display: block;
+    min-width: 0;
+    color: #0f172a;
+    font-size: 15px;
+    overflow-wrap: anywhere;
+  }
+
+  .ge-card > header strong small {
+    display: block;
+    color: #64748b;
+    font-size: 12px;
+    font-weight: 400;
+  }
+
+  .ge-card > header > button {
+    display: grid;
+    flex: none;
+    place-items: center;
+    min-width: 44px;
+    min-height: 44px;
+    margin: -8px -8px 0 0;
+    color: #e11d48;
+  }
+
+  .ge-card-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-top: 10px;
+  }
+
+  .ge-card-grid.ge-grid-3 {
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  .ge-card-grid > div {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .ge-card-grid > div > span {
+    color: #64748b;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+  }
+
+  .ge-card-grid > div > b {
+    color: #0f172a;
+    font-size: 14px;
+    overflow-wrap: anywhere;
+  }
+
+  .ge-card-grid > .ge-wide {
+    grid-column: 1 / -1;
+  }
+
+  .ge-card :is(select, input[type="date"], input[type="number"]) {
+    width: 100%;
+    height: 44px;
+    padding: 0 10px;
+    border: 1px solid #cbd5e1;
+    border-radius: 10px;
+    background: #fff;
+  }
+
+  .ge-card input[readonly] {
+    background: #f1f5f9;
+  }
+
+  .ge-card > footer {
+    display: flex;
+    gap: 8px;
+    margin-top: 10px;
+  }
+
+  .ge-card > footer button {
+    display: inline-flex;
+    flex: 1;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 44px;
+    border-radius: 10px;
+    color: #fff;
+    font-weight: 600;
+  }
+
+  .ge-card > footer .ge-ok {
+    background: #047857;
+  }
+
+  .ge-card > footer .ge-danger {
+    background: #e11d48;
+  }
+
+  .ge-card > footer button:disabled {
+    opacity: 0.5;
+  }
+
+  .ge-qty {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .ge-qty button {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 10px;
+    background: #e2e8f0;
+    color: #0f172a;
+  }
+
+  .ge-qty button:disabled {
+    opacity: 0.45;
+  }
+
+  .ge-qty input {
+    min-width: 0;
+    text-align: center;
+  }
+
+  .ge-badge {
+    flex: none;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: #e2e8f0;
+    color: #334155;
+    font-size: 11px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  .ge-badge[data-kind="in"],
+  .ge-badge[data-kind="RECIBIDO"] {
+    background: #d1fae5;
+    color: #047857;
+  }
+
+  .ge-badge[data-kind="out"],
+  .ge-badge[data-kind="CANCELADO"] {
+    background: #ffe4e6;
+    color: #be123c;
+  }
+
+  .ge-badge[data-kind="EN_TRANSITO"] {
+    background: #fef3c7;
+    color: #b45309;
+  }
+
+  .ge-empty {
+    padding: 24px 12px;
+    color: #94a3b8;
+    font-size: 14px;
+    text-align: center;
+  }
+}
+
+/* ───────────── Tablet: catálogo al lado, tablas con scroll ───────────── */
+@media (min-width: 768px) and (max-width: 1023.98px) and (pointer: coarse) {
+  .ge-ws .ge-main {
+    flex-direction: row;
+    height: calc(100dvh - 210px - var(--orbix-bottom-nav, 0px));
+    min-height: 600px;
+  }
+
+  /* Si la pantalla es baja, el panel se desplaza y «Guardar» no queda cortado */
+  .ge-ws .ge-main > section {
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  .ge-ws .ge-main > aside {
+    flex: none;
+    width: 40%;
+    min-height: 0;
+  }
+
+  .ge-ws aside :is(td, th) {
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+
+  /* Panel angosto: fechas de dos en dos y búsqueda en filas completas */
+  .ge-ws aside .grid-cols-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* Salidas: que el tipo de documento se lea completo */
+  .ge-ws .ge-main > section > .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .ge-ws .ge-main > section > .grid > :is(:first-child, :nth-child(n + 4)) {
+    grid-column: 1 / -1;
+  }
+
+  .ge-ws aside .grid-cols-3 > :first-child,
+  .ge-ws aside .col-span-3 {
+    grid-column: 1 / -1;
+  }
+
+  .ge-ws aside .flex.gap-2 {
+    flex-wrap: wrap;
+  }
+
+  .ge-ws aside .flex.gap-2 > :is(input, select) {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+
+  /* Kardex: crece con su contenido y se desplaza la página, así no se corta nada */
+  .ge-kx {
+    flex-direction: row;
+    height: auto;
+    min-height: 0;
+  }
+
+  /* La lista lateral repite el selector «Producto»: se oculta para que la tabla entre */
+  .ge-kx aside,
+  .ge-kx [role="switch"] {
+    display: none;
+  }
+
+  /* Líneas como tarjetas: la tabla de 7-8 columnas no entra al lado del catálogo */
+  .ge-ws .ge-lines-table {
+    display: none;
+  }
+
+  .ge-ws .ge-main > section > .ge-cards {
+    flex: 1 1 0;
+    min-height: 220px;
+    overflow-y: auto;
+  }
+
+  /* Tablas completas, sin columnas cortadas */
+  :is(.ge-tr-table, .ge-table-wrap, .ge-report-table, .ge-kx-table) table {
+    min-width: 0;
+  }
+
+  :is(.ge-tr-table, .ge-table-wrap, .ge-report-table, .ge-kx-table) :is(th, td) {
+    padding: 9px 5px;
+    font-size: 12px;
+    letter-spacing: 0;
+    white-space: normal;
+    overflow-wrap: break-word;
+  }
+
+  .ge-ws aside :is(th, td) {
+    padding-right: 4px;
+    padding-left: 4px;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+
+  .ge-kx-table,
+  .ge-tr-table,
+  .ge-table-wrap,
+  .ge-report-table {
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
+/* Los controles táctiles nunca se imprimen. */
+@media print {
+  .ge-tabs,
+  .ge-sheet-overlay,
+  .ge-cards,
+  .ge-ws .ge-foot {
+    display: none !important;
+  }
+
+  .ge-kx-table,
+  .ge-tr-table,
+  .ge-table-wrap,
+  .ge-report-table,
+  .ge-ws .ge-lines-table {
+    display: block !important;
+  }
+}
+
+/* ───────────── Móvil: filtros y botoneras a todo el ancho ───────────── */
+@media (max-width: 767.98px) and (pointer: coarse) {
+  /* «Ver datos de» */
+  :is(.ge-ws, .ge-an) label:has(> select.min-w-48),
+  main div:has(> h1 + label > select.min-w-48) > label {
+    width: 100%;
+  }
+
+  :is(.ge-ws, .ge-an) label > select.min-w-48,
+  main div:has(> h1 + label > select.min-w-48) > label > select {
+    flex: 1;
+    min-width: 0;
+  }
+
+  /* Ingresos y Salidas: barra de herramientas, fechas y accesos */
+  .ge-ws > div:first-child > div {
+    width: 100%;
+  }
+
+  .ge-ws > div:first-child > div > label:has(> select.min-w-48) {
+    flex: 1 1 100%;
+  }
+
+  .ge-ws > div:first-child > div > div:last-child {
+    flex: 1 1 auto;
+    justify-content: space-between;
+  }
+
+  .ge-ws .ge-main > section > .grid label > :is(input, select) {
+    width: 100%;
+  }
+
+  .ge-ws > nav > a {
+    flex: 1 1 100%;
+    justify-content: center;
+  }
+
+  .ge-ws aside .flex.gap-2 > button {
+    flex: 1 1 100%;
+  }
+
+  .ge-ws aside :is(td, th) {
+    padding: 10px 4px;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+
+  /* Kardex */
+  .ge-kx .justify-between > .justify-end {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .ge-kx .justify-between > .justify-end > div {
+    flex: 1 1 100%;
+    justify-content: space-between;
+  }
+
+  .ge-kx .grid-cols-2 > article:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+
+  /* Reportes: pestañas, filtros y botones */
+  main div.items-end.border-b:has(> .relative > button[aria-expanded]) > .relative {
+    flex: 1 1 100%;
+    margin-right: 0;
+  }
+
+  main div.items-end.border-b:has(> .relative > button[aria-expanded]) > .relative > button {
+    width: 100%;
+    justify-content: center;
+  }
+
+  main div.items-end.border-b:has(> .relative > button[aria-expanded]) > span {
+    flex: 1 1 calc(50% - 4px);
+    justify-content: space-between;
+    height: auto;
+    min-height: 44px;
+    line-height: 1.2;
+  }
+
+  section:has(> .ge-report-table) .items-end > label {
+    flex: 1 1 calc(50% - 4px);
+    min-width: 0;
+  }
+
+  section:has(> .ge-report-table) .items-end > label > :is(input, select) {
+    width: 100%;
+    min-width: 0;
+  }
+
+  section:has(> .ge-report-table) .items-end > button {
+    flex: 1 1 100%;
+    justify-content: center;
+  }
+
+  section:has(> .ge-report-table) label.ml-auto {
+    margin-left: 0;
+  }
+
+  section:has(> .ge-report-table) > .border-t-2 > div {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  section:has(> .ge-report-table) > .border-t-2 > div:last-child > * {
+    flex: 1 1 calc(50% - 8px);
+    justify-content: center;
+  }
+
+  /* Traspasos: fila del listado */
+  .ge-tr section > div.border-b > h2 {
+    flex: 1 1 100%;
+  }
+
+  .ge-tr section > div.border-b > select {
+    flex: 1 1 0;
+  }
+
+  .ge-tr section > div.border-b > button:not(:last-child) {
+    flex: 0 0 44px;
+  }
+
+  .ge-tr section > div.border-b > button:last-child {
+    flex: 1 1 100%;
+    justify-content: center;
+    margin-left: 0;
+  }
+
+  /* Movimientos: paginación */
+  .ge-an > footer > div {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .ge-an > footer > div > button {
+    flex: 1;
+  }
+}
+
+/* ───────────── Sin selector de columna en el celular; textos sin recortar ───────────── */
+@media (max-width: 767.98px) and (pointer: coarse) {
+  /* Kardex: «Buscar por» queda en «Todo» */
+  .ge-kx form > label:has(option[value="todo"]) {
+    display: none;
+  }
+}
+
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  .ge-ws aside td.truncate {
+    max-width: none;
+    overflow: visible;
+    white-space: normal;
+  }
+}
+
+/* Panel de productos/historial: entra completo sin partir palabras a la mitad */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  .ge-ws .ge-main > aside :is(th, td) {
+    padding-right: 4px;
+    padding-left: 4px;
+    letter-spacing: 0;
+    overflow-wrap: break-word;
+  }
+
+  .ge-ws .ge-main > aside th {
+    font-size: 11px;
+    text-transform: none;
+  }
+}
+
+/* Listas del panel (productos e historial): cada fila apilada, sin columnas cortadas */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  .ge-ws .ge-main > aside :is(table, tbody) {
+    display: block;
+    width: 100%;
+  }
+
+  .ge-ws .ge-main > aside thead {
+    display: none;
+  }
+
+  .ge-ws .ge-main > aside tbody tr {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 12px;
+    padding: 10px 8px;
+  }
+
+  .ge-ws .ge-main > aside tbody td {
+    display: block;
+    max-width: 100%;
+    padding: 0;
+    border: 0 !important;
+    background: transparent !important;
+    color: #475569;
+    font-size: 12px;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+
+  .ge-ws .ge-main > aside tbody td:first-child {
+    flex: 1 1 100%;
+    color: #0f172a;
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .ge-ws .ge-main > aside tbody td[colspan] {
+    padding: 14px 0;
+    text-align: center;
+  }
+
+  /* Salidas, productos: precio y existencia con su nombre */
+  .ge-ws .ge-main > aside tr:has(> td:nth-child(5)) > td:nth-child(4)::before {
+    content: "Precio: ";
+  }
+
+  .ge-ws .ge-main > aside tr:has(> td:nth-child(5)) > td:nth-child(5)::before {
+    content: "Stock: ";
+  }
+
+  /* Ingresos, historial: la cuarta columna es la cantidad */
+  .ge-ws .ge-main > aside tr:has(> td:nth-child(4):last-child) > td:last-child::before {
+    content: "Cantidad: ";
+  }
+}
+
+/* Tablet: Movimientos y Kardex tienen más columnas; letra algo menor para que entren todas */
+@media (min-width: 768px) and (max-width: 1023.98px) and (pointer: coarse) {
+  :is(.ge-table-wrap, .ge-kx-table) table :is(th, td) {
+    padding: 8px 3px;
+    font-size: 11px;
+    text-transform: none;
+    overflow-wrap: anywhere;
+  }
+}
+
+/* ───────────── Botones de solo icono: ancho mínimo para el dedo (el alto ya lo da responsive.css) ───────────── */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  .ge-tr button[aria-label],
+  .ge-ws button[aria-label="Nuevo / Refrescar"],
+  .ge-ws .ge-lines-table td button,
+  main div.items-end.border-b:has(> .relative > button[aria-expanded]) > span > button[aria-label] {
+    display: inline-grid;
+    flex: none;
+    place-items: center;
+    min-width: 44px;
+  }
+
+  /* Movimientos: enlace «Ver» de la tabla en tablet */
+  .ge-an td button {
+    min-width: 40px;
+  }
+
+  /* Pestañas de informes abiertos: la «X» ya ocupa el borde derecho */
+  main div.items-end.border-b:has(> .relative > button[aria-expanded]) > span {
+    padding-right: 0;
+  }
+
+  /* Casillas de los informes: toda la fila del texto se puede tocar */
+  section:has(> .ge-report-table) label:has(> input[type="checkbox"]) {
+    min-height: 44px;
+  }
+}
+
+/* Tablet: en cuatro columnas el nombre de la sucursal destino queda cortado */
+@media (min-width: 768px) and (max-width: 1023.98px) and (pointer: coarse) {
+  .ge-tr form > h2 + div {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Ingresos y Salidas: botón «Opciones» de la barra y campo de glosa */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  .ge-ws button[aria-label="Opciones"],
+  .ge-kx button[aria-label="Opciones"] {
+    min-width: 44px;
+  }
+
+  .ge-ws .ge-main > section label > input {
+    min-width: 0;
+  }
+}
+
+@media (max-width: 767.98px) and (pointer: coarse) {
+  .ge-ws .ge-main > section label:has(> input[maxlength="500"]) {
+    flex-direction: column;
+    gap: 4px;
+  }
+}
+
+/* Informes */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  section:has(> .ge-report-table) a[href="/productos"] {
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 767.98px) and (pointer: coarse) {
+  /* «Buscar» y «Buscar otro» se montaban uno sobre otro */
+  section:has(> .ge-report-table) input[aria-label^="Buscar"] {
+    flex: 1 1 100%;
+  }
+}
+
+@media (max-width: 359.98px) and (pointer: coarse) {
+  section:has(> .ge-report-table) .items-end > label {
+    flex-basis: 100%;
+  }
+}
+
+/* Tablet: «Ingresos y Salidas» tiene 11 columnas; compacta para que entren sin deslizar */
+@media (min-width: 768px) and (max-width: 1023.98px) and (pointer: coarse) {
+  .ge-report-table.ge-report-table table :is(th, td) {
+    padding: 8px 3px;
+    font-size: 11px;
+    text-transform: none;
+    letter-spacing: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+/* La «X» de la vista de impresión, solo en mis pantallas */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  :is(.ge-ws, .ge-tr, section:has(> .ge-report-table)) [role="dialog"] > header > button {
+    display: grid;
+    place-items: center;
+    min-width: 44px;
+  }
+}
+
+/* Celular muy angosto: la cantidad con − / + ocupa toda la fila de la tarjeta */
+@media (max-width: 359.98px) and (pointer: coarse) {
+  .ge-card-grid > div:has(> .ge-qty) {
+    grid-column: 1 / -1;
+  }
+}
+
+/* La nota «DUDA» no debe tapar la «X» de la vista de impresión */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  body:has(:is(.ge-ws, .ge-tr) [role="dialog"], .ge-report-table ~ div [role="dialog"]) [data-review-note] {
+    display: none;
+  }
+}
+
+/* Tablet: la glosa de Ingresos usa su propia fila para que se lea completa */
+@media (min-width: 768px) and (max-width: 1023.98px) and (pointer: coarse) {
+  .ge-ws .ge-main > section label:has(> input[maxlength="500"]) {
+    flex: 1 1 100%;
+  }
+}

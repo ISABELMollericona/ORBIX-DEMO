@@ -1,11 +1,12 @@
 import { getCurrentUserId } from "@/lib/current-user";
-import { isPermissionActionAllowed } from "@/lib/permission-catalog";
+import { resolvePermission } from "@/lib/permission-catalog";
 import { prisma } from "@/lib/prisma";
 import { databaseUnavailableMessage, isDatabaseUnavailableError } from "@/lib/database-errors";
 
 export async function requirePermission(moduleSlug: string | readonly string[], action: string) {
   const moduleSlugs = typeof moduleSlug === "string" ? [moduleSlug] : moduleSlug;
-  if (!moduleSlugs.some((slug) => isPermissionActionAllowed(slug, action))) {
+  const pairs = moduleSlugs.flatMap((slug) => resolvePermission(slug, action));
+  if (pairs.length === 0) {
     console.error(`Permission check is not defined for ${moduleSlugs.join(",")} / ${action}.`);
     return { error: "El permiso solicitado no está configurado para este módulo.", status: 403 } as const;
   }
@@ -27,14 +28,9 @@ export async function requirePermission(moduleSlug: string | readonly string[], 
             esAdmin: true,
             permisos: {
               where: {
-                permiso: {
-                  accion: action,
-                  estado: 1,
-                  modulo: {
-                    slug: typeof moduleSlug === "string" ? moduleSlug : { in: [...moduleSlug] },
-                    estado: 1,
-                  },
-                },
+                OR: pairs.map(([slug, accion]) => ({
+                  permiso: { accion, estado: 1, modulo: { slug, estado: 1 } },
+                })),
               },
               select: { idPermiso: true },
               take: 1,

@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
+import { getBranchPrices } from "@/lib/branch-prices";
 import { requirePermission } from "@/lib/require-permission";
 import { isDatabaseUnavailableError } from "@/lib/database-errors";
 import { isPedidoItemArray, isValidOrderDiscount, type PedidoItemInput } from "@/lib/purchase-orders";
@@ -22,12 +23,11 @@ function isPedidoInput(value: unknown): value is {
       !isPedidoItemArray(value.items) ||
       ("supplierId" in value && value.supplierId !== undefined &&
         (!Number.isSafeInteger(value.supplierId) || Number(value.supplierId) < 0))) return false;
-  return value.supplierName.trim().length > 0 ||
-    ("supplierId" in value && typeof value.supplierId === "number" && value.supplierId > 0);
+  return true;
 }
 
-async function loadOrderPageData() {
-  const access = await requirePermission("compras", "VER");
+async function loadOrderPageData(view: string) {
+  const access = await requirePermission("compras_pedidos", "VER");
   if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
 
   const [orders, suppliers, branchAccess] = await Promise.all([
@@ -54,46 +54,61 @@ async function loadOrderPageData() {
       where: { estado: "ACTIVO" },
       orderBy: { nombreFiscal: "asc" },
       take: 500,
-      select: { id: true, nombreFiscal: true },
+      select: { id: true, nombreFiscal: true, numeroDocumento: true, telefono: true, direccion: true },
     }),
     getBranchAccess(access.userId),
   ]);
   if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
-  const membership = branchAccess.selectedBranchId
-    ? { sucursal: { id: branchAccess.selectedBranchId } }
-    : null;
-  const products = await prisma.producto.findMany({
-    where: { estado: "ACTIVO" },
-    orderBy: { nombre: "asc" },
-    take: 1_000,
-    select: {
-      id: true,
-      codigo: true,
-      codigoBarras: true,
-      nombre: true,
-      precioCompra: true,
-      marca: { select: { nombre: true } },
-      stock: {
-        where: { sucursalId: membership?.sucursal.id ?? -1 },
-        select: { cantidadDisponible: true },
+  // «Ver datos de:»: una sucursal o todas sumadas.
+  const requestedBranch = Number(view);
+  const viewBranchIds = view === "todas" || (!view && branchAccess.consolidated)
+    ? branchAccess.branchIds
+    : [branchAccess.branchIds.includes(requestedBranch) ? requestedBranch : branchAccess.selectedBranchId ?? -1];
+  const [products, companyRows] = await Promise.all([
+    prisma.producto.findMany({
+      where: { estado: "ACTIVO" },
+      orderBy: { nombre: "asc" },
+      take: 1_000,
+      select: {
+        id: true,
+        codigo: true,
+        codigoBarras: true,
+        nombre: true,
+        precioCompra: true,
+        precioVenta: true,
+        marca: { select: { nombre: true } },
+        stock: { where: { sucursalId: { in: viewBranchIds } }, select: { cantidadDisponible: true } },
       },
-    },
-  });
+    }),
+    prisma.configuracion.findMany({
+      where: { clave: { in: ["razon_social", "nit", "telefono", "direccion"] } },
+      select: { clave: true, valor: true },
+    }),
+  ]);
+  const branchPrices = await getBranchPrices(branchAccess.selectedBranchId, products.map((product) => product.id));
+  const company = new Map(companyRows.map((row) => [row.clave, row.valor ?? ""]));
   const productNames = new Map(products.map((product) => [product.id, product.nombre]));
   const supplierNames = new Map(suppliers.map((supplier) => [supplier.id, supplier.nombreFiscal]));
 
   return NextResponse.json({
     suppliers,
+    branches: branchAccess.branches.map(({ id, nombre }) => ({ id, nombre })),
+    selectedBranch: branchAccess.consolidated ? null : branchAccess.selectedBranchId,
+    company: {
+      name: company.get("razon_social") || "ORBIX",
+      nit: company.get("nit") ?? "",
+      phone: company.get("telefono") ?? "",
+      address: company.get("direccion") ?? "",
+    },
     products: products.map((product) => ({
       id: product.id,
       codigo: product.codigo,
       codigoBarras: product.codigoBarras,
       nombre: product.nombre,
       precioCompra: Number(product.precioCompra),
+      precioVenta: branchPrices.get(product.id) ?? Number(product.precioVenta),
       marca: product.marca?.nombre ?? null,
-      existencia: membership
-        ? product.stock.reduce((sum, stock) => sum + Number(stock.cantidadDisponible), 0)
-        : null,
+      existencia: product.stock.reduce((sum, stock) => sum + Number(stock.cantidadDisponible), 0),
     })),
     orders: orders.map((order) => ({
       ...order,
@@ -112,9 +127,9 @@ async function loadOrderPageData() {
   });
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
-    return await loadOrderPageData();
+    return await loadOrderPageData(new URL(request.url).searchParams.get("branch") ?? "");
   } catch (error) {
     if (!isDatabaseUnavailableError(error)) throw error;
     console.error("No se pudieron cargar los pedidos de compra.", error);
@@ -126,7 +141,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const access = await requirePermission("compras", "CREAR");
+  const access = await requirePermission("compras_pedidos", "CREAR");
   if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
 
   let body: unknown;
@@ -240,7 +255,7 @@ export async function POST(request: Request) {
           })),
         },
       } as const;
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 15_000, timeout: 60_000 });
 
     if ("error" in order) return NextResponse.json({ error: order.error }, { status: order.status });
     return NextResponse.json(order, { status: 201 });

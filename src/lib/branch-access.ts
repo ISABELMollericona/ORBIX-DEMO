@@ -5,6 +5,9 @@ export const branchAccessModeKey = "multisucursal_modo_acceso";
 export const branchSelectionCookieName = "orbix-sucursal-id";
 export type BranchAccessMode = "asignacion" | "libre";
 
+/** Valor de la cookie para «Todas (consolidado)»: vista de solo lectura, como en CHAVIX. */
+export const consolidatedSelection = 0;
+
 export type AccessibleBranch = {
   id: number;
   nombre: string;
@@ -47,7 +50,10 @@ export async function getBranchAccess(userId: number) {
   }
 
   const cookieStore = await cookies();
-  const requestedSelection = Number(cookieStore.get(branchSelectionCookieName)?.value);
+  const rawSelection = cookieStore.get(branchSelectionCookieName)?.value;
+  const requestedSelection = Number(rawSelection);
+  // En la vista consolidada las lecturas suman todas las sucursales; selectedBranchId queda en la principal.
+  const consolidated = isAdmin && rawSelection === String(consolidatedSelection);
   const selectedBranchId = branches.some(({ id }) => id === requestedSelection)
     ? requestedSelection
     : branches.find(({ id }) => id === 1)?.id ?? branches[0]?.id ?? null;
@@ -64,5 +70,6 @@ export async function getBranchAccess(userId: number) {
     branches: orderedBranches as AccessibleBranch[],
     branchIds: orderedBranches.map(({ id }) => id),
     selectedBranchId,
+    consolidated,
   };
 }

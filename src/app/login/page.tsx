@@ -37,7 +37,7 @@ export default async function LoginPage({
               />
             </span>
           </div>
-          <h1>Iniciar sesión</h1>
+          <h1>Iniciar Sesión</h1>
           <p className="login-description">Ingresa tus credenciales para acceder.</p>
           <LoginForm redirectTo={typeof next === "string" ? next : "/"} />
           <p className="login-copyright">© {new Date().getFullYear()} ORBIX</p>

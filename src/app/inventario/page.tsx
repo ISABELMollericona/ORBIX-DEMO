@@ -1,10 +1,11 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
-import { Boxes, ClipboardCheck, Eye, PackageSearch, Pencil } from "lucide-react";
+import { Boxes, ClipboardCheck, Eye, MoreVertical, PackageSearch, Pencil } from "lucide-react";
 import { ProductDetailsDialog, type ProductDetailField } from "@/components/product-details-dialog";
 import { ProductEditDialogLauncher } from "@/components/product-edit-dialog-launcher";
 import { useRowContextMenu } from "@/components/row-context-menu";
+import { useTouchLayout } from "@/lib/use-touch-layout";
 
 type Branch = { id: number; nombre: string };
 type InventoryProduct = {
@@ -45,6 +46,7 @@ const dateTime = new Intl.DateTimeFormat("es-BO", {
 });
 
 export default function InventoryPage() {
+  const touchLayout = useTouchLayout();
   const [branches, setBranches] = useState<Branch[]>([]);
   const [branchId, setBranchId] = useState("");
   const [products, setProducts] = useState<InventoryProduct[]>([]);
@@ -116,7 +118,7 @@ export default function InventoryPage() {
   }, [branchId, refreshVersion]);
 
   return (
-    <div className="space-y-7">
+    <div className="gd-inv space-y-7">
       <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
           <p className="text-sm font-semibold uppercase tracking-[0.16em] text-emerald-700">
@@ -138,7 +140,8 @@ export default function InventoryPage() {
               {branches.map((branch) => (
                 <option key={branch.id} value={branch.id}>{branch.nombre}</option>
               ))}
-            </select>
+              {branchId === "todas" && <option value="todas">Todas (consolidado)</option>}
+              </select>
           </label>
         )}
       </header>
@@ -178,7 +181,7 @@ export default function InventoryPage() {
               {products.length} productos con control de inventario
             </p>
           </div>
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto gd-wide-table">
             <table className="w-full min-w-[690px] text-left text-sm">
               <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                 <tr>
@@ -243,6 +246,56 @@ export default function InventoryPage() {
               </tbody>
             </table>
           </div>
+          {touchLayout === "mobile" && (
+            <ul className="gd-cards">
+              {products.map((product) => {
+                const low = product.disponible <= product.minimo;
+                return (
+                  <li key={product.id} className="gd-card">
+                    <div className="gd-card-head">
+                      <div className="gd-card-title">
+                        <strong>{product.nombre}</strong>
+                        <span>{product.codigoBarras || product.codigo || "Sin código"}</span>
+                      </div>
+                      <button
+                        type="button"
+                        className="gd-card-menu"
+                        aria-label={`Acciones de ${product.nombre}`}
+                        onClick={(event) => inventoryContextMenu.openContextMenu(event, {
+                          id: product.id,
+                          name: product.nombre,
+                          fields: [
+                            { label: "Código", value: product.codigo ?? "—" },
+                            { label: "Código de barras", value: product.codigoBarras ?? "—" },
+                            { label: "Ubicación", value: product.ubicacion ?? "—" },
+                            { label: "Categoría", value: product.subcategoria ? `${product.subcategoria.categoria.nombre} / ${product.subcategoria.nombre}` : "—" },
+                            { label: "Existencia", value: product.disponible.toLocaleString("es-BO") },
+                            { label: "Stock mínimo", value: product.minimo.toLocaleString("es-BO") },
+                            { label: "Precio de venta", value: money.format(product.precioVenta) },
+                          ],
+                        })}
+                      >
+                        <MoreVertical size={18} />
+                      </button>
+                    </div>
+                    <dl className="gd-card-grid">
+                      <div><dt>Existencia</dt><dd className="gd-strong">{product.disponible.toLocaleString("es-BO")}</dd></div>
+                      <div><dt>Mínimo</dt><dd>{product.minimo.toLocaleString("es-BO")}</dd></div>
+                      <div><dt>Precio</dt><dd>{money.format(product.precioVenta)}</dd></div>
+                      <div>
+                        <dt>Estado</dt>
+                        <dd>
+                          <span className={`gd-badge ${low ? "gd-badge-warn" : "gd-badge-ok"}`}>
+                            {low ? "Stock bajo" : "Disponible"}
+                          </span>
+                        </dd>
+                      </div>
+                    </dl>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </section>
       ) : (
         <section className="rounded-2xl border border-slate-200 bg-white px-5 py-12 text-center shadow-sm">
@@ -265,7 +318,8 @@ export default function InventoryPage() {
           <span className="ml-auto text-xs text-slate-500">Últimos {movements.length}</span>
         </div>
         {movements.length ? (
-          <div className="overflow-x-auto">
+          <>
+          <div className="overflow-x-auto gd-wide-table">
             <table className="w-full min-w-[760px] text-left text-sm">
               <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                 <tr>
@@ -307,6 +361,33 @@ export default function InventoryPage() {
               </tbody>
             </table>
           </div>
+          {touchLayout === "mobile" && (
+            <ul className="gd-cards">
+              {movements.map((movement) => (
+                <li key={movement.id} className="gd-card">
+                  <div className="gd-card-head">
+                    <div className="gd-card-title">
+                      <strong>{movement.producto.nombre}</strong>
+                      <span>{dateTime.format(new Date(movement.createdAt))}</span>
+                    </div>
+                  </div>
+                  <dl className="gd-card-grid">
+                    <div><dt>Movimiento</dt><dd>{movement.subtipo || movement.tipo}</dd></div>
+                    <div>
+                      <dt>Existencia</dt>
+                      <dd className="gd-strong">
+                        {movement.stockAnterior === null || movement.stockPosterior === null
+                          ? movement.cantidad.toLocaleString("es-BO")
+                          : `${movement.stockAnterior.toLocaleString("es-BO")} → ${movement.stockPosterior.toLocaleString("es-BO")}`}
+                      </dd>
+                    </div>
+                    <div className="gd-span-2"><dt>Motivo</dt><dd>{movement.motivo || "—"}</dd></div>
+                  </dl>
+                </li>
+              ))}
+            </ul>
+          )}
+          </>
         ) : (
           <p className="px-5 py-8 text-center text-sm text-slate-500">Todavía no hay movimientos registrados para esta sucursal.</p>
         )}
@@ -391,7 +472,7 @@ function InventoryAdjustmentForm({
       </div>
       {error && <p role="alert" className="mb-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</p>}
       {products.length ? (
-        <form onSubmit={submit} className="grid gap-3 md:grid-cols-[minmax(0,1.3fr)_minmax(150px,0.65fr)_minmax(200px,1.4fr)_auto] md:items-end">
+        <form onSubmit={submit} className="gd-count-form grid gap-3 md:grid-cols-[minmax(0,1.3fr)_minmax(150px,0.65fr)_minmax(200px,1.4fr)_auto] md:items-end">
           <label className="space-y-1 text-xs font-medium text-slate-600">
             Producto
             <select required value={productId} onChange={(event) => {
@@ -406,7 +487,7 @@ function InventoryAdjustmentForm({
           </label>
           <label className="space-y-1 text-xs font-medium text-slate-600">
             Existencia contada
-            <input required type="number" min="0" max="1000000" step="0.01" value={countedQuantity} onChange={(event) => setCountedQuantity(event.target.value)} className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm" />
+            <input required type="number" min="0" max="1000000" step="0.001" value={countedQuantity} onChange={(event) => setCountedQuantity(event.target.value)} className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm" />
           </label>
           <label className="space-y-1 text-xs font-medium text-slate-600">
             Motivo del ajuste

@@ -1,153 +1,96 @@
+import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
 
-export async function GET(request: Request) {
-  const access = await requirePermission("compras", "VER");
-  if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
-  const { searchParams } = new URL(request.url);
-  const requestedDays = Number(searchParams.get("days"));
-  const periodDays = [30, 90, 180].includes(requestedDays) ? requestedDays : 90;
-  const branchFilter = Number(searchParams.get("branch"));
+const reportKinds = ["registro", "informe", "cuentas"] as const;
+const dayMs = 24 * 60 * 60 * 1000;
 
+function parseDate(value: string | null, endOfDay: boolean) {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const date = new Date(`${value}T${endOfDay ? "23:59:59.999" : "00:00:00.000"}Z`);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+export async function GET(request: Request) {
+  const access = await requirePermission("compras_informes_reportes", "VER");
+  if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
   const branchAccess = await getBranchAccess(access.userId);
   if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
+
+  const { searchParams } = new URL(request.url);
+  const kind = reportKinds.find((value) => value === searchParams.get("report"));
+  const from = parseDate(searchParams.get("from"), false);
+  const to = parseDate(searchParams.get("to"), true);
+  const shipping = searchParams.get("shipping");
+  const branch = searchParams.get("branch") ?? "";
   const branches = branchAccess.branches.map(({ id, nombre }) => ({ id, nombre }));
-  if (!branches.length) {
-    return NextResponse.json({
-      periodDays,
-      branches,
-      summary: { count: 0, total: 0, paid: 0, balance: 0 },
-      purchases: [],
-      payablesSummary: { count: 0, debt: 0, paid: 0, balance: 0 },
-      payables: [],
-    });
-  }
-
-  const since = new Date();
-  since.setDate(since.getDate() - periodDays);
-  const availableBranchIds = branches.map((branch) => branch.id);
+  const branchId = Number(branch);
   const selectedBranchIds =
-    Number.isSafeInteger(branchFilter) && branchFilter > 0 && availableBranchIds.includes(branchFilter)
-      ? [branchFilter]
-      : availableBranchIds;
-  const where = {
-    sucursalId: { in: selectedBranchIds },
-    createdAt: { gte: since },
-  };
-  const [summary, purchases, payableSummary, payablePurchases] = await Promise.all([
-    prisma.compra.aggregate({
-      where,
-      _count: { _all: true },
-      _sum: { totalPagar: true, totalPagado: true, totalSaldo: true },
-    }),
-    prisma.compra.findMany({
-      where,
-      orderBy: { createdAt: "desc" },
-      take: 100,
-      select: {
-        id: true,
-        nroFactura: true,
-        estado: true,
-        createdAt: true,
-        totalPagar: true,
-        totalPagado: true,
-        totalSaldo: true,
-        proveedor: { select: { nombreFiscal: true } },
-        sucursal: { select: { nombre: true } },
-      },
-    }),
-    prisma.compra.aggregate({
-      where: {
-        sucursalId: { in: selectedBranchIds },
-        totalSaldo: { gt: 0 },
-        estado: { not: "ANULADA" },
-      },
-      _count: { _all: true },
-      _sum: { totalPagar: true, totalPagado: true, totalSaldo: true },
-    }),
-    prisma.compra.findMany({
-      where: {
-        sucursalId: { in: selectedBranchIds },
-        totalSaldo: { gt: 0 },
-        estado: { not: "ANULADA" },
-      },
-      orderBy: { createdAt: "asc" },
-      take: 300,
-      select: {
-        id: true,
-        nroFactura: true,
-        estado: true,
-        createdAt: true,
-        fechaVencimiento: true,
-        totalPagar: true,
-        totalPagado: true,
-        totalSaldo: true,
-        proveedor: { select: { nombreFiscal: true } },
-        sucursal: { select: { nombre: true } },
-      },
-    }),
-  ]);
-  const payableAccounts = payablePurchases.length
-    ? await prisma.cuentasPorPagar.findMany({
-        where: {
-          idCompra: { in: payablePurchases.map((purchase) => purchase.id) },
-          estado: { in: ["PENDIENTE", "PARCIAL"] },
-          saldo: { gt: 0 },
-        },
-        orderBy: { createdAt: "desc" },
-        select: {
-          idCompra: true,
-          monto: true,
-          montoPagado: true,
-          saldo: true,
-          fechaVencimiento: true,
-          estado: true,
-        },
-      })
-    : [];
-  const payableAccountByPurchase = new Map<number, (typeof payableAccounts)[number]>();
-  for (const account of payableAccounts) {
-    if (account.idCompra !== null && !payableAccountByPurchase.has(account.idCompra)) {
-      payableAccountByPurchase.set(account.idCompra, account);
-    }
-  }
+    branch !== "todas" && branchAccess.branchIds.includes(branchId) ? [branchId]
+      : branch === "todas" || (!branch && branchAccess.consolidated) ? branchAccess.branchIds
+        : branchAccess.selectedBranchId === null ? [] : [branchAccess.selectedBranchId];
 
-  return NextResponse.json({
-    periodDays,
+  const company = (await prisma.configuracion.findUnique({ where: { clave: "razon_social" }, select: { valor: true } }))?.valor || "ORBIX";
+  const base = {
+    company,
     branches,
-    summary: {
-      count: summary._count._all,
-      total: Number(summary._sum.totalPagar ?? 0),
-      paid: Number(summary._sum.totalPagado ?? 0),
-      balance: Number(summary._sum.totalSaldo ?? 0),
+    selectedBranch: branchAccess.consolidated ? null : branchAccess.selectedBranchId,
+  };
+  if (!kind) return NextResponse.json({ ...base, purchases: [] });
+
+  const where: Prisma.CompraWhereInput = {
+    sucursalId: { in: selectedBranchIds },
+    ...(from || to ? { fechaFactura: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } } : {}),
+    ...(shipping === "Pendiente" || shipping === "Enviado" ? { estadoEnvio: shipping } : {}),
+    // El Registro muestra todas; Informe y Cuentas por pagar solo las no anuladas, como en CHAVIX.
+    ...(kind === "registro" ? {} : { estado: { not: "ANULADA" } }),
+  };
+  const purchases = await prisma.compra.findMany({
+    where,
+    orderBy: [{ fechaFactura: "desc" }, { id: "desc" }],
+    include: {
+      proveedor: { select: { nombreFiscal: true, numeroDocumento: true } },
+      usuario: { select: { nombre: true } },
     },
-    purchases: purchases.map((purchase) => ({
-      ...purchase,
-      totalPagar: Number(purchase.totalPagar),
-      totalPagado: Number(purchase.totalPagado),
-      totalSaldo: Number(purchase.totalSaldo),
-      proveedor: purchase.proveedor?.nombreFiscal ?? "Proveedor no disponible",
-      sucursal: purchase.sucursal?.nombre ?? "Sucursal no disponible",
-    })),
-    payablesSummary: {
-      count: payableSummary._count._all,
-      debt: Number(payableSummary._sum.totalPagar ?? 0),
-      paid: Number(payableSummary._sum.totalPagado ?? 0),
-      balance: Number(payableSummary._sum.totalSaldo ?? 0),
-    },
-    payables: payablePurchases.map((purchase) => ({
-      id: purchase.id,
-      purchase: purchase.nroFactura ?? `#${purchase.id}`,
-      supplier: purchase.proveedor?.nombreFiscal ?? "Proveedor no disponible",
-      sucursal: purchase.sucursal?.nombre ?? "Sucursal no disponible",
-      date: purchase.createdAt,
-      dueDate: payableAccountByPurchase.get(purchase.id)?.fechaVencimiento ?? purchase.fechaVencimiento,
-      debt: Number(payableAccountByPurchase.get(purchase.id)?.monto ?? purchase.totalPagar),
-      paid: Number(payableAccountByPurchase.get(purchase.id)?.montoPagado ?? purchase.totalPagado),
-      balance: Number(payableAccountByPurchase.get(purchase.id)?.saldo ?? purchase.totalSaldo),
-      status: payableAccountByPurchase.get(purchase.id)?.estado ?? purchase.estado,
-    })),
+  });
+
+  const now = Date.now();
+  return NextResponse.json({
+    ...base,
+    purchases: purchases.map((purchase) => {
+      const balance = Number(purchase.totalSaldo);
+      const due = purchase.fechaVencimiento;
+      return {
+        id: purchase.id,
+        nit: purchase.nitProveedor || purchase.proveedor?.numeroDocumento || "",
+        name: purchase.razonSocial || purchase.proveedor?.nombreFiscal || "",
+        authorization: purchase.codigoAutorizacion ?? "",
+        invoice: purchase.nroFactura ?? "",
+        customs: purchase.nroDuiDim ?? "0",
+        date: purchase.fechaFactura?.toISOString().slice(0, 10) ?? "",
+        status: purchase.estado === "ANULADA" ? "ANULADO" : "ACTIVO",
+        total: Number(purchase.importeTotal),
+        ice: Number(purchase.importeIce),
+        iehd: Number(purchase.importeIehd),
+        ipj: Number(purchase.importeIpj),
+        rates: Number(purchase.tasas),
+        notSubject: Number(purchase.otroNoSujetoCf),
+        exempt: Number(purchase.importesExentos),
+        zeroRate: Number(purchase.importeTasaCero),
+        subTotal: Number(purchase.subTotal),
+        discount: Number(purchase.descuento),
+        payable: Number(purchase.totalPagar),
+        paid: Number(purchase.totalPagado),
+        balance,
+        paymentMethod: purchase.formaPago ?? "",
+        dueDate: due?.toISOString().slice(0, 10) ?? "",
+        days: purchase.fechaFactura ? Math.floor(Math.abs(now - purchase.fechaFactura.getTime()) / dayMs) : 0,
+        overdueDays: balance > 0 && due && now > due.getTime() ? Math.floor((now - due.getTime()) / dayMs) : 0,
+        overdueNote: purchase.observacionMora ?? "",
+        user: purchase.usuario?.nombre ?? "",
+      };
+    }),
   });
 }

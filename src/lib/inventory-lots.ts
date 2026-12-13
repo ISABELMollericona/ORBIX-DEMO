@@ -41,6 +41,34 @@ export async function findBranchLotStocks(
   });
 }
 
+/** Lo mismo para varios productos en una sola consulta, agrupado por producto. */
+export async function findBranchLotStocksByProduct(
+  transaction: Transaction,
+  productIds: number[],
+  branchId: number,
+) {
+  const rows = await transaction.stockLote.findMany({
+    where: {
+      cantidad: { gt: 0 },
+      lote: { idProducto: { in: productIds }, sucursalId: branchId },
+    },
+    select: {
+      id: true,
+      cantidad: true,
+      lote: {
+        select: { id: true, idProducto: true, numeroLote: true, fechaVencimiento: true, estado: true },
+      },
+    },
+  });
+  const byProduct = new Map<number, BranchLotStock[]>();
+  for (const row of rows) {
+    const list = byProduct.get(row.lote.idProducto);
+    if (list) list.push(row);
+    else byProduct.set(row.lote.idProducto, [row]);
+  }
+  return byProduct;
+}
+
 export function getBoliviaDateStartUtc(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en", {
     timeZone: "America/La_Paz",
@@ -102,4 +130,21 @@ export async function decrementBranchLotStocks(
   }
 
   return { portions, remaining };
+}
+
+/** Lotes de un producto con el mismo número, sin distinguir mayúsculas. Primero la coincidencia exacta. */
+export async function findLotsByNumber(
+  transaction: Transaction,
+  productId: number,
+  branchId: number | null,
+  lotNumber: string,
+) {
+  const lots = await transaction.lote.findMany({
+    where: { idProducto: productId, sucursalId: branchId },
+    orderBy: { id: "asc" },
+  });
+  const exact = lots.filter((lot) => lot.numeroLote === lotNumber);
+  if (exact.length > 0) return exact;
+  const wanted = lotNumber.trim().toUpperCase();
+  return lots.filter((lot) => lot.numeroLote.trim().toUpperCase() === wanted);
 }

@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
 
 export async function GET(request: Request) {
-  const access = await requirePermission("inventario", "VER");
+  const access = await requirePermission("reportes_inventario", "VER");
   if ("error" in access) {
     return NextResponse.json({ error: access.error }, { status: access.status });
   }

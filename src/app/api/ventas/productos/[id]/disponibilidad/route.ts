@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getBranchAccess } from "@/lib/branch-access";
+import { getBranchPrices } from "@/lib/branch-prices";
 import { requirePermission } from "@/lib/require-permission";
 import { prisma } from "@/lib/prisma";
 
@@ -98,13 +99,15 @@ export async function GET(
     };
   });
 
+  const branchPrices = await getBranchPrices(cashier.sucursalId, [product.id]);
+
   return NextResponse.json({
     producto: {
       id: product.id,
       nombre: product.nombre,
       codigo: product.codigo,
       codigoBarras: product.codigoBarras,
-      precioVenta: Number(product.precioVenta),
+      precioVenta: branchPrices.get(product.id) ?? Number(product.precioVenta),
     },
     ubicaciones,
     stockTotal: ubicaciones.reduce((total, branch) => total + branch.disponible, 0),

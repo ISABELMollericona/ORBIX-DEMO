@@ -1,12 +1,12 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
+import { useTouchLayout } from "@/lib/use-touch-layout";
 import {
-  ArrowRight,
   Banknote,
   ClipboardList,
   Clock3,
+  Eye,
   History,
   LoaderCircle,
   Plus,
@@ -19,6 +19,8 @@ type Branch = { id: number; nombre: string };
 type CashSession = {
   id: number;
   montoApertura: number;
+  efectivoApertura: number;
+  bancoQrApertura: number;
   fechaApertura: string;
   sucursalId: number | null;
   sucursal: Branch | null;
@@ -39,6 +41,8 @@ type CashSummary = {
   cashSales: number;
   transferSales: number;
   expectedCash: number;
+  expectedBank: number;
+  expectedTotal: number;
   cancelledCount: number;
   cancelledTotal: number;
   cashIncome: number;
@@ -46,14 +50,33 @@ type CashSummary = {
 };
 type CashHistory = {
   id: number;
+  usuario: string;
+  sucursal: string | null;
+  estado: string;
   fechaApertura: string;
   fechaCierre: string | null;
   montoApertura: number;
-  montoCierre: number | null;
-  diferencia: number | null;
-  totalIngresos: number;
-  totalEgresos: number;
-  sucursal: { nombre: string } | null;
+  totalVentas: number;
+  efectivoCierre: number;
+  bancoQrCierre: number;
+};
+type CashDetail = {
+  id: number;
+  usuario: string;
+  estado: string;
+  fechaApertura: string;
+  fechaCierre: string | null;
+  montoApertura: number;
+  efectivoApertura: number;
+  bancoQrApertura: number;
+  totalVentas: number;
+  ventasEfectivo: number;
+  ventasQr: number;
+  montoCierre: number;
+  efectivoCierre: number;
+  bancoQrCierre: number;
+  diferencia: number;
+  ventas: { id: number; numeroFactura: string | null; fecha: string; montoTotal: number; estado: string }[];
 };
 type CashState = {
   branches?: Branch[];
@@ -70,6 +93,8 @@ const emptySummary: CashSummary = {
   cashSales: 0,
   transferSales: 0,
   expectedCash: 0,
+  expectedBank: 0,
+  expectedTotal: 0,
   cancelledCount: 0,
   cancelledTotal: 0,
   cashIncome: 0,
@@ -85,8 +110,12 @@ const dateTime = new Intl.DateTimeFormat("es-BO", {
   timeZone: "America/La_Paz",
 });
 
-async function fetchCashState() {
-  const response = await fetch("/api/caja", { cache: "no-store" });
+const dayOnly = new Intl.DateTimeFormat("es-BO", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "America/La_Paz" });
+const timeOnly = new Intl.DateTimeFormat("es-BO", { hour: "2-digit", minute: "2-digit", timeZone: "America/La_Paz" });
+const historyPageSize = 10;
+
+async function fetchCashState(query = "") {
+  const response = await fetch(`/api/caja${query}`, { cache: "no-store" });
   const result = (await response.json()) as CashState;
   if (!response.ok) throw new Error(result.error || "No se pudo consultar la caja.");
   return result;
@@ -99,8 +128,17 @@ export default function CajaPage() {
   const [summary, setSummary] = useState<CashSummary>(emptySummary);
   const [history, setHistory] = useState<CashHistory[]>([]);
   const [branchId, setBranchId] = useState("");
-  const [openingAmount, setOpeningAmount] = useState("0.00");
-  const [closingAmount, setClosingAmount] = useState("0.00");
+  const [openingCash, setOpeningCash] = useState("0");
+  const [openingBank, setOpeningBank] = useState("0");
+  const [closingCash, setClosingCash] = useState("0");
+  const [closingBank, setClosingBank] = useState("0");
+  const [observation, setObservation] = useState("");
+  const [openModalOpen, setOpenModalOpen] = useState(false);
+  const [historyStatus, setHistoryStatus] = useState("TODOS");
+  const [historyFrom, setHistoryFrom] = useState("");
+  const [historyTo, setHistoryTo] = useState("");
+  const [historyPage, setHistoryPage] = useState(1);
+  const [detail, setDetail] = useState<CashDetail | null>(null);
   const [movementType, setMovementType] = useState<"INGRESO" | "EGRESO">("EGRESO");
   const [movementConcept, setMovementConcept] = useState("");
   const [movementAmount, setMovementAmount] = useState("");
@@ -112,6 +150,8 @@ export default function CajaPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const touchLayout = useTouchLayout();
+  const mobileCards = touchLayout !== "desktop";
 
   function applyCashState(state: CashState) {
     const availableBranches = state.branches ?? [];
@@ -123,14 +163,23 @@ export default function CajaPage() {
     if (availableBranches.length) {
       setBranchId((current) => current || String(availableBranches[0].id));
     }
-    if (state.session) {
-      setClosingAmount((state.summary?.expectedCash ?? state.session.montoApertura).toFixed(2));
-    }
   }
 
   async function refreshCashState() {
-    const state = await fetchCashState();
-    applyCashState(state);
+    const query = new URLSearchParams({ estado: historyStatus, desde: historyFrom, hasta: historyTo });
+    applyCashState(await fetchCashState(`?${query}`));
+  }
+
+  async function showDetail(id: number) {
+    setError("");
+    try {
+      const response = await fetch(`/api/caja?detalle=${id}`, { cache: "no-store" });
+      const result = (await response.json()) as { detail?: CashDetail; error?: string };
+      if (!response.ok || !result.detail) throw new Error(result.error || "No se pudo consultar la caja.");
+      setDetail(result.detail);
+    } catch (detailError) {
+      setError(detailError instanceof Error ? detailError.message : "No se pudo consultar la caja.");
+    }
   }
 
   useEffect(() => {
@@ -157,7 +206,10 @@ export default function CajaPage() {
     event.preventDefault();
     setError("");
     setSuccess("");
-    setLoading(true);
+    if (Number(openingCash || 0) + Number(openingBank || 0) <= 0) {
+      setError("Debe ingresar al menos un monto.");
+      return;
+    }
     setSubmitting(true);
     try {
       const response = await fetch("/api/caja", {
@@ -165,21 +217,19 @@ export default function CajaPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           branchId: Number(branchId),
-          openingAmount: Number(openingAmount),
+          openingCash: Number(openingCash || 0),
+          openingBank: Number(openingBank || 0),
         }),
       });
       const result = (await response.json()) as { error?: string; session?: CashSession };
       if (!response.ok || !result.session) throw new Error(result.error || "No se pudo abrir la caja.");
-      setSession(result.session);
-      setSales([]);
-      setSummary({ ...emptySummary, expectedCash: result.session.montoApertura });
-      setClosingAmount(result.session.montoApertura.toFixed(2));
-      setSuccess("Caja abierta. Ya puedes registrar ventas y movimientos.");
+      setOpenModalOpen(false);
+      await refreshCashState();
+      setSuccess("Caja abierta correctamente");
     } catch (openError) {
       setError(openError instanceof Error ? openError.message : "No se pudo abrir la caja.");
     } finally {
       setSubmitting(false);
-      setLoading(false);
     }
   }
 
@@ -207,6 +257,7 @@ export default function CajaPage() {
         cashIncome: movementType === "INGRESO" ? current.cashIncome + amountCents / 100 : current.cashIncome,
         cashExpenses: movementType === "EGRESO" ? current.cashExpenses + amountCents / 100 : current.cashExpenses,
         expectedCash: Math.round(current.expectedCash * 100 + sign * amountCents) / 100,
+        expectedTotal: Math.round(current.expectedTotal * 100 + sign * amountCents) / 100,
       }));
       setSuccess(`${movementType === "INGRESO" ? "Ingreso" : "Egreso"} registrado en efectivo.`);
       setMovementConcept("");
@@ -221,8 +272,7 @@ export default function CajaPage() {
 
   async function closeCash(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const activeSession = session;
-    if (!activeSession) {
+    if (!session) {
       setError("No hay una caja abierta para cerrar.");
       return;
     }
@@ -233,33 +283,22 @@ export default function CajaPage() {
       const response = await fetch("/api/caja", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ closingAmount: Number(closingAmount) }),
+        body: JSON.stringify({
+          closingCash: Number(closingCash || 0),
+          closingBank: Number(closingBank || 0),
+          observation,
+        }),
       });
-      const result = (await response.json()) as {
-        error?: string;
-        closing?: { expected: number; counted: number; difference: number };
-      };
-      const closing = result.closing;
-      if (!response.ok || !closing) {
-        throw new Error(result.error || "No se pudo cerrar la caja.");
-      }
-      setSuccess(
-        `Caja cerrada. Efectivo esperado: ${money.format(closing.expected)}. ` +
-        `Contado: ${money.format(closing.counted)}. Diferencia: ${money.format(closing.difference)}.`,
-      );
+      const result = (await response.json()) as { error?: string; closing?: { difference: number } };
+      if (!response.ok || !result.closing) throw new Error(result.error || "No se pudo cerrar la caja.");
+      const { difference } = result.closing;
       setCloseModalOpen(false);
-      setHistory((current) => [{
-        id: activeSession.id,
-        fechaApertura: activeSession.fechaApertura,
-        fechaCierre: new Date().toISOString(),
-        montoApertura: activeSession.montoApertura,
-        montoCierre: closing.counted,
-        diferencia: closing.difference,
-        totalIngresos: summary.cashIncome,
-        totalEgresos: summary.cashExpenses,
-        sucursal: activeSession.sucursal,
-      }, ...current]);
-      setSession(null);
+      await refreshCashState();
+      setSuccess(
+        Math.abs(difference) > 0.01
+          ? `Caja cerrada correctamente. Diferencia: ${money.format(difference)} (${difference > 0 ? "SOBRANTE" : "FALTANTE"})`
+          : "Caja cerrada correctamente.",
+      );
     } catch (closeError) {
       setError(closeError instanceof Error ? closeError.message : "No se pudo cerrar la caja.");
     } finally {
@@ -280,38 +319,33 @@ export default function CajaPage() {
   }
 
   const inputClass = "h-9 w-full rounded-md border border-slate-300 bg-white px-2.5 text-sm text-slate-800 focus:border-[var(--orbix-brand)] focus:outline-none focus:ring-2 focus:ring-[var(--orbix-brand-soft)]";
-  const expectedCash = summary.expectedCash;
-  const closingDifference = Number(closingAmount || 0) - expectedCash;
+  const countedCash = Number(closingCash || 0);
+  const countedBank = Number(closingBank || 0);
+  const closingDifference = countedCash + countedBank - summary.expectedTotal;
+  const historyPages = Math.max(1, Math.ceil(history.length / historyPageSize));
+  const currentHistoryPage = Math.min(historyPage, historyPages);
+  const visibleHistory = history.slice((currentHistoryPage - 1) * historyPageSize, currentHistoryPage * historyPageSize);
+  const differenceLabel = (difference: number) =>
+    Math.abs(difference) > 0.01
+      ? <span className={difference > 0 ? "text-emerald-700" : "text-rose-700"}>{difference > 0 ? "+" : "-"} {money.format(Math.abs(difference))}</span>
+      : <span className="text-slate-500">✓ Cuadra</span>;
 
   return (
-    <div className="space-y-4">
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--orbix-brand)]">Operaciones</p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-950">Caja y arqueo</h1>
-          <p className="mt-1 text-sm text-slate-500">Controla la sesión de caja, sus ventas y el efectivo esperado.</p>
+    <div className="space-y-4 ga-root">
+      {session && (
+        <div className="flex justify-end ga-fill">
+          <button
+            type="button"
+            onClick={() => {
+              setError("");
+              setMovementModalOpen(true);
+            }}
+            className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <Plus size={14} /> Movimiento
+          </button>
         </div>
-        {session && (
-          <div className="flex flex-wrap gap-2">
-            <Link
-              href="/ventas"
-              className="inline-flex h-9 items-center gap-1.5 rounded-md bg-[var(--orbix-brand)] px-3 text-xs font-semibold text-white hover:opacity-90"
-            >
-              Ir al punto de venta <ArrowRight size={14} />
-            </Link>
-            <button
-              type="button"
-              onClick={() => {
-                setError("");
-                setMovementModalOpen(true);
-              }}
-              className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              <Plus size={14} /> Movimiento
-            </button>
-          </div>
-        )}
-      </header>
+      )}
 
       {error && (
         <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
@@ -328,40 +362,64 @@ export default function CajaPage() {
         <div className="flex h-40 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white text-sm text-slate-500">
           <LoaderCircle size={16} className="animate-spin" /> Consultando estado de caja…
         </div>
-      ) : session ? (
+      ) : (
         <>
-          <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+          <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm ga-caja-state">
             <div className="flex items-center gap-3">
               <span className="grid size-9 place-items-center rounded-lg bg-[var(--orbix-brand-soft)] text-[var(--orbix-brand)]">
                 <Banknote size={18} />
               </span>
               <div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-sm font-semibold text-slate-900">Estado de caja</h2>
-                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[9px] font-bold uppercase text-emerald-800">Caja abierta</span>
+                  <h1 className="text-sm font-semibold text-slate-900">Estado de Caja</h1>
+                  <span className={`rounded-full px-2 py-0.5 text-[9px] font-bold uppercase ${session ? "bg-emerald-100 text-emerald-800" : "bg-slate-200 text-slate-700"}`}>
+                    {session ? "Caja abierta" : "Caja cerrada"}
+                  </span>
                 </div>
                 <p className="mt-0.5 text-[11px] text-slate-500">
-                  {session.sucursal?.nombre ?? "Sucursal"} · Desde {dateTime.format(new Date(session.fechaApertura))}
+                  {session
+                    ? `${session.sucursal?.nombre ?? "Sucursal"} · Desde ${dateTime.format(new Date(session.fechaApertura))}`
+                    : branches.length === 0
+                      ? "No tienes sucursales asignadas"
+                      : "Debe abrir una sesión de caja para operar"}
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setError("");
-                setClosingAmount(expectedCash.toFixed(2));
-                setCloseModalOpen(true);
-              }}
-              className="h-8 rounded-md bg-rose-600 px-3 text-[11px] font-semibold text-white hover:bg-rose-700"
-            >
-              Cerrar caja
-            </button>
+            {session ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setError("");
+                  setClosingCash("0");
+                  setClosingBank("0");
+                  setObservation("");
+                  setCloseModalOpen(true);
+                }}
+                className="h-8 rounded-md bg-rose-600 px-3 text-[11px] font-semibold text-white hover:bg-rose-700"
+              >
+                Cerrar Caja
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={!branchId}
+                onClick={() => {
+                  setError("");
+                  setOpeningCash("0");
+                  setOpeningBank("0");
+                  setOpenModalOpen(true);
+                }}
+                className="h-8 rounded-md bg-emerald-600 px-3 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+              >
+                Abrir Caja
+              </button>
+            )}
           </section>
 
           <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_238px]">
             <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-3 py-2">
-                <div className="flex items-center gap-1" role="tablist" aria-label="Contenido de caja">
+                <div className="flex items-center gap-1 ga-caja-tabs" role="tablist" aria-label="Contenido de caja">
                   <button
                     type="button"
                     role="tab"
@@ -369,7 +427,7 @@ export default function CajaPage() {
                     onClick={() => setActiveTab("sales")}
                     className={`inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[11px] font-semibold ${activeTab === "sales" ? "bg-[var(--orbix-brand-soft)] text-[var(--orbix-brand)]" : "text-slate-600 hover:bg-slate-50"}`}
                   >
-                    <ClipboardList size={13} /> Ventas de la sesión
+                    <ClipboardList size={13} /> Ventas de la Sesión
                   </button>
                   <button
                     type="button"
@@ -393,7 +451,27 @@ export default function CajaPage() {
               </div>
 
               {activeTab === "sales" ? (
-                <div className="max-h-[calc(100vh-345px)] min-h-[300px] overflow-auto">
+                <>
+                <p className="px-3 py-1.5 text-[11px] text-slate-500">Ventas registradas en esta sesión</p>
+                {mobileCards && (
+                  <div className="ga-cards">
+                    {sales.map((sale) => (
+                      <article key={sale.id} className="ga-card">
+                        <div className="ga-card-head">
+                          <strong>{sale.numeroFactura ?? `Venta #${sale.id}`}</strong>
+                          <span className={`ga-badge ${sale.estado.startsWith("ANULADA") ? "ga-badge-bad" : "ga-badge-ok"}`}>{sale.estado}</span>
+                        </div>
+                        <p className="ga-card-line">{sale.nombreCliente ?? "Consumidor final"}</p>
+                        <div className="ga-card-foot">
+                          <span>{dateTime.format(new Date(sale.fecha))}</span>
+                          <strong>{money.format(sale.montoTotal)}</strong>
+                        </div>
+                      </article>
+                    ))}
+                    {sales.length === 0 && <p className="ga-empty">Aún no hay ventas en esta sesión</p>}
+                  </div>
+                )}
+                <div className="max-h-[calc(100vh-345px)] min-h-[300px] overflow-auto ga-scroll ga-table-wrap">
                   <table className="w-full min-w-[690px] border-collapse text-left text-[11px]">
                     <thead className="sticky top-0 z-10 bg-[var(--orbix-brand)] text-[9px] uppercase tracking-wide text-white">
                       <tr>
@@ -423,130 +501,254 @@ export default function CajaPage() {
                       {sales.length === 0 && (
                         <tr>
                           <td colSpan={6} className="h-40 px-4 text-center text-xs text-slate-500">
-                            Aún no hay ventas registradas en esta sesión.
+                            Aún no hay ventas en esta sesión
                           </td>
                         </tr>
                       )}
                     </tbody>
                   </table>
                 </div>
+                </>
               ) : (
-                <div className="max-h-[calc(100vh-345px)] min-h-[300px] overflow-auto">
-                  <table className="w-full min-w-[760px] border-collapse text-left text-[11px]">
-                    <thead className="sticky top-0 z-10 bg-[var(--orbix-brand)] text-[9px] uppercase tracking-wide text-white">
-                      <tr>
-                        <th className="border-r border-white/20 px-2 py-2">Apertura</th>
-                        <th className="border-r border-white/20 px-2 py-2">Cierre</th>
-                        <th className="border-r border-white/20 px-2 py-2">Sucursal</th>
-                        <th className="border-r border-white/20 px-2 py-2 text-right">Fondo inicial</th>
-                        <th className="border-r border-white/20 px-2 py-2 text-right">Contado</th>
-                        <th className="px-2 py-2 text-right">Diferencia</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {history.map((item, index) => (
-                        <tr key={item.id} className={`border-b border-slate-200 ${index % 2 ? "bg-slate-50" : "bg-white"}`}>
-                          <td className="border-r border-slate-200 px-2 py-1.5 whitespace-nowrap">{dateTime.format(new Date(item.fechaApertura))}</td>
-                          <td className="border-r border-slate-200 px-2 py-1.5 whitespace-nowrap">{item.fechaCierre ? dateTime.format(new Date(item.fechaCierre)) : "—"}</td>
-                          <td className="border-r border-slate-200 px-2 py-1.5">{item.sucursal?.nombre ?? "Sucursal"}</td>
-                          <td className="border-r border-slate-200 px-2 py-1.5 text-right tabular-nums">{money.format(item.montoApertura)}</td>
-                          <td className="border-r border-slate-200 px-2 py-1.5 text-right tabular-nums">{item.montoCierre === null ? "—" : money.format(item.montoCierre)}</td>
-                          <td className={`px-2 py-1.5 text-right font-semibold tabular-nums ${item.diferencia === 0 ? "text-emerald-700" : item.diferencia === null ? "text-slate-500" : "text-rose-700"}`}>
-                            {item.diferencia === null ? "—" : money.format(item.diferencia)}
-                          </td>
-                        </tr>
+                <>
+                  <form
+                    className="flex flex-wrap items-center gap-2 px-3 py-2 ga-caja-filters"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      setHistoryPage(1);
+                      void refreshSession();
+                    }}
+                  >
+                    <select aria-label="Estado" value={historyStatus} onChange={(event) => setHistoryStatus(event.target.value)} className={`${inputClass} !w-32`}>
+                      <option value="TODOS">Todos</option>
+                      <option value="ABIERTA">Abierta</option>
+                      <option value="CERRADA">Cerrada</option>
+                    </select>
+                    <input aria-label="Desde" type="date" value={historyFrom} onChange={(event) => setHistoryFrom(event.target.value)} className={`${inputClass} !w-40`} />
+                    <input aria-label="Hasta" type="date" value={historyTo} onChange={(event) => setHistoryTo(event.target.value)} className={`${inputClass} !w-40`} />
+                    <button className="h-9 rounded-md border border-[var(--orbix-brand)] px-3 text-xs font-semibold text-[var(--orbix-brand)] hover:bg-[var(--orbix-brand-soft)]">Filtrar</button>
+                  </form>
+                  {mobileCards && (
+                    <div className="ga-cards">
+                      {visibleHistory.map((item) => (
+                        <article key={item.id} className="ga-card">
+                          <div className="ga-card-head">
+                            <strong>Caja #{item.id} · {item.usuario}{branches.length > 1 && item.sucursal ? ` · ${item.sucursal}` : ""}</strong>
+                            <span className={`ga-badge ${item.estado === "CERRADA" ? "ga-badge-muted" : "ga-badge-ok"}`}>{item.estado}</span>
+                          </div>
+                          <p className="ga-card-line">{dayOnly.format(new Date(item.fechaApertura))} {timeOnly.format(new Date(item.fechaApertura))}{item.fechaCierre ? ` → ${timeOnly.format(new Date(item.fechaCierre))}` : ""}</p>
+                          <div className="ga-card-grid">
+                            <span>Apertura <strong>{money.format(item.montoApertura)}</strong></span>
+                            <span>Ventas <strong>{money.format(item.totalVentas)}</strong></span>
+                            {item.estado === "CERRADA" && <span>Efectivo cierre <strong>{money.format(item.efectivoCierre)}</strong></span>}
+                            {item.estado === "CERRADA" && <span>QR cierre <strong>{money.format(item.bancoQrCierre)}</strong></span>}
+                          </div>
+                          {item.estado === "CERRADA" && (
+                            <button type="button" onClick={() => void showDetail(item.id)} className="ga-card-action">
+                              <Eye size={14} /> Ver detalle
+                            </button>
+                          )}
+                        </article>
                       ))}
-                      {history.length === 0 && (
-                        <tr><td colSpan={6} className="h-40 text-center text-xs text-slate-500">No hay arqueos anteriores.</td></tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
+                      {history.length === 0 && <p className="ga-empty">No hay arqueos anteriores.</p>}
+                    </div>
+                  )}
+                  <div className="max-h-[calc(100vh-345px)] min-h-[300px] overflow-auto ga-scroll ga-table-wrap">
+                    <table className="w-full min-w-[820px] border-collapse text-left text-[11px]">
+                      <thead className="sticky top-0 z-10 bg-[var(--orbix-brand)] text-[9px] uppercase tracking-wide text-white">
+                        <tr>
+                          {["ID", "Usuario", "Fecha", "Hora", "Apertura", "Ventas", "Cierre", "Estado", "Acción"].map((column) => (
+                            <th key={column} className="border-r border-white/20 px-2 py-2">{column}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {visibleHistory.map((item, index) => (
+                          <tr key={item.id} className={`border-b border-slate-200 ${index % 2 ? "bg-slate-50" : "bg-white"}`}>
+                            <td className="border-r border-slate-200 px-2 py-1.5">{item.id}</td>
+                            <td className="border-r border-slate-200 px-2 py-1.5">{item.usuario}{branches.length > 1 && item.sucursal ? ` · ${item.sucursal}` : ""}</td>
+                            <td className="border-r border-slate-200 px-2 py-1.5 whitespace-nowrap">{dayOnly.format(new Date(item.fechaApertura))}</td>
+                            <td className="border-r border-slate-200 px-2 py-1.5 whitespace-nowrap">{timeOnly.format(new Date(item.fechaApertura))}</td>
+                            <td className="border-r border-slate-200 px-2 py-1.5 text-right tabular-nums">{money.format(item.montoApertura)}</td>
+                            <td className="border-r border-slate-200 px-2 py-1.5 text-right tabular-nums">{money.format(item.totalVentas)}</td>
+                            <td className="border-r border-slate-200 px-2 py-1.5">
+                              {item.estado === "CERRADA" ? (
+                                <>
+                                  <strong className="block tabular-nums">Efectivo: {money.format(item.efectivoCierre)}</strong>
+                                  <strong className="block tabular-nums">QR: {money.format(item.bancoQrCierre)}</strong>
+                                  {item.fechaCierre && <small className="text-slate-500">{timeOnly.format(new Date(item.fechaCierre))} Cierre</small>}
+                                </>
+                              ) : "—"}
+                            </td>
+                            <td className="border-r border-slate-200 px-2 py-1.5">{item.estado}</td>
+                            <td className="px-2 py-1.5">
+                              {item.estado === "CERRADA" ? (
+                                <button type="button" onClick={() => void showDetail(item.id)} className="inline-flex items-center gap-1 rounded bg-sky-600 px-2 py-1 text-[10px] font-semibold text-white hover:bg-sky-700">
+                                  <Eye size={11} /> Ver
+                                </button>
+                              ) : "—"}
+                            </td>
+                          </tr>
+                        ))}
+                        {history.length === 0 && (
+                          <tr><td colSpan={9} className="h-40 text-center text-xs text-slate-500">No hay arqueos anteriores.</td></tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                  {historyPages > 1 && (
+                    <nav aria-label="Páginas del historial" className="flex flex-wrap justify-end gap-1 border-t border-slate-200 px-3 py-2">
+                      {Array.from({ length: historyPages }, (_, index) => index + 1).map((page) => (
+                        <button key={page} type="button" onClick={() => setHistoryPage(page)} aria-current={page === currentHistoryPage ? "page" : undefined} className={`h-7 min-w-7 rounded border px-2 text-[11px] ${page === currentHistoryPage ? "border-[var(--orbix-brand)] bg-[var(--orbix-brand)] text-white" : "border-slate-200 text-slate-600"}`}>
+                          {page}
+                        </button>
+                      ))}
+                    </nav>
+                  )}
+                </>
               )}
             </section>
 
-            <aside className="grid gap-2 sm:grid-cols-2 xl:grid-cols-1">
+            <aside className="grid content-start gap-2 sm:grid-cols-2 xl:grid-cols-1">
               <article className="rounded-lg border border-slate-200 bg-white p-3">
                 <div className="flex items-center justify-between text-[9px] uppercase tracking-wide text-slate-500">
-                  <span>Monto de apertura</span><Store size={13} className="text-[var(--orbix-brand)]" />
+                  <span>Monto Apertura</span><Store size={13} className="text-[var(--orbix-brand)]" />
                 </div>
-                <p className="mt-1 text-lg font-bold tabular-nums text-slate-900">{money.format(session.montoApertura)}</p>
+                <p className="mt-1 text-lg font-bold tabular-nums text-slate-900">{money.format(session?.montoApertura ?? 0)}</p>
+                <div className="mt-1 space-y-0.5 text-[10px] text-slate-500">
+                  <p className="flex justify-between gap-2"><span>Efectivo:</span><span className="tabular-nums">{money.format(session?.efectivoApertura ?? 0)}</span></p>
+                  <p className="flex justify-between gap-2"><span>Banco+QR:</span><span className="tabular-nums">{money.format(session?.bancoQrApertura ?? 0)}</span></p>
+                </div>
               </article>
               <article className="rounded-lg border border-emerald-200 bg-white p-3">
                 <div className="flex items-center justify-between text-[9px] uppercase tracking-wide text-slate-500">
-                  <span>Ventas ({summary.saleCount})</span><Banknote size={13} className="text-emerald-600" />
+                  <span>Ventas ({session ? summary.saleCount : 0})</span><Banknote size={13} className="text-emerald-600" />
                 </div>
-                <p className="mt-1 text-lg font-bold tabular-nums text-emerald-700">{money.format(summary.totalSales)}</p>
+                <p className="mt-1 text-lg font-bold tabular-nums text-emerald-700">{money.format(session ? summary.totalSales : 0)}</p>
                 <div className="mt-1 space-y-0.5 text-[10px] text-slate-500">
-                  <p className="flex justify-between gap-2"><span>Efectivo</span><span className="tabular-nums">{money.format(summary.cashSales)}</span></p>
-                  <p className="flex justify-between gap-2"><span>Transferencia</span><span className="tabular-nums">{money.format(summary.transferSales)}</span></p>
+                  <p className="flex justify-between gap-2"><span>Efectivo:</span><span className="tabular-nums">{money.format(session ? summary.cashSales : 0)}</span></p>
+                  <p className="flex justify-between gap-2"><span>QR/Transfer:</span><span className="tabular-nums">{money.format(session ? summary.transferSales : 0)}</span></p>
                 </div>
               </article>
               <article className="rounded-lg border border-amber-300 bg-white p-3">
                 <div className="flex items-center justify-between text-[9px] uppercase tracking-wide text-slate-500">
-                  <span>Total esperado</span><Clock3 size={13} className="text-amber-600" />
+                  <span>Total Esperado</span><Clock3 size={13} className="text-amber-600" />
                 </div>
-                <p className="mt-1 text-lg font-bold tabular-nums text-amber-700">{money.format(expectedCash)}</p>
-                <div className="mt-1 space-y-0.5 text-[10px] text-slate-500">
-                  <p className="flex justify-between gap-2"><span>Ingresos</span><span className="tabular-nums">{money.format(summary.cashIncome)}</span></p>
-                  <p className="flex justify-between gap-2"><span>Egresos</span><span className="tabular-nums">-{money.format(summary.cashExpenses)}</span></p>
-                </div>
+                <p className="mt-1 text-lg font-bold tabular-nums text-amber-700">{money.format(session ? summary.expectedTotal : 0)}</p>
+                {session && (
+                  <div className="mt-1 space-y-0.5 text-[10px] text-slate-500">
+                    <p className="flex justify-between gap-2"><span>Ingresos</span><span className="tabular-nums">{money.format(summary.cashIncome)}</span></p>
+                    <p className="flex justify-between gap-2"><span>Egresos</span><span className="tabular-nums">-{money.format(summary.cashExpenses)}</span></p>
+                  </div>
+                )}
               </article>
               <article className="rounded-lg border border-rose-300 bg-white p-3">
                 <div className="flex items-center justify-between text-[9px] uppercase tracking-wide text-slate-500">
-                  <span>Anuladas ({summary.cancelledCount})</span><X size={13} className="text-rose-600" />
+                  <span>Anuladas ({session ? summary.cancelledCount : 0})</span><X size={13} className="text-rose-600" />
                 </div>
-                <p className="mt-1 text-lg font-bold tabular-nums text-rose-700">{money.format(summary.cancelledTotal)}</p>
+                <p className="mt-1 text-lg font-bold tabular-nums text-rose-700">{money.format(session ? summary.cancelledTotal : 0)}</p>
               </article>
             </aside>
           </div>
         </>
-      ) : branches.length === 0 ? (
-        <section className="rounded-xl border border-amber-200 bg-amber-50 p-5">
-          <p className="font-semibold text-amber-950">No tienes sucursales asignadas</p>
-          <p className="mt-1 text-sm leading-6 text-amber-900">Asigna este usuario a una sucursal activa antes de abrir una caja.</p>
-        </section>
-      ) : (
-        <form onSubmit={openCash} className="max-w-2xl space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-          <div>
-            <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--orbix-brand)]">Estado de caja</p>
-            <h2 className="mt-1 text-base font-semibold text-slate-900">Abrir caja</h2>
-            <p className="mt-1 text-xs text-slate-500">Selecciona la sucursal y registra el fondo inicial en efectivo.</p>
+      )}
+
+      {openModalOpen && !session && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/50 p-4 orbix-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="open-dialog-title">
+          <form onSubmit={openCash} className="w-full max-w-lg space-y-4 rounded-xl bg-white p-5 shadow-2xl orbix-modal orbix-modal-scroll">
+            <div className="flex items-start justify-between gap-3">
+              <h2 id="open-dialog-title" className="text-base font-semibold text-slate-900">Abrir Caja</h2>
+              <button type="button" onClick={() => setOpenModalOpen(false)} aria-label="Cerrar" className="grid size-8 place-items-center rounded-md text-slate-500 hover:bg-slate-100"><X size={16} /></button>
+            </div>
+            {error && <p role="alert" className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">{error}</p>}
+            {branches.length > 1 && (
+              <label className="block text-xs font-medium text-slate-600">
+                Sucursal
+                <select required value={branchId} onChange={(event) => setBranchId(event.target.value)} className={`mt-1 ${inputClass}`}>
+                  {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.nombre}</option>)}
+                </select>
+              </label>
+            )}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block text-xs font-medium text-slate-600">
+                Efectivo (Bs)
+                <input type="number" min="0" max="1000000" step="0.01" value={openingCash} onChange={(event) => setOpeningCash(event.target.value)} className={`mt-1 ${inputClass}`} />
+                <small className="mt-1 block text-slate-500">Dinero en caja</small>
+              </label>
+              <label className="block text-xs font-medium text-slate-600">
+                Banco + QR (Bs)
+                <input type="number" min="0" max="1000000" step="0.01" value={openingBank} onChange={(event) => setOpeningBank(event.target.value)} className={`mt-1 ${inputClass}`} />
+                <small className="mt-1 block text-slate-500">Transferencias, cheques, QR</small>
+              </label>
+            </div>
+            <p className="text-right text-sm text-slate-600">Total en Caja: <strong className="tabular-nums text-slate-900">{money.format(Number(openingCash || 0) + Number(openingBank || 0))}</strong></p>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setOpenModalOpen(false)} className="h-9 rounded-md border border-slate-300 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50">Cancelar</button>
+              <button disabled={submitting} className="inline-flex h-9 items-center gap-2 rounded-md bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">
+                {submitting && <LoaderCircle size={14} className="animate-spin" />}
+                Abrir Caja
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {detail && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/50 p-4 orbix-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="detail-dialog-title">
+          <div className="max-h-[90vh] w-full max-w-lg space-y-4 overflow-auto rounded-xl bg-white p-5 shadow-2xl orbix-modal orbix-modal-scroll">
+            <div className="flex items-start justify-between gap-3">
+              <h2 id="detail-dialog-title" className="text-base font-semibold text-slate-900">Detalles de Caja</h2>
+              <button type="button" onClick={() => setDetail(null)} aria-label="Cerrar" className="grid size-8 place-items-center rounded-md text-slate-500 hover:bg-slate-100"><X size={16} /></button>
+            </div>
+            <h3 className="text-xs font-semibold text-slate-700">Información de la Sesión</h3>
+            <dl className="space-y-1 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
+              {([
+                ["Fecha apertura:", dateTime.format(new Date(detail.fechaApertura))],
+                ["Fecha cierre:", detail.fechaCierre ? dateTime.format(new Date(detail.fechaCierre)) : "Caja abierta"],
+                ["Usuario:", detail.usuario],
+                ["Apertura total:", money.format(detail.montoApertura)],
+                ["Apertura efectivo:", money.format(detail.efectivoApertura)],
+                ["Apertura QR/Banco:", money.format(detail.bancoQrApertura)],
+                ["Total Ventas:", money.format(detail.totalVentas)],
+                ["Ventas efectivo:", money.format(detail.ventasEfectivo)],
+                ["Ventas QR/Banco:", money.format(detail.ventasQr)],
+                ["Cierre total:", money.format(detail.montoCierre)],
+                ["Cierre efectivo:", money.format(detail.efectivoCierre)],
+                ["Cierre QR/Banco:", money.format(detail.bancoQrCierre)],
+                ["Diferencia:", money.format(detail.diferencia)],
+                ["Estado:", detail.estado],
+              ] as const).map(([label, value]) => (
+                <div key={label} className="flex justify-between gap-3"><dt className="text-slate-500">{label}</dt><dd className="font-semibold text-slate-800">{value}</dd></div>
+              ))}
+            </dl>
+            <h3 className="text-xs font-semibold text-slate-700">Ventas Registradas ({detail.ventas.length})</h3>
+            {detail.ventas.length > 0 && (
+              <div className="overflow-x-auto"><table className="w-full text-left text-[11px]">
+                <thead className="bg-slate-100 text-slate-600">
+                  <tr><th className="px-2 py-1">Factura</th><th className="px-2 py-1">Fecha</th><th className="px-2 py-1 text-right">Total</th><th className="px-2 py-1">Estado</th></tr>
+                </thead>
+                <tbody>
+                  {detail.ventas.map((sale) => (
+                    <tr key={sale.id} className="border-b border-slate-100">
+                      <td className="px-2 py-1">{sale.numeroFactura ?? "—"}</td>
+                      <td className="px-2 py-1">{dateTime.format(new Date(sale.fecha))}</td>
+                      <td className="px-2 py-1 text-right tabular-nums">{money.format(sale.montoTotal)}</td>
+                      <td className="px-2 py-1">{sale.estado}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table></div>
+            )}
+            <div className="flex justify-end">
+              <button type="button" onClick={() => setDetail(null)} className="h-9 rounded-md border border-slate-300 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50">Cerrar</button>
+            </div>
           </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block text-xs font-medium text-slate-600">
-              Sucursal
-              <select required value={branchId} onChange={(event) => setBranchId(event.target.value)} className={`mt-1 ${inputClass}`}>
-                {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.nombre}</option>)}
-              </select>
-            </label>
-            <label className="block text-xs font-medium text-slate-600">
-              Fondo de apertura (BOB)
-              <input
-                required
-                type="number"
-                min="0"
-                max="1000000"
-                step="0.01"
-                value={openingAmount}
-                onChange={(event) => setOpeningAmount(event.target.value)}
-                className={`mt-1 ${inputClass}`}
-              />
-            </label>
-          </div>
-          <button
-            disabled={submitting || !branchId}
-            className="inline-flex h-9 items-center gap-1.5 rounded-md bg-[var(--orbix-brand)] px-4 text-xs font-semibold text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {submitting ? <LoaderCircle size={14} className="animate-spin" /> : <Store size={14} />}
-            Abrir caja
-          </button>
-        </form>
+        </div>
       )}
 
       {movementModalOpen && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/50 p-4" role="dialog" aria-modal="true" aria-labelledby="movement-dialog-title" onClick={() => setMovementModalOpen(false)}>
-          <form onSubmit={recordMovement} onClick={(event) => event.stopPropagation()} className="w-full max-w-md space-y-4 rounded-xl bg-white p-5 shadow-2xl">
+        <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/50 p-4 orbix-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="movement-dialog-title" onClick={() => setMovementModalOpen(false)}>
+          <form onSubmit={recordMovement} onClick={(event) => event.stopPropagation()} className="w-full max-w-md space-y-4 rounded-xl bg-white p-5 shadow-2xl orbix-modal orbix-modal-scroll">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--orbix-brand)]">Caja abierta</p>
@@ -579,43 +781,64 @@ export default function CajaPage() {
       )}
 
       {closeModalOpen && session && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/50 p-4" role="dialog" aria-modal="true" aria-labelledby="close-dialog-title" onClick={() => setCloseModalOpen(false)}>
-          <form onSubmit={closeCash} onClick={(event) => event.stopPropagation()} className="w-full max-w-lg space-y-4 rounded-xl bg-white p-5 shadow-2xl">
+        <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/50 p-4 orbix-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="close-dialog-title">
+          <form onSubmit={closeCash} className="max-h-[92vh] w-full max-w-lg space-y-3 overflow-auto rounded-xl bg-white p-5 shadow-2xl orbix-modal orbix-modal-scroll">
             <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-[10px] font-semibold uppercase tracking-wide text-rose-700">Arqueo de caja</p>
-                <h2 id="close-dialog-title" className="mt-1 text-base font-semibold text-slate-900">Cerrar caja</h2>
-                <p className="mt-1 text-xs text-slate-500">{session.sucursal?.nombre ?? "Sucursal"} · {dateTime.format(new Date(session.fechaApertura))}</p>
-              </div>
+              <h2 id="close-dialog-title" className="text-base font-semibold text-slate-900">Cerrar Caja — Arqueo</h2>
               <button type="button" onClick={() => setCloseModalOpen(false)} aria-label="Cerrar" className="grid size-8 place-items-center rounded-md text-slate-500 hover:bg-slate-100"><X size={16} /></button>
             </div>
             {error && <p role="alert" className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">{error}</p>}
             <div className="grid gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:grid-cols-3">
-              <p className="text-[10px] text-slate-500">Fondo inicial<span className="mt-1 block text-sm font-semibold text-slate-800">{money.format(session.montoApertura)}</span></p>
-              <p className="text-[10px] text-slate-500">Efectivo esperado<span className="mt-1 block text-sm font-semibold text-slate-800">{money.format(expectedCash)}</span></p>
-              <p className="text-[10px] text-slate-500">Diferencia<span className={`mt-1 block text-sm font-semibold ${closingDifference === 0 ? "text-emerald-700" : "text-rose-700"}`}>{money.format(closingDifference)}</span></p>
+              <p className="text-[10px] text-slate-500">Apertura<span className="mt-1 block text-sm font-semibold text-slate-800">{money.format(session.montoApertura)}</span></p>
+              <p className="text-[10px] text-slate-500">Ventas<span className="mt-1 block text-sm font-semibold text-slate-800">{money.format(summary.totalSales)}</span></p>
+              <p className="text-[10px] text-slate-500">Total Esperado<span className="mt-1 block text-sm font-semibold text-slate-800">{money.format(summary.expectedTotal)}</span></p>
+            </div>
+            {([
+              ["Valores Esperados (según movimientos)", summary.expectedCash, summary.expectedBank],
+              ["Monto Real Ingresado", 0, 0],
+            ] as const).map(([title, cash, bank]) => (
+              <div key={title} className="rounded-lg border border-slate-200 p-3">
+                <h3 className="text-xs font-semibold text-slate-700">{title}</h3>
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  <p className="text-[10px] text-slate-500">Efectivo<span className="block text-sm font-semibold tabular-nums text-slate-800">{money.format(cash)}</span></p>
+                  <p className="text-[10px] text-slate-500">Banco + QR<span className="block text-sm font-semibold tabular-nums text-slate-800">{money.format(bank)}</span></p>
+                </div>
+              </div>
+            ))}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block text-xs font-medium text-slate-600">
+                Efectivo Contado (Bs)
+                <input type="number" min="0" max="1000000" step="0.01" value={closingCash} onChange={(event) => setClosingCash(event.target.value)} className={`mt-1 ${inputClass}`} />
+                <small className="mt-1 block text-slate-500">Conteo físico de billetes/monedas</small>
+                <small className="block">{differenceLabel(countedCash - summary.expectedCash)}</small>
+              </label>
+              <label className="block text-xs font-medium text-slate-600">
+                Banco + QR (Bs)
+                <input type="number" min="0" max="1000000" step="0.01" value={closingBank} onChange={(event) => setClosingBank(event.target.value)} className={`mt-1 ${inputClass}`} />
+                <small className="mt-1 block text-slate-500">Saldo en transferencias, QR</small>
+                <small className="block">{differenceLabel(countedBank - summary.expectedBank)}</small>
+              </label>
+            </div>
+            <div className="text-center text-xs">
+              <strong className="block">Total Conteo: {money.format(countedCash + countedBank)}</strong>
+              <small className="block text-slate-500">Total Esperado: {money.format(summary.expectedTotal)}</small>
+              {Math.abs(closingDifference) > 0.01 ? (
+                <span className={`font-semibold ${closingDifference > 0 ? "text-emerald-700" : "text-rose-700"}`}>
+                  {closingDifference > 0 ? "+" : "-"} {money.format(Math.abs(closingDifference))} ({closingDifference > 0 ? "SOBRANTE" : "FALTANTE"})
+                </span>
+              ) : (
+                <span className="font-semibold text-emerald-700">Cuadra perfectamente ✓</span>
+              )}
             </div>
             <label className="block text-xs font-medium text-slate-600">
-              Efectivo contado (BOB)
-              <input
-                required
-                type="number"
-                min="0"
-                max="1000000"
-                step="0.01"
-                value={closingAmount}
-                onChange={(event) => setClosingAmount(event.target.value)}
-                className={`mt-1 ${inputClass}`}
-              />
+              Observación
+              <textarea rows={2} maxLength={500} placeholder="Notas sobre el cierre..." value={observation} onChange={(event) => setObservation(event.target.value)} className={`mt-1 ${inputClass} !h-auto py-1.5`} />
             </label>
-            <p className="text-[11px] leading-5 text-slate-500">
-              Se comparará el conteo con el fondo inicial, las ventas en efectivo y los movimientos registrados.
-            </p>
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setCloseModalOpen(false)} className="h-9 rounded-md border border-slate-300 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50">Cancelar</button>
               <button disabled={submitting} className="inline-flex h-9 items-center gap-2 rounded-md bg-rose-600 px-3 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50">
                 {submitting && <LoaderCircle size={14} className="animate-spin" />}
-                Confirmar cierre y arqueo
+                Cerrar Caja
               </button>
             </div>
           </form>

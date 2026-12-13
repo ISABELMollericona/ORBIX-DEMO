@@ -1,5 +1,6 @@
 "use client";
 
+import { desktopApi, printPage, shareWhatsappDocument } from "@/lib/desktop";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import {
   ChevronLeft,
@@ -7,6 +8,9 @@ import {
   Download,
   Eye,
   LoaderCircle,
+  Mail,
+  MessageCircle,
+  MoreVertical,
   Printer,
   RefreshCw,
   Search,
@@ -14,6 +18,8 @@ import {
   X,
 } from "lucide-react";
 import { useRowContextMenu } from "@/components/row-context-menu";
+import { useTouchLayout } from "@/lib/use-touch-layout";
+import { stackLabels } from "@/app/reportes/stack-labels";
 
 type Branch = { id: number; nombre: string };
 type Invoice = {
@@ -44,6 +50,7 @@ type InvoiceDetail = Invoice & {
   montoTransferencia: number | null;
   montoDeposito: number | null;
   moneda: string;
+  cliente: { correo: string | null; telefono: string | null } | null;
   siatFactura: {
     estado: string;
     cuf: string | null;
@@ -58,6 +65,7 @@ type InvoiceDetail = Invoice & {
     subtotal: number;
     esBonificacion: boolean;
     producto: { nombre: string; codigo: string | null };
+    lote: { numeroLote: string; fechaVencimiento: string | null } | null;
   }>;
 };
 type Filters = {
@@ -94,6 +102,11 @@ const dateTime = new Intl.DateTimeFormat("es-BO", {
   minute: "2-digit",
   timeZone: "America/La_Paz",
 });
+const cancelReasons = [
+  ["1", "Factura mal emitida"],
+  ["3", "Datos de emisión incorrectos"],
+  ["4", "Factura devuelta"],
+] as const;
 const csvCell = (value: string | number) => `"${String(value).replace(/"/g, '""')}"`;
 
 function invoiceStatusClass(status: string) {
@@ -114,6 +127,18 @@ export default function InvoiceHistoryPage() {
   const [detail, setDetail] = useState<InvoiceDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailModalOpen, setDetailModalOpen] = useState(false);
+  const [cancelTarget, setCancelTarget] = useState<Invoice | null>(null);
+  const [cancelReason, setCancelReason] = useState("");
+  const [cancelError, setCancelError] = useState("");
+  const [cancelling, setCancelling] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [reloadKey, setReloadKey] = useState(0);
+  const [share, setShare] = useState<"correo" | "whatsapp" | null>(null);
+  const [shareTo, setShareTo] = useState("");
+  const [shareMessage, setShareMessage] = useState("");
+  const [shareError, setShareError] = useState("");
+  const [sending, setSending] = useState(false);
+  const mobileCards = useTouchLayout() !== "desktop";
 
   const query = useMemo(() => {
     const params = new URLSearchParams({ pagina: String(page) });
@@ -148,7 +173,7 @@ export default function InvoiceHistoryPage() {
       })
       .finally(() => { if (active) setLoadedQuery(query); });
     return () => { active = false; };
-  }, [query]);
+  }, [query, reloadKey]);
 
   const loading = loadedQuery !== query;
   const selectedInvoice = data?.invoices.find((invoice) => invoice.id === selectedInvoiceId) ?? null;
@@ -223,7 +248,100 @@ export default function InvoiceHistoryPage() {
       : await loadInvoiceDetail(selectedInvoiceId);
     if (!invoice) return;
     setDetailModalOpen(true);
-    window.setTimeout(() => window.print(), 100);
+    window.setTimeout(() => void printPage(), 100);
+  }
+
+  function openCancel() {
+    if (!selectedInvoice || selectedInvoice.estado.startsWith("ANULADA")) return;
+    setCancelTarget(selectedInvoice);
+    setCancelReason("");
+    setCancelError("");
+    setNotice("");
+  }
+
+  async function confirmCancel() {
+    if (!cancelTarget) return;
+    if (!cancelReason) {
+      setCancelError("Debe seleccionar un motivo de anulación.");
+      return;
+    }
+    setCancelling(true);
+    setCancelError("");
+    try {
+      const response = await fetch(`/api/facturas/${cancelTarget.id}/anular`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ codigoMotivo: Number(cancelReason) }),
+      });
+      const result = await response.json() as { message?: string; error?: string };
+      if (!response.ok) throw new Error(result.error || "No se pudo anular la venta.");
+      setCancelTarget(null);
+      setDetail(null);
+      setDetailModalOpen(false);
+      setNotice(result.message ?? "");
+      setReloadKey((value) => value + 1);
+    } catch (error) {
+      setCancelError(error instanceof Error ? error.message : "No se pudo anular la venta.");
+    } finally {
+      setCancelling(false);
+    }
+  }
+
+  function openShare(channel: "correo" | "whatsapp") {
+    if (!detail) return;
+    const documentName = detail.tipoVenta === "NOTA_VENTA" ? "Nota de Venta" : "Factura";
+    setShare(channel);
+    setShareError("");
+    setShareTo((channel === "correo" ? detail.cliente?.correo : detail.cliente?.telefono) ?? "");
+    setShareMessage(
+      `Hola ${detail.nombreCliente ?? ""}, te compartimos tu ${documentName} ${detail.numeroFactura ?? detail.id} por Bs ${detail.montoTotal.toFixed(2)}.`,
+    );
+  }
+
+  async function submitShare(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!detail) return;
+    setShareError("");
+    if (share === "whatsapp") {
+      let number = shareTo.replace(/\D+/g, "");
+      if (number.startsWith("00")) number = number.slice(2);
+      if (number.length === 8 && /^[67]/.test(number)) number = `591${number}`;
+      if (number.length < 10 || number.length > 15) {
+        setShareError("Escribe un número válido con código de país. Ej.: 59171234567 o un celular de 8 dígitos.");
+        return;
+      }
+      if (desktopApi()) {
+        // En el escritorio se adjunta el PDF del documento abierto.
+        setShare(null);
+        setDetailModalOpen(true);
+        window.setTimeout(() => void shareWhatsappDocument({
+          nombre: `Documento ${detail.numeroFactura ?? detail.id}`,
+          telefono: number,
+          mensaje: shareMessage,
+        }), 300);
+        return;
+      }
+      window.open(`https://wa.me/${number}?text=${encodeURIComponent(shareMessage)}`, "_blank", "noopener,noreferrer");
+      setShare(null);
+      return;
+    }
+    setSending(true);
+    try {
+      const response = await fetch(`/api/facturas/${detail.id}/enviar-correo`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ correo: shareTo.trim() }),
+      });
+      const result = await response.json() as { message?: string; error?: string };
+      if (!response.ok) throw new Error(result.error || "No se pudo enviar el correo.");
+      setShare(null);
+      setDetailModalOpen(false);
+      setNotice(result.message ?? "");
+    } catch (sendError) {
+      setShareError(sendError instanceof Error ? sendError.message : "No se pudo enviar el correo.");
+    } finally {
+      setSending(false);
+    }
   }
 
   function exportCsv() {
@@ -280,7 +398,7 @@ export default function InvoiceHistoryPage() {
           }
         }
       `}</style>
-      <div className="space-y-4">
+      <div className="space-y-4 ga-root">
         <header className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--orbix-brand)]">Ventas</p>
@@ -299,7 +417,13 @@ export default function InvoiceHistoryPage() {
           </p>
         )}
 
-        <form onSubmit={applyFilters} className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
+        {notice && (
+          <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+            {notice}
+          </p>
+        )}
+
+        <form onSubmit={applyFilters} className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm ga-filters">
           <div className="grid items-end gap-2 sm:grid-cols-2 xl:grid-cols-[145px_155px_155px_minmax(220px,1fr)_auto]">
             <label className="text-[11px] font-medium text-slate-600">
               Estado
@@ -356,7 +480,7 @@ export default function InvoiceHistoryPage() {
             </button>
           </div>
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2">
-            <details className="group">
+            <details className="group ga-more">
               <summary className="cursor-pointer text-[11px] font-medium text-slate-600 hover:text-slate-900">
                 Más filtros
               </summary>
@@ -388,7 +512,7 @@ export default function InvoiceHistoryPage() {
                 </label>
               </div>
             </details>
-            <div className="flex gap-2">
+            <div className="flex gap-2 ga-fill">
               <button
                 type="button"
                 onClick={clearFilters}
@@ -422,7 +546,35 @@ export default function InvoiceHistoryPage() {
           ) : (data?.invoices.length ?? 0) === 0 ? (
             <p className="px-4 py-12 text-center text-xs text-slate-500">No hay comprobantes para los filtros seleccionados.</p>
           ) : (
-            <div className="max-h-[calc(100vh-365px)] min-h-[300px] overflow-auto">
+            <>
+            {mobileCards && (
+              <div className="ga-cards">
+                {data!.invoices.map((invoice) => (
+                  <article key={invoice.id} data-selected={invoice.id === selectedInvoiceId} className="ga-card" onClick={() => setSelectedInvoiceId(invoice.id)}>
+                    <div className="ga-card-head">
+                      <strong>{invoice.numeroFactura ?? `Venta #${invoice.id}`}</strong>
+                      <span className={`ga-badge ${invoiceStatusClass(invoice.estado)}`}>{invoice.estado}</span>
+                    </div>
+                    <p className="ga-card-line">{invoice.nombreCliente ?? "Consumidor final"} · {invoice.nitCi ?? "Sin NIT/CI"}</p>
+                    <div className="ga-card-grid">
+                      <span>Fecha <strong>{dateTime.format(new Date(invoice.fecha))}</strong></span>
+                      <span>Total <strong>{money.format(invoice.montoTotal)}</strong></span>
+                      <span>Pago <strong>{invoice.metodoPago}</strong></span>
+                      <span>Tipo <strong>{invoice.tipoVenta === "NOTA_VENTA" ? "Nota de venta" : invoice.tipoVenta}</strong></span>
+                    </div>
+                    <div className="ga-card-actions">
+                      <button type="button" className="ga-card-action" onClick={(event) => { event.stopPropagation(); setSelectedInvoiceId(invoice.id); void openInvoiceDetails(invoice.id); }}>
+                        <Eye size={14} /> Ver detalle
+                      </button>
+                      <button type="button" className="ga-card-more" aria-label={`Acciones de ${invoice.numeroFactura ?? `venta ${invoice.id}`}`} onClick={(event) => { setSelectedInvoiceId(invoice.id); invoiceContextMenu.openContextMenu(event, invoice); }}>
+                        <MoreVertical size={20} aria-hidden="true" />
+                      </button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+            <div className="max-h-[calc(100vh-365px)] min-h-[300px] overflow-auto ga-scroll ga-table-wrap">
               <table className="w-full min-w-[1640px] border-collapse text-left text-[11px]">
                 <thead className="sticky top-0 z-10 bg-[var(--orbix-brand)] text-[9px] uppercase tracking-wide text-white">
                   <tr>
@@ -489,15 +641,16 @@ export default function InvoiceHistoryPage() {
                 </tbody>
               </table>
             </div>
+            </>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-3 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-3 py-2 ga-footer">
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
-                disabled
-                title="La anulación SIAT requiere un flujo fiscal que no está disponible en este módulo."
-                className="h-8 rounded-md border border-slate-300 bg-white px-2.5 text-[10px] font-semibold text-slate-400 disabled:cursor-not-allowed"
+                disabled={!selectedInvoice || selectedInvoice.estado.startsWith("ANULADA")}
+                onClick={openCancel}
+                className="h-8 rounded-md border border-rose-300 bg-white px-2.5 text-[10px] font-semibold text-rose-700 hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 Anular factura
               </button>
@@ -549,25 +702,53 @@ export default function InvoiceHistoryPage() {
               </button>
             </div>
           </div>
-          <p className="border-t border-slate-100 px-3 py-1.5 text-[9px] text-slate-500">
-            La anulación y reversión fiscal permanecen bloqueadas hasta contar con validación y confirmación de SIAT.
-          </p>
         </section>
 
         {invoiceContextMenu.contextMenu}
+        {cancelTarget && (
+          <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/40 p-3 orbix-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="cancel-title">
+            <div className="w-full max-w-lg rounded-xl bg-white px-6 py-5 shadow-2xl orbix-modal orbix-modal-scroll">
+              <h3 id="cancel-title" className="text-base font-semibold text-rose-600">Anular Factura</h3>
+              <p className="mt-2 text-sm text-slate-600">
+                <strong>Factura #{cancelTarget.id}</strong> — Cliente: {cancelTarget.nombreCliente ?? "Consumidor final"} — Total: Bs {cancelTarget.montoTotal.toFixed(2)}
+                <span className="mt-1 block text-xs text-rose-600">Esta acción es irreversible. Se revertirá el stock y se anulará el asiento contable.</span>
+              </p>
+              <label className="mt-3 block text-sm font-semibold text-slate-800">
+                Motivo de anulación: <span className="text-rose-600">*</span>
+                <select
+                  value={cancelReason}
+                  onChange={(event) => setCancelReason(event.target.value)}
+                  className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-2 text-sm font-normal"
+                >
+                  <option value="">Seleccionar motivo...</option>
+                  {cancelReasons.map(([code, label]) => (
+                    <option key={code} value={code}>{code} — {label}</option>
+                  ))}
+                </select>
+              </label>
+              {cancelError && <p role="alert" className="mt-2 rounded border border-rose-200 bg-rose-50 p-2 text-xs text-rose-700">{cancelError}</p>}
+              <div className="mt-4 flex justify-end gap-3">
+                <button type="button" disabled={cancelling} onClick={() => setCancelTarget(null)} className="h-9 rounded-md border border-slate-300 px-4 text-sm font-semibold text-slate-700">Cancelar</button>
+                <button type="button" disabled={cancelling} onClick={() => void confirmCancel()} className="h-9 rounded-md bg-rose-600 px-4 text-sm font-semibold text-white disabled:opacity-50">
+                  {cancelling ? "Anulando..." : "Confirmar Anulación"}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
         {detailModalOpen && (
           <div
-            className="fixed inset-0 z-50 grid place-items-center bg-slate-950/50 p-3"
+            className="fixed inset-0 z-50 grid place-items-center bg-slate-950/50 p-3 orbix-modal-overlay"
             role="dialog"
             aria-modal="true"
             aria-labelledby="invoice-detail-title"
             onClick={() => setDetailModalOpen(false)}
           >
             <section
-              className="max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-xl bg-white shadow-2xl"
+              className="max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-xl bg-white shadow-2xl orbix-modal orbix-modal-scroll"
               onClick={(event) => event.stopPropagation()}
             >
-              <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
+              <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 ga-modal-head">
                 <div>
                   <p className="text-[9px] font-semibold uppercase tracking-wide text-[var(--orbix-brand)]">Detalle del comprobante</p>
                   <h2 id="invoice-detail-title" className="text-sm font-semibold text-slate-900">
@@ -582,6 +763,12 @@ export default function InvoiceHistoryPage() {
                     className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-300 px-2.5 text-xs font-semibold text-slate-700 disabled:opacity-40"
                   >
                     <Printer size={13} /> Imprimir
+                  </button>
+                  <button type="button" disabled={!detail} onClick={() => openShare("correo")} title="Enviar documento por correo" aria-label="Enviar documento por correo" className="grid size-8 place-items-center rounded-md border border-slate-300 text-slate-700 disabled:opacity-40">
+                    <Mail size={13} />
+                  </button>
+                  <button type="button" disabled={!detail} onClick={() => openShare("whatsapp")} title="Enviar documento por WhatsApp" aria-label="Enviar documento por WhatsApp" className="grid size-8 place-items-center rounded-md border border-slate-300 text-emerald-700 disabled:opacity-40">
+                    <MessageCircle size={13} />
                   </button>
                   <button
                     type="button"
@@ -611,12 +798,13 @@ export default function InvoiceHistoryPage() {
                     )}
                   </div>
                   <div className="overflow-x-auto rounded-lg border border-slate-200">
-                    <table className="w-full min-w-[580px] text-left text-xs">
+                    <table className="w-full min-w-[580px] text-left text-xs ga-stack" style={stackLabels(["Producto", "Código", "Cantidad", "Lote/Vencimiento", "Precio unitario", "Subtotal"])}>
                       <thead className="bg-[var(--orbix-brand)] text-[9px] uppercase text-white">
                         <tr>
                           <th className="px-3 py-2">Producto</th>
                           <th className="px-3 py-2">Código</th>
                           <th className="px-3 py-2 text-right">Cantidad</th>
+                          <th className="px-3 py-2">Lote/Vencimiento</th>
                           <th className="px-3 py-2 text-right">Precio unitario</th>
                           <th className="px-3 py-2 text-right">Subtotal</th>
                         </tr>
@@ -627,6 +815,14 @@ export default function InvoiceHistoryPage() {
                             <td className="px-3 py-2">{line.producto.nombre}{line.esBonificacion ? " · Bonificación" : ""}</td>
                             <td className="px-3 py-2 text-slate-500">{line.producto.codigo ?? "—"}</td>
                             <td className="px-3 py-2 text-right tabular-nums">{line.cantidad}</td>
+                            <td className="px-3 py-2">
+                              {line.lote?.numeroLote ?? "-"}
+                              {line.lote?.fechaVencimiento && (
+                                <span className="block text-[10px] text-slate-500">
+                                  {new Date(line.lote.fechaVencimiento).toLocaleDateString("es-BO", { timeZone: "UTC" })}
+                                </span>
+                              )}
+                            </td>
                             <td className="px-3 py-2 text-right tabular-nums">{money.format(line.precioUnitario)}</td>
                             <td className="px-3 py-2 text-right tabular-nums">{money.format(line.subtotal)}</td>
                           </tr>
@@ -645,7 +841,47 @@ export default function InvoiceHistoryPage() {
               ) : (
                 <p className="p-6 text-center text-sm text-slate-500">No se pudo cargar el comprobante.</p>
               )}
+              <div className="flex justify-end border-t border-slate-200 px-4 py-3">
+                <button type="button" onClick={() => setDetailModalOpen(false)} className="h-9 rounded-md border border-slate-300 px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50">Cerrar</button>
+              </div>
             </section>
+          </div>
+        )}
+        {share && detail && (
+          <div className="fixed inset-0 z-[60] grid place-items-center bg-slate-950/50 p-3 orbix-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="share-title">
+            <form onSubmit={submitShare} noValidate className="w-full max-w-md space-y-3 rounded-xl bg-white p-5 shadow-2xl orbix-modal orbix-modal-scroll">
+              <h3 id="share-title" className="text-base font-semibold text-slate-900">
+                Enviar {detail.tipoVenta === "NOTA_VENTA" ? "Nota de Venta" : "Factura"} {share === "correo" ? "por correo" : "por WhatsApp"}
+              </h3>
+              {share === "correo" ? (
+                <>
+                  <p className="text-xs text-slate-500">Escribe el correo del destinatario. Se enviará el documento seleccionado.</p>
+                  <label className="block text-xs font-medium text-slate-600">
+                    Correo electrónico
+                    <input type="email" maxLength={254} autoComplete="email" value={shareTo} onChange={(event) => setShareTo(event.target.value)} className="mt-1 h-9 w-full rounded-md border border-slate-300 px-2.5 text-sm" />
+                  </label>
+                </>
+              ) : (
+                <>
+                  <label className="block text-xs font-medium text-slate-600">
+                    Número de WhatsApp
+                    <input type="tel" inputMode="tel" maxLength={25} placeholder="Ej.: 71234567 o 59171234567" value={shareTo} onChange={(event) => setShareTo(event.target.value)} className="mt-1 h-9 w-full rounded-md border border-slate-300 px-2.5 text-sm" />
+                    <small className="mt-1 block text-slate-500">Celulares de Bolivia de 8 dígitos se completan con 591. Para otro país escribe su código.</small>
+                  </label>
+                  <label className="block text-xs font-medium text-slate-600">
+                    Mensaje
+                    <textarea rows={3} maxLength={1500} value={shareMessage} onChange={(event) => setShareMessage(event.target.value)} className="mt-1 w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm" />
+                  </label>
+                </>
+              )}
+              {shareError && <p role="alert" className="rounded border border-rose-200 bg-rose-50 p-2 text-xs text-rose-700">{shareError}</p>}
+              <div className="flex justify-end gap-2">
+                <button type="button" disabled={sending} onClick={() => setShare(null)} className="h-9 rounded-md border border-slate-300 px-4 text-xs font-semibold text-slate-700">Cancelar</button>
+                <button type="submit" disabled={sending} className="h-9 rounded-md bg-emerald-600 px-4 text-xs font-semibold text-white disabled:opacity-50">
+                  {share === "whatsapp" ? "Abrir WhatsApp" : sending ? "Enviando correo..." : "Enviar"}
+                </button>
+              </div>
+            </form>
           </div>
         )}
       </div>

@@ -30,6 +30,12 @@ body {
   background: #f5f7f8;
 }
 
+/* Textos en mayúsculas, como CHAVIX. Lo que se escribe en los campos no cambia. */
+body,
+button {
+  text-transform: uppercase;
+}
+
 html,
 body {
   max-width: 100%;
@@ -195,6 +201,255 @@ a {
 
 .orbix-app-header [class*="text-slate-"][class*="font-medium"] {
   color: #fff;
+}
+
+.orbix-branch-selector {
+  position: relative;
+  z-index: 30;
+  height: 38px;
+  min-width: 0;
+  -webkit-app-region: no-drag;
+}
+
+.orbix-branch-trigger {
+  display: flex;
+  width: 190px;
+  height: 38px;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid rgb(255 255 255 / 22%);
+  border-radius: 10px;
+  background: rgb(255 255 255 / 96%);
+  box-shadow: 0 3px 10px rgb(71 12 25 / 18%);
+  padding: 4px 8px 4px 6px;
+  color: #334155;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 120ms ease, box-shadow 120ms ease, background 120ms ease;
+}
+
+.orbix-branch-trigger:hover,
+.orbix-branch-trigger:focus-visible,
+.orbix-branch-trigger[aria-expanded="true"] {
+  border-color: rgb(255 255 255 / 55%);
+  background: #fff;
+  box-shadow: 0 5px 16px rgb(71 12 25 / 24%), 0 0 0 3px rgb(255 255 255 / 10%);
+  outline: 0;
+}
+
+.orbix-branch-trigger:disabled {
+  cursor: wait;
+  opacity: 0.72;
+}
+
+.orbix-app-header .orbix-branch-trigger {
+  color: #334155;
+}
+
+.orbix-app-header .orbix-branch-trigger:hover,
+.orbix-app-header .orbix-branch-trigger:focus-visible,
+.orbix-app-header .orbix-branch-trigger[aria-expanded="true"] {
+  background: #fff;
+  color: #334155;
+}
+
+.orbix-branch-icon {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  flex: 0 0 26px;
+  place-items: center;
+  border-radius: 7px;
+  background: var(--orbix-brand-soft);
+  color: var(--orbix-brand);
+}
+
+.orbix-branch-copy {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  line-height: 1;
+}
+
+.orbix-branch-label {
+  margin-bottom: 3px;
+  color: #94a3b8;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.orbix-branch-name {
+  overflow: hidden;
+  color: #1e293b;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orbix-branch-chevron {
+  flex: 0 0 auto;
+  color: #94a3b8;
+  transition: transform 160ms ease;
+}
+
+.orbix-branch-chevron-open {
+  transform: rotate(180deg);
+}
+
+.orbix-branch-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 230px;
+  overflow: hidden;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 14px 35px rgb(15 23 42 / 18%), 0 3px 10px rgb(15 23 42 / 8%);
+  padding: 6px;
+  animation: orbix-branch-menu-in 120ms ease-out;
+}
+
+.orbix-branch-menu-title {
+  padding: 7px 8px 6px;
+  color: #94a3b8;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.orbix-branch-option {
+  display: flex;
+  width: 100%;
+  min-height: 38px;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  padding: 6px 8px;
+  color: #334155;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  transition: background 100ms ease, color 100ms ease;
+}
+
+.orbix-branch-option:hover,
+.orbix-branch-option:focus-visible {
+  background: var(--orbix-brand-soft);
+  color: var(--orbix-brand);
+  outline: 0;
+}
+
+.orbix-app-header .orbix-branch-option {
+  background: transparent !important;
+  color: #334155 !important;
+}
+
+.orbix-app-header .orbix-branch-option:hover,
+.orbix-app-header .orbix-branch-option:focus-visible {
+  background: var(--orbix-brand-soft) !important;
+  color: var(--orbix-brand) !important;
+}
+
+.orbix-app-header .orbix-branch-option-selected {
+  background: color-mix(in srgb, var(--orbix-brand) 8%, white) !important;
+  color: var(--orbix-brand) !important;
+}
+
+.orbix-branch-option > span:nth-child(2) {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orbix-app-header .orbix-branch-option-selected > span:nth-child(2),
+.orbix-app-header .orbix-branch-option:hover > span:nth-child(2),
+.orbix-app-header .orbix-branch-option:focus-visible > span:nth-child(2) {
+  color: var(--orbix-brand);
+}
+
+.orbix-branch-menu,
+.orbix-branch-menu * {
+  -webkit-app-region: no-drag;
+}
+
+.orbix-branch-menu-title {
+  color: #64748b !important;
+}
+
+.orbix-branch-option-selected {
+  background: color-mix(in srgb, var(--orbix-brand) 8%, white);
+  color: var(--orbix-brand);
+}
+
+.orbix-branch-option-icon {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  place-items: center;
+  border-radius: 7px;
+  background: #f1f5f9;
+  color: #64748b;
+}
+
+.orbix-branch-option-selected .orbix-branch-option-icon {
+  background: var(--orbix-brand);
+  color: #fff;
+}
+
+.orbix-branch-option-active {
+  margin-left: auto;
+  border-radius: 999px;
+  background: var(--orbix-brand-soft);
+  padding: 3px 6px;
+  color: var(--orbix-brand);
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+@keyframes orbix-branch-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (max-width: 639px) {
+  .orbix-branch-selector {
+    height: 36px;
+  }
+
+  .orbix-branch-trigger {
+    width: 130px;
+    height: 36px;
+  }
+
+  .orbix-branch-menu {
+    width: 210px;
+  }
 }
 
 .orbix-app-header button {
@@ -1977,3 +2232,54 @@ main table td[data-grid-cell]:focus::after {
     grid-column: 1 / -1;
   }
 }
+
+/* Tablas estilo hoja Excel de CHAVIX (jSpreadsheet): solo forma, los colores son los de ORBIX.
+   :not(#_) sube la especificidad para unificar todas las rejillas; no afecta a la impresión. */
+@media screen {
+  main :has(> table) {
+    border: 1.5px solid color-mix(in srgb, var(--orbix-brand) 12%, #d8dce2);
+    border-radius: 8px;
+  }
+
+  main table:not(#_) {
+    border-collapse: collapse;
+    font-family: "Segoe UI", system-ui, sans-serif;
+  }
+
+  main table:not(#_) th,
+  main table:not(#_) td {
+    border-width: 1px;
+    border-style: solid;
+    vertical-align: middle;
+    text-transform: uppercase;
+  }
+
+  main table:not(#_) tbody td,
+  main table:not(#_) tfoot td {
+    border-color: color-mix(in srgb, var(--orbix-brand) 12%, #d8dce2);
+    padding: 5px 8px;
+    font-size: 13px;
+  }
+
+  main table:not(#_) thead th,
+  main table:not(#_) thead td {
+    border-color: rgb(255 255 255 / 20%);
+    padding: 7px 8px;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.3px;
+    text-align: center;
+  }
+
+  main table:not(#_) thead button {
+    justify-content: center;
+    text-transform: uppercase;
+  }
+
+  main :has(> table)::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+}
+
+/* Módulo 9a (Panel SIAT): sin reglas propias; solo fuerza que Tailwind regenere las clases de /siat. */

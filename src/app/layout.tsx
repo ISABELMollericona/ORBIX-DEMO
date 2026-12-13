@@ -1,7 +1,16 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { AppShell } from "@/components/app-shell";
+import { ReviewNotes } from "@/components/review-notes";
 import "./globals.css";
+import "./responsive.css";
+import "./responsive-a.css";
+import "./responsive-b.css";
+import "./responsive-c.css";
+import "./responsive-d.css";
+import "./responsive-e.css";
+import "./responsive-f.css";
+import "./responsive-g.css";
 
 export const metadata: Metadata = {
   title: {
@@ -16,9 +25,10 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="es">
       <body className="min-h-screen">
-        <AppShell databaseConfigured={Boolean(process.env.DATABASE_URL)}>
+        <AppShell>
           {children}
         </AppShell>
+        <ReviewNotes />
       </body>
     </html>
   );

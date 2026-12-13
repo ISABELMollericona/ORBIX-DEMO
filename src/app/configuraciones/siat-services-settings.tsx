@@ -41,6 +41,22 @@ const emptyEnvironment: EnvironmentConfiguration = {
   fiscalCredentialsConfigured: false,
 };
 
+const pilotHosts = ["pilotosiatservicios.impuestos.gob.bo", "pilotosiat.impuestos.gob.bo"];
+
+// Estado visual por servicio (como CHAVIX): la validación definitiva sigue haciéndola el servidor al guardar.
+function serviceState(url: string, environment: Environment, productionHosts: string[], required: boolean): "ok" | "pending" | "bad" | "optional" {
+  if (!url) return required ? "pending" : "optional";
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase();
+    if (parsed.protocol !== "https:") return "bad";
+    if (environment === 2) return pilotHosts.includes(host) ? "ok" : "bad";
+    return productionHosts.includes(host) && host.endsWith(".gob.bo") ? "ok" : "bad";
+  } catch {
+    return "bad";
+  }
+}
+
 export function SiatServicesSettings() {
   const [configuration, setConfiguration] = useState<Configuration | null>(null);
   const [editingEnvironment, setEditingEnvironment] = useState<Environment>(2);
@@ -176,27 +192,41 @@ export function SiatServicesSettings() {
             </label>
           )}
 
-          <div className="space-y-3">
-            {configuration.services.map((service) => (
-              <label key={service.id} className="block text-xs font-medium text-slate-700">
-                {service.name}{service.required ? " · obligatoria" : " · opcional"}
-                <span className="mt-0.5 block font-normal text-slate-500">{service.description}</span>
-                <input
-                  value={urlDrafts[editingEnvironment][service.id] ?? ""}
-                  onChange={(event) => setUrlDrafts((current) => ({
-                    ...current,
-                    [editingEnvironment]: { ...current[editingEnvironment], [service.id]: event.target.value },
-                  }))}
-                  maxLength={500}
-                  spellCheck={false}
-                  placeholder={service.type === "qr" ? "https://…/consulta/QR" : "https://…?wsdl"}
-                  className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 px-3 font-mono text-xs"
-                />
-                <span className="mt-1 block font-normal text-slate-500">
-                  {environmentData.urlSources[service.id] ?? "sin configurar"}
-                </span>
-              </label>
-            ))}
+          <div className="overflow-x-auto">
+            <table className="gg-stack w-full min-w-[720px] text-left text-xs">
+              <thead className="bg-slate-50 uppercase tracking-wide text-slate-500"><tr><th className="w-[22%] px-2 py-2 font-semibold">Servicio (nombre oficial del SIN)</th><th className="px-2 py-2 font-semibold">Ruta / URL</th><th className="w-[11%] px-2 py-2 font-semibold">Estado</th><th className="w-[14%] px-2 py-2 font-semibold">Última comprobación</th></tr></thead>
+              <tbody>
+                {configuration.services.map((service) => {
+                  const url = (urlDrafts[editingEnvironment][service.id] ?? "").trim();
+                  const state = serviceState(url, editingEnvironment, configuration.productionHosts, service.required);
+                  return (
+                    <tr key={service.id} className="border-b border-slate-100 align-top">
+                      <td className="px-2 py-2"><div className="font-bold tracking-wide text-slate-800">{service.name}</div><div className="mt-0.5 text-[11px] font-normal text-slate-500">{service.description}{service.required ? " · obligatoria" : " · opcional"}</div></td>
+                      <td data-label="Ruta / URL" className="px-2 py-2">
+                        <input
+                          value={urlDrafts[editingEnvironment][service.id] ?? ""}
+                          onChange={(event) => setUrlDrafts((current) => ({
+                            ...current,
+                            [editingEnvironment]: { ...current[editingEnvironment], [service.id]: event.target.value },
+                          }))}
+                          maxLength={500}
+                          spellCheck={false}
+                          placeholder={service.type === "qr" ? "https://…/consulta/QR" : "https://…?wsdl"}
+                          className={`w-full rounded-md border px-2 py-1 font-mono text-xs ${state === "bad" ? "border-rose-500 bg-rose-50" : "border-slate-300"}`}
+                        />
+                        <div className="mt-0.5 text-[11px] text-slate-500">{environmentData.urlSources[service.id] ?? "sin configurar"}</div>
+                      </td>
+                      <td data-label="Estado" className="px-2 py-2">
+                        <span className={`inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-bold ${state === "ok" ? "bg-emerald-100 text-emerald-800" : state === "pending" ? "bg-amber-100 text-amber-800" : state === "bad" ? "bg-rose-100 text-rose-800" : "bg-slate-200 text-slate-600"}`}>
+                          {state === "ok" ? "URL válida" : state === "pending" ? "Falta configurar" : state === "bad" ? "Incoherente" : "Opcional"}
+                        </span>
+                      </td>
+                      <td data-label="Comprobación" className="px-2 py-2 text-[11px] text-slate-500">Sin comprobar</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
 
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">

@@ -1,133 +1,317 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { Activity, Banknote, ClipboardList } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { ArrowDown, ArrowUp, Menu, Pencil, Printer, Search } from "lucide-react";
+import { PrintPreview, tableReportHtml } from "@/components/print-preview";
+import { toast } from "@/lib/notify";
+import {
+  FinanceDialog, api, areaClass, cellClass, decimal, errorText, fieldClass, labelClass, primaryButton,
+  secondaryButton, todayInBolivia, useCardLabels,
+} from "../finance-ui";
+import { useTouchLayout } from "@/lib/use-touch-layout";
 
-type Branch = { id: number; nombre: string };
-type CashSession = {
-  id: number;
-  sucursalId: number | null;
-  sucursal: string;
-  usuario: { nombre: string };
-  montoApertura: number;
-  totalVentas: number;
-  totalIngresos: number;
-  totalEgresos: number;
-  montoCierre: number | null;
-  diferencia: number | null;
-  esperado: number;
-  estado: string;
-  fechaApertura: string;
-  fechaCierre: string | null;
+type Movement = {
+  id: number; fecha: string; tipoDocumento: string; nroDocumento: string | null; nroFactura: string | null;
+  deudorAcreedor: string; glosa: string; metodoPago: string; ingreso: number; salida: number;
+  responsable: string; estado: string;
 };
-type CashFlowData = {
-  branches: Branch[];
-  sessions: CashSession[];
-  summary: { opening: number; sales: number; income: number; expenses: number; expected: number; counted: number; difference: number };
+type Data = {
+  movimientos: Movement[];
+  resumen: { saldoAnterior: number; totalIngreso: number; totalSalida: number; saldo: number; saldoActual: number };
+  responsables: string[];
+  empresa: string;
 };
-const money = new Intl.NumberFormat("es-BO", { style: "currency", currency: "BOB" });
-const dateTime = new Intl.DateTimeFormat("es-BO", { dateStyle: "short", timeStyle: "short", timeZone: "America/La_Paz" });
-const dateInput = (date: Date) => {
-  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
-  return local.toISOString().slice(0, 10);
+type Filters = { desde: string; hasta: string; metodo: string; responsable: string; tipo: string; concepto: string };
+type SearchColumn = "" | "fecha" | "tipoDocumento" | "nroDocumento" | "nroFactura" | "deudorAcreedor" | "responsable";
+
+const methods = [["EFECTIVO", "Efectivo"], ["TRANSFERENCIA", "Transferencia"], ["QR", "QR"], ["TARJETA", "Tarjeta"], ["CHEQUE", "Cheque"]];
+const headers = ["Fecha", "Tipo Documento", "Nro. Documento", "Nro. Factura", "Deudor/Acreedor", "Glosa", "Método Pago", "Ingreso", "Salida", "Responsable de Cobro/Pago", "Estado"];
+
+const periodStart = (period: string, today: string) => {
+  const [year, month] = today.split("-").map(Number);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  if (period === "hoy") return today;
+  if (period === "semana") {
+    const date = new Date(`${today}T12:00:00Z`);
+    date.setUTCDate(date.getUTCDate() - date.getUTCDay());
+    return date.toISOString().slice(0, 10);
+  }
+  if (period === "mes") return `${year}-${pad(month)}-01`;
+  if (period === "trimestre") return `${year}-${pad(Math.floor((month - 1) / 3) * 3 + 1)}-01`;
+  if (period === "anio") return `${year}-01-01`;
+  return null;
 };
+
+const manualForm = (tipo: "INGRESO" | "SALIDA") => ({
+  tipo, fecha: todayInBolivia(), nroDocumento: "", nroFactura: "", metodoPago: "EFECTIVO",
+  deudorAcreedor: "", concepto: "", monto: "", glosa: "", responsable: "",
+});
+type ManualForm = ReturnType<typeof manualForm>;
+
+const cut = (value: string, length: number) => (value.length > length ? `${value.slice(0, length)}...` : value);
 
 export default function CashFlowPage() {
-  const today = new Date();
-  const monthAgo = new Date(today);
-  monthAgo.setDate(today.getDate() - 29);
-  const [from, setFrom] = useState(dateInput(monthAgo));
-  const [to, setTo] = useState(dateInput(today));
-  const [branchId, setBranchId] = useState("");
-  const [data, setData] = useState<CashFlowData | null>(null);
-  const [loadedQuery, setLoadedQuery] = useState("");
-  const [error, setError] = useState("");
+  const tableRef = useCardLabels();
+  const phone = useTouchLayout() === "mobile";
+  const [filters, setFilters] = useState<Filters>(() => {
+    const today = todayInBolivia();
+    return { desde: periodStart("mes", today)!, hasta: today, metodo: "", responsable: "", tipo: "", concepto: "" };
+  });
+  const [period, setPeriod] = useState("mes");
+  const [data, setData] = useState<Data | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [concepts, setConcepts] = useState<{ id: number; nombre: string }[]>([]);
+  const [column, setColumn] = useState<SearchColumn>("");
+  const [searchText, setSearchText] = useState("");
+  const [selected, setSelected] = useState<Movement | null>(null);
+  const [form, setForm] = useState<ManualForm | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [preview, setPreview] = useState<string | null>(null);
 
-  const query = useMemo(() => {
-    const params = new URLSearchParams({ desde: from, hasta: to });
-    if (branchId) params.set("sucursalId", branchId);
-    return params.toString();
-  }, [from, to, branchId]);
+  const load = useCallback((current: Filters) => {
+    setLoading(true);
+    setSelected(null);
+    api<Data>(`/api/finanzas/flujo-caja?${new URLSearchParams(current)}`)
+      .then(setData)
+      .catch((error) => toast(errorText(error), "error"))
+      .finally(() => setLoading(false));
+  }, []);
 
   useEffect(() => {
-    let active = true;
-    void fetch(`/api/finanzas/flujo-caja?${query}`, { cache: "no-store" })
-      .then(async (response) => {
-        const result = await response.json() as CashFlowData & { error?: string };
-        if (!response.ok) throw new Error(result.error || "No se pudo consultar el flujo de caja.");
-        return result;
-      })
-      .then((result) => {
-        if (!active) return;
-        setData(result);
-        if (!branchId && result.branches.length === 1) setBranchId(String(result.branches[0].id));
-        setError("");
-      })
-      .catch((loadError: unknown) => {
-        if (active) {
-          setData(null);
-          setError(loadError instanceof Error ? loadError.message : "No se pudo consultar el flujo de caja.");
-        }
-      })
-      .finally(() => { if (active) setLoadedQuery(query); });
-    return () => { active = false; };
-  }, [query, branchId]);
+    api<Data>(`/api/finanzas/flujo-caja?${new URLSearchParams({ desde: periodStart("mes", todayInBolivia())!, hasta: todayInBolivia() })}`)
+      .then(setData)
+      .catch((error) => toast(errorText(error), "error"))
+      .finally(() => setLoading(false));
+    api<{ id: number; nombre: string }[]>("/api/finanzas/pagos/conceptos").then(setConcepts).catch(() => {});
+  }, []);
 
-  const loading = loadedQuery !== query;
-  const summary = data?.summary;
-  const closedCount = data?.sessions.filter((session) => session.estado === "CERRADA").length ?? 0;
+  const close = useCallback(() => setForm(null), []);
+  const set = (key: keyof ManualForm, value: string) => setForm((current) => current && { ...current, [key]: value });
+
+  // Tipo y concepto buscan al cambiar; el resto espera al botón Buscar.
+  function change(key: keyof Filters, value: string, search = false) {
+    const next = { ...filters, [key]: value };
+    setFilters(next);
+    if (key === "desde" || key === "hasta") setPeriod("personalizado");
+    if (search) load(next);
+  }
+
+  function changePeriod(value: string) {
+    setPeriod(value);
+    const today = todayInBolivia();
+    const desde = periodStart(value, today);
+    if (!desde) return;
+    const next = { ...filters, desde, hasta: today };
+    setFilters(next);
+    load(next);
+  }
+
+  const query = searchText.trim().toLowerCase();
+  // En el celular no hay selector de columna: se busca en todas.
+  const rows = (data?.movimientos ?? []).filter((row) => {
+    if (!query) return true;
+    const values = phone
+      ? [row.fecha, row.tipoDocumento, row.nroDocumento, row.nroFactura, row.deudorAcreedor, row.glosa, row.responsable]
+      : column ? [row[column]] : null;
+    return !values || values.some((value) => String(value ?? "").toLowerCase().includes(query));
+  });
+  const summary = data?.resumen ?? { saldoAnterior: 0, totalIngreso: 0, totalSalida: 0, saldo: 0, saldoActual: 0 };
+
+  async function save() {
+    if (!form) return;
+    if (!form.deudorAcreedor.trim()) return toast("Ingrese el campo Deudor/Acreedor", "warning");
+    if (!(Number(form.monto) > 0)) return toast("El monto debe ser mayor a cero", "warning");
+    setSaving(true);
+    try {
+      await api("/api/finanzas/flujo-caja", form);
+      toast(form.tipo === "INGRESO" ? "Ingreso registrado correctamente" : "Salida registrada correctamente", "success");
+      setForm(null);
+      load(filters);
+    } catch (error) {
+      toast(errorText(error), "error");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function edit() {
+    if (!selected) return toast("Seleccione una fila primero", "warning");
+    if (selected.tipoDocumento === "Venta" || selected.tipoDocumento === "Compra") {
+      return toast("Las ventas y compras se editan desde sus módulos correspondientes", "info");
+    }
+    toast("Edición de manuales en desarrollo", "info");
+  }
+
+  function print() {
+    if (!rows.length) return toast("No hay movimientos para imprimir.", "warning");
+    const report = tableReportHtml({
+      company: data?.empresa ?? "ORBIX",
+      title: "Flujo de caja",
+      headers: ["Fecha", "Tipo doc.", "Nro. doc.", "Nro. factura", "Deudor / Acreedor", "Glosa", "Método", "Ingreso", "Salida", "Responsable", "Estado"],
+      rows: rows.map((row) => [row.fecha, row.tipoDocumento, row.nroDocumento ?? "", row.nroFactura ?? "", row.deudorAcreedor, row.glosa, row.metodoPago, row.ingreso.toFixed(2), row.salida.toFixed(2), row.responsable, row.estado]),
+      summary: [
+        ["Período", `${filters.desde} al ${filters.hasta}`],
+        ["Ingresos", `Bs ${decimal(summary.totalIngreso)}`],
+        ["Salidas", `Bs ${decimal(summary.totalSalida)}`],
+        ["Saldo", `Bs ${decimal(summary.saldo)}`],
+        ["Saldo actual", `Bs ${decimal(summary.saldoActual)}`],
+      ],
+    });
+    // En el celular la hoja de 11 columnas se reduce para verse entera en la vista previa.
+    setPreview(phone ? report.replace("</style>", "@media screen{body{zoom:.45}}</style>") : report);
+  }
+
+  const filterField = `${labelClass} w-40`;
+  const searchField = fieldClass.replace("mt-1 ", "").replace("w-full ", "");
 
   return (
-    <div className="space-y-7">
-      <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-        <div>
-          <p className="text-sm font-semibold uppercase tracking-[0.16em] text-emerald-700">Finanzas</p>
-          <h1 className="mt-2 text-3xl font-semibold tracking-tight text-slate-950">Flujo de caja</h1>
-          <p className="mt-2 max-w-2xl text-sm text-slate-500">Resumen de sesiones cerradas y arqueos confirmados. No es una proyección financiera; solo incluye cierres registrados.</p>
+    <div className="space-y-3">
+      <h1 className="sr-only">Flujo de Caja</h1>
+      <section className="space-y-2 rounded-xl border border-slate-200 bg-slate-100 p-3">
+        <div className="gf-fill flex flex-wrap items-end gap-2">
+          <label className={filterField}>Período:
+            <select className={fieldClass} value={period} onChange={(event) => changePeriod(event.target.value)}>
+              <option value="personalizado">Personalizado</option>
+              <option value="hoy">Hoy</option>
+              <option value="semana">Esta semana</option>
+              <option value="mes">Este mes</option>
+              <option value="trimestre">Este trimestre</option>
+              <option value="anio">Este año</option>
+            </select>
+          </label>
+          <label className={filterField}>Fecha inicial:<input className={fieldClass} type="date" value={filters.desde} onChange={(event) => change("desde", event.target.value)} /></label>
+          <label className={filterField}>Fecha final:<input className={fieldClass} type="date" value={filters.hasta} onChange={(event) => change("hasta", event.target.value)} /></label>
+          <label className={filterField}>Método de Pago:
+            <select className={fieldClass} value={filters.metodo} onChange={(event) => change("metodo", event.target.value)}>
+              <option value="">Todos</option>
+              {methods.map(([value]) => <option key={value} value={value}>{value}</option>)}
+            </select>
+          </label>
+          <label className={filterField}>Responsable:
+            <select className={fieldClass} value={filters.responsable} onChange={(event) => change("responsable", event.target.value)}>
+              <option value="">Todos</option>
+              {data?.responsables.map((name) => <option key={name} value={name}>{name}</option>)}
+            </select>
+          </label>
+          <button type="button" className={`${primaryButton} h-9`} onClick={() => load(filters)}><Search size={15} /> Buscar</button>
         </div>
-      </header>
-
-      <section className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm md:grid-cols-[1fr_1fr_1.2fr_auto] md:items-end">
-        <label className="text-xs font-medium text-slate-600">Desde<input type="date" value={from} max={to} onChange={(event) => setFrom(event.target.value)} className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 px-3 text-sm" /></label>
-        <label className="text-xs font-medium text-slate-600">Hasta<input type="date" value={to} min={from} onChange={(event) => setTo(event.target.value)} className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 px-3 text-sm" /></label>
-        <label className="text-xs font-medium text-slate-600">Sucursal<select value={branchId} onChange={(event) => setBranchId(event.target.value)} className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm"><option value="">Todas las asignadas</option>{data?.branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.nombre}</option>)}</select></label>
-        <span className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-slate-50 px-3 text-xs font-medium text-slate-600"><Activity size={15} /> Hasta 1.000 cierres</span>
+        <div className="gf-fill flex flex-wrap items-end gap-2">
+          <label className={filterField}>Tipo de Transacción:
+            <select className={fieldClass} value={filters.tipo} onChange={(event) => change("tipo", event.target.value, true)}>
+              <option value="">Todos</option>
+              <option value="VENTA">Venta</option>
+              <option value="COMPRA">Compra</option>
+              <option value="INGRESO">Ingreso Manual</option>
+              <option value="SALIDA">Salida Manual</option>
+            </select>
+          </label>
+          <label className={`${labelClass} min-w-60 flex-1`}>Concepto de la Transacción:
+            <select className={fieldClass} value={filters.concepto} onChange={(event) => change("concepto", event.target.value, true)}>
+              <option value="">Todos</option>
+              {concepts.map((concept) => <option key={concept.id} value={concept.nombre}>{concept.nombre}</option>)}
+            </select>
+          </label>
+        </div>
       </section>
 
-      {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</p>}
-      {loading ? <p className="rounded-2xl border border-slate-200 bg-white p-8 text-sm text-slate-500">Calculando sesiones…</p> : data && (
-        <>
-          <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-            {[
-              { label: "Fondo de apertura", value: summary!.opening },
-              { label: "Ventas registradas", value: summary!.sales },
-              { label: "Efectivo esperado", value: summary!.expected },
-              { label: "Diferencia de arqueos", value: summary!.difference },
-              { label: "Sesiones cerradas", value: closedCount, count: true },
-            ].map((item) => <article key={item.label} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><p className="text-xs font-medium text-slate-500">{item.label}</p><p className="mt-2 text-xl font-bold tabular-nums text-slate-950">{item.count ? item.value.toLocaleString("es-BO") : money.format(item.value)}</p></article>)}
-          </section>
-          <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-            <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-4"><Banknote size={17} className="text-emerald-700" /><h2 className="text-sm font-semibold text-slate-800">Arqueos y sesiones cerradas</h2><span className="ml-auto text-xs text-slate-500">{data.sessions.length} registros</span></div>
-            {data.sessions.length ? <div className="overflow-x-auto">
-              <table className="w-full min-w-[980px] text-left text-sm">
-                <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-5 py-3 font-medium">Apertura</th><th className="px-5 py-3 font-medium">Sucursal / usuario</th><th className="px-5 py-3 text-right font-medium">Fondo</th><th className="px-5 py-3 text-right font-medium">Ventas</th><th className="px-5 py-3 text-right font-medium">Ingresos</th><th className="px-5 py-3 text-right font-medium">Egresos</th><th className="px-5 py-3 text-right font-medium">Esperado</th><th className="px-5 py-3 text-right font-medium">Contado</th><th className="px-5 py-3 font-medium">Estado</th></tr></thead>
-                <tbody className="divide-y divide-slate-100">{data.sessions.map((session) => <tr key={session.id}>
-                  <td className="whitespace-nowrap px-5 py-3.5 text-slate-600">{dateTime.format(new Date(session.fechaApertura))}</td>
-                  <td className="px-5 py-3.5"><span className="block font-medium text-slate-800">{session.sucursal}</span><span className="text-xs text-slate-500">{session.usuario.nombre}</span></td>
-                  <td className="px-5 py-3.5 text-right tabular-nums">{money.format(session.montoApertura)}</td>
-                  <td className="px-5 py-3.5 text-right tabular-nums">{money.format(session.totalVentas)}</td>
-                  <td className="px-5 py-3.5 text-right tabular-nums">{money.format(session.totalIngresos)}</td>
-                  <td className="px-5 py-3.5 text-right tabular-nums">{money.format(session.totalEgresos)}</td>
-                  <td className="px-5 py-3.5 text-right font-medium tabular-nums">{money.format(session.esperado)}</td>
-                  <td className="px-5 py-3.5 text-right tabular-nums">{session.montoCierre === null ? "—" : money.format(session.montoCierre)}</td>
-                  <td className="px-5 py-3.5"><span className={`rounded-full px-2.5 py-1 text-[10px] font-semibold ${session.estado === "CERRADA" ? "bg-slate-100 text-slate-700" : "bg-emerald-50 text-emerald-700"}`}>{session.estado}</span></td>
-                </tr>)}</tbody>
-              </table>
-            </div> : <p className="px-5 py-10 text-center text-sm text-slate-500"><ClipboardList size={22} className="mx-auto mb-2 text-slate-300" />No hay sesiones de caja en este periodo.</p>}
-          </section>
-          <p className="text-xs text-slate-500">Para el esperado se usan ventas en efectivo, fondo inicial e ingresos/egresos registrados en el arqueo. Total contado: {money.format(summary!.counted)}; diferencia acumulada registrada en los cierres: {money.format(summary!.difference)} ({closedCount} cierres).</p>
-        </>
+      <div className="gf-search flex flex-wrap items-center gap-2">
+        {!phone && (
+          <select aria-label="Columna de búsqueda" className={searchField} value={column} onChange={(event) => setColumn(event.target.value as SearchColumn)}>
+            <option value="">Selecciona la columna que deseas buscar</option>
+            <option value="fecha">Fecha</option>
+            <option value="tipoDocumento">Tipo Documento</option>
+            <option value="nroDocumento">Nro. Documento</option>
+            <option value="nroFactura">Nro. Factura</option>
+            <option value="deudorAcreedor">Deudor/Acreedor</option>
+            <option value="responsable">Responsable</option>
+          </select>
+        )}
+        <input aria-label="Buscar" className={`${searchField} w-56`} placeholder="Buscar..." value={searchText} onChange={(event) => setSearchText(event.target.value)} />
+        <button type="button" className={secondaryButton} title="Opciones" aria-label="Opciones"><Menu size={15} /></button>
+      </div>
+
+      <div className="max-h-[50vh] min-h-48 overflow-auto rounded-xl border border-slate-200 bg-white">
+        <table ref={tableRef} className="gf-cards w-full text-left text-xs text-slate-700">
+          <thead className="sticky top-0 bg-emerald-700 text-white">
+            <tr>{headers.map((header) => <th key={header} className={`px-3 py-2 ${header === "Ingreso" || header === "Salida" ? "text-right" : ""}`}>{header}</th>)}</tr>
+          </thead>
+          <tbody>
+            {loading || rows.length === 0 ? (
+              <tr><td colSpan={headers.length} className="px-3 py-12 text-center text-slate-500">{loading ? "Cargando..." : "Sin registros para el período seleccionado"}</td></tr>
+            ) : rows.map((row) => {
+              const key = `${row.tipoDocumento}-${row.id}`;
+              const active = selected && `${selected.tipoDocumento}-${selected.id}` === key;
+              return (
+                <tr key={key} aria-selected={!!active} onClick={() => setSelected(row)} className={`cursor-pointer ${active ? "bg-emerald-100" : "hover:bg-slate-50"}`}>
+                  <td className={`${cellClass} whitespace-nowrap`}>{row.fecha || "—"}</td>
+                  <td className={cellClass}>{row.tipoDocumento}</td>
+                  <td className={cellClass}>{row.nroDocumento ?? "—"}</td>
+                  <td className={cellClass}>{row.nroFactura ?? "—"}</td>
+                  <td className={cellClass} title={row.deudorAcreedor}>{cut(row.deudorAcreedor, 22)}</td>
+                  <td className={cellClass} title={row.glosa}>{cut(row.glosa, 20)}</td>
+                  <td className={cellClass} title={row.metodoPago}>{cut(row.metodoPago, 8)}</td>
+                  <td className={`${cellClass} text-right font-semibold text-emerald-700`}>{decimal(row.ingreso)}</td>
+                  <td className={`${cellClass} text-right font-semibold text-rose-700`}>{decimal(row.salida)}</td>
+                  <td className={cellClass} title={row.responsable}>{cut(row.responsable, 14)}</td>
+                  <td className={cellClass}>{row.estado}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="flex flex-wrap justify-end gap-x-6 gap-y-1 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm">
+        {([
+          ["Saldo anterior:", summary.saldoAnterior],
+          ["TOTAL Ingreso:", summary.totalIngreso],
+          ["Salida:", summary.totalSalida],
+          ["Saldo:", summary.saldo],
+          ["Saldo actual:", summary.saldoActual],
+        ] as const).map(([label, value]) => (
+          <span key={label} className="text-slate-600">{label} <strong className={label === "Salida:" || value < 0 ? "text-rose-700" : "text-emerald-700"}>{decimal(value)}</strong></span>
+        ))}
+      </div>
+
+      <div className="gf-fill flex flex-wrap gap-2">
+        <button type="button" className={primaryButton} onClick={() => setForm(manualForm("INGRESO"))}><ArrowDown size={15} /> Ingreso</button>
+        <button type="button" className={`${primaryButton} bg-rose-700 hover:bg-rose-800`} onClick={() => setForm(manualForm("SALIDA"))}><ArrowUp size={15} /> Salida</button>
+        <button type="button" className={`${secondaryButton} h-10`} onClick={edit}><Pencil size={15} /> Editar</button>
+        <button type="button" className={`${secondaryButton} h-10`} onClick={print}><Printer size={15} /> Imprimir</button>
+      </div>
+
+      {form && (
+        <FinanceDialog
+          title={form.tipo === "INGRESO" ? "Registrar Ingreso" : "Registrar Salida"}
+          onClose={close}
+          footer={<button type="button" className={primaryButton} disabled={saving} onClick={() => void save()}>{saving ? "Guardando..." : "Aceptar"}</button>}
+        >
+          <div className="grid grid-cols-2 gap-3">
+            <label className={labelClass}>Fecha *<input className={fieldClass} type="date" value={form.fecha} onChange={(event) => set("fecha", event.target.value)} /></label>
+            <label className={labelClass}>Nro. Documento<input className={fieldClass} maxLength={100} value={form.nroDocumento} onChange={(event) => set("nroDocumento", event.target.value)} /></label>
+            <label className={labelClass}>Nro. Factura<input className={fieldClass} maxLength={100} value={form.nroFactura} onChange={(event) => set("nroFactura", event.target.value)} /></label>
+            <label className={labelClass}>Método de Pago *
+              <select className={fieldClass} value={form.metodoPago} onChange={(event) => set("metodoPago", event.target.value)}>
+                {methods.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </label>
+          </div>
+          <label className={labelClass}>Deudor / Acreedor *<input className={fieldClass} maxLength={200} placeholder={form.tipo === "INGRESO" ? "Nombre de quien paga" : "A quién se paga"} value={form.deudorAcreedor} onChange={(event) => set("deudorAcreedor", event.target.value)} /></label>
+          <div className="grid grid-cols-2 gap-3">
+            <label className={labelClass}>Concepto<input className={fieldClass} maxLength={200} value={form.concepto} onChange={(event) => set("concepto", event.target.value)} /></label>
+            <label className={labelClass}>Monto *<input className={fieldClass} type="number" min="0.01" step="0.01" placeholder="0.00" value={form.monto} onChange={(event) => set("monto", event.target.value)} /></label>
+          </div>
+          <label className={labelClass}>Glosa / Descripción<textarea className={areaClass} rows={2} value={form.glosa} onChange={(event) => set("glosa", event.target.value)} /></label>
+          <label className={labelClass}>Responsable
+            <select className={fieldClass} value={form.responsable} onChange={(event) => set("responsable", event.target.value)}>
+              <option value="">Todos</option>
+              {data?.responsables.map((name) => <option key={name} value={name}>{name}</option>)}
+            </select>
+          </label>
+        </FinanceDialog>
       )}
+
+      {preview && <PrintPreview title="Flujo de caja" html={preview} onClose={() => setPreview(null)} />}
     </div>
   );
 }

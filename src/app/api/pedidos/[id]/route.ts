@@ -14,7 +14,7 @@ export async function GET(
   _request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
-  const access = await requirePermission("compras", "VER");
+  const access = await requirePermission("compras_pedidos", "VER");
   if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
   const { id: idValue } = await context.params;
   const id = Number(idValue);
@@ -46,7 +46,7 @@ export async function PUT(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
-  const access = await requirePermission("compras", "EDITAR");
+  const access = await requirePermission("compras_pedidos", "EDITAR");
   if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
   const { id: idValue } = await context.params;
   const id = Number(idValue);
@@ -143,7 +143,7 @@ export async function PUT(
         },
       });
       return { id, total: payableCents / 100 };
-    });
+    }, { maxWait: 15_000, timeout: 60_000 });
     return NextResponse.json({ order: result });
   } catch (error) {
     if (error instanceof OrderMutationError) return NextResponse.json({ error: error.message }, { status: error.status });
@@ -155,7 +155,7 @@ export async function POST(
   _request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
-  const access = await requirePermission("compras", "CREAR");
+  const access = await requirePermission("compras_pedidos", "CREAR");
   if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
   const { id: idValue } = await context.params;
   const id = Number(idValue);
@@ -192,7 +192,7 @@ export async function DELETE(
   _request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
-  const access = await requirePermission("compras", "ELIMINAR");
+  const access = await requirePermission("compras_pedidos", "EDITAR");
   if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
   const { id: idValue } = await context.params;
   const id = Number(idValue);

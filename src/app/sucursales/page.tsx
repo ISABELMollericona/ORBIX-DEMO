@@ -1,5 +1,10 @@
-import { redirect } from "next/navigation";
+import { BranchSettingsSection } from "../configuraciones/branch-settings";
 
-export default function BranchesRedirect() {
-  redirect("/configuraciones#sucursales");
+// CHAVIX tiene Sucursales como pantalla propia (menú Principal › Sucursales).
+export default function BranchesPage() {
+  return (
+    <div className="mx-auto w-full max-w-6xl">
+      <BranchSettingsSection />
+    </div>
+  );
 }

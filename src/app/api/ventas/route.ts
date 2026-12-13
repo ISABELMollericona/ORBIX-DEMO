@@ -1,9 +1,11 @@
 import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
+import { getBranchPrices } from "@/lib/branch-prices";
 import { requirePermission } from "@/lib/require-permission";
 import { prisma } from "@/lib/prisma";
-import { createMappedJournalEntry } from "@/lib/accounting";
-import { decrementBranchLotStocks, findBranchLotStocks } from "@/lib/inventory-lots";
+import { BusySalesError, runSaleTransaction } from "@/lib/sale-transaction";
+import { createAutomaticJournalEntry, loadJournalContext, splitVat } from "@/lib/accounting";
+import { decrementBranchLotStocks, findBranchLotStocksByProduct } from "@/lib/inventory-lots";
 
 class SaleError extends Error {
   constructor(
@@ -74,6 +76,7 @@ export async function POST(request: Request) {
   }
 
   const quantities = new Map<number, number>();
+  const chosenLots = new Map<number, number>();
   const lineDiscounts = new Map<number, { mode: "PORCENTAJE" | "MONTO"; value: number }>();
   for (const item of body.items) {
     if (
@@ -98,6 +101,12 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "La cantidad por producto no puede exceder 1.000." }, { status: 400 });
     }
     quantities.set(item.productId, total);
+    if ("lotId" in item) {
+      if (typeof item.lotId !== "number" || !Number.isSafeInteger(item.lotId) || item.lotId <= 0) {
+        return NextResponse.json({ error: "El lote seleccionado no es válido." }, { status: 400 });
+      }
+      chosenLots.set(item.productId, item.lotId);
+    }
     if ("discountMode" in item && "discountValue" in item) {
       const mode = item.discountMode;
       const value = item.discountValue;
@@ -203,7 +212,9 @@ export async function POST(request: Request) {
   }
 
   try {
-    const sale = await prisma.$transaction(
+    // Configuración contable: se lee una vez, fuera de la transacción, para sus dos asientos.
+    const journal = await loadJournalContext(prisma);
+    const sale = await runSaleTransaction(
       async (transaction) => {
         const [user, cashier, customer] = await Promise.all([
           transaction.usuario.findFirst({
@@ -247,13 +258,14 @@ export async function POST(request: Request) {
           throw new SaleError("Uno o más productos ya no están disponibles.", 409);
         }
 
+        const branchPrices = await getBranchPrices(cashier.sucursalId, products.map(({ id }) => id), transaction);
         let totalCents = 0;
         const lineItems = products.map((product) => {
           const quantity = quantities.get(product.id)!;
           if (!product.granel && !Number.isInteger(quantity)) {
             throw new SaleError(`${product.nombre} solo se vende en unidades enteras.`, 400);
           }
-          const unitPriceCents = Math.round(Number(product.precioVenta) * 100);
+          const unitPriceCents = Math.round((branchPrices.get(product.id) ?? Number(product.precioVenta)) * 100);
           const grossSubtotalCents = Math.round(unitPriceCents * quantity);
           const lineDiscount = lineDiscounts.get(product.id);
           const lineDiscountCents = lineDiscount
@@ -342,10 +354,18 @@ export async function POST(request: Request) {
           select: { id: true, fecha: true, montoTotal: true, cambio: true },
         });
 
+        // Como en CHAVIX, la nota de venta sale numerada "NV-" + id (no consume el contador de facturas).
+        await transaction.factura.update({
+          where: { id: invoice.id },
+          data: { numeroFactura: `NV-${String(invoice.id).padStart(6, "0")}` },
+        });
+
+        // Detalle y movimientos se juntan y se guardan en un solo viaje cada uno.
+        const details: Prisma.DetalleFacturaCreateManyInput[] = [];
+        const movements: Prisma.MovimientoInventarioCreateManyInput[] = [];
         for (const line of lineItems) {
           if (line.product.controlInventario) continue;
-          await transaction.detalleFactura.create({
-            data: {
+          details.push({
               idFactura: invoice.id,
               idProducto: line.product.id,
               cantidad: new Prisma.Decimal(line.quantity.toFixed(3)),
@@ -353,39 +373,30 @@ export async function POST(request: Request) {
               descuentoTipo: line.discountMode,
               descuentoValor: line.discountValue,
               subtotal: new Prisma.Decimal((line.subtotalCents / 100).toFixed(2)),
-            },
           });
         }
 
-        await createMappedJournalEntry(transaction, {
+        // Asiento como en CHAVIX: Caja contra Ventas y Débito Fiscal IVA (13 % incluido).
+        // La venta a crédito va a Cuentas por cobrar, para que su cobro posterior cuadre.
+        const vat = splitVat(total);
+        await createAutomaticJournalEntry(transaction, {
           date: invoice.fecha,
-          description: `Venta #${invoice.id}`,
-          reference: `NOTA_VENTA#${invoice.id}`,
-          lines:
-            method === "CREDITO"
-              ? [
-                  { accountKey: "cuentas_por_cobrar", debit: total, credit: new Prisma.Decimal(0) },
-                  { accountKey: "ventas_ingreso", debit: new Prisma.Decimal(0), credit: total },
-                ]
+          description: `Venta Factura #${invoice.id} - ${customer?.nombre ?? "Consumidor Final"}`,
+          reference: `FACT-${invoice.id}`,
+          lines: [
+            ...(method === "CREDITO"
+              ? [{ accountKey: "cuentas_por_cobrar" as const, debit: total }]
               : paymentBreakdownProvided
                 ? [
-                    ...(netCashAmount.gt(0)
-                      ? [{ accountKey: "ventas_efectivo" as const, debit: netCashAmount, credit: new Prisma.Decimal(0) }]
-                      : []),
-                    ...(qrAmount.gt(0)
-                      ? [{ accountKey: "ventas_banco" as const, debit: qrAmount, credit: new Prisma.Decimal(0) }]
-                      : []),
-                    { accountKey: "ventas_ingreso" as const, debit: new Prisma.Decimal(0), credit: total },
+                    { accountKey: "ventas_efectivo" as const, debit: netCashAmount },
+                    { accountKey: "ventas_banco" as const, debit: qrAmount },
                   ]
-              : [
-                  {
-                    accountKey: method === "EFECTIVO" ? "ventas_efectivo" : "ventas_banco",
-                    debit: total,
-                    credit: new Prisma.Decimal(0),
-                  },
-                  { accountKey: "ventas_ingreso", debit: new Prisma.Decimal(0), credit: total },
-                ],
-        });
+                : [{ accountKey: method === "EFECTIVO" ? "ventas_efectivo" as const : "ventas_banco" as const, debit: total }]
+            ).map((line) => ({ ...line, gloss: `Cobro Factura #${invoice.id}` })),
+            { accountKey: "ventas_ingreso", credit: vat.base, gloss: "Ingreso por ventas" },
+            { accountKey: "debito_fiscal", credit: vat.vat, gloss: "IVA Débito Fiscal" },
+          ],
+        }, journal);
 
         if (method === "CREDITO") {
           if (!customer) throw new SaleError("Selecciona un cliente para registrar la deuda.", 400);
@@ -406,23 +417,27 @@ export async function POST(request: Request) {
           throw new SaleError("La caja no está asociada a una sucursal.", 409);
         }
 
+        const stockedIds = lineItems.filter((line) => line.product.controlInventario).map((line) => line.product.id);
+        const stocks = stockedIds.length
+          ? await transaction.stock.findMany({
+              where: { idProducto: { in: stockedIds }, sucursalId: cashier.sucursalId },
+              select: { id: true, idProducto: true, cantidadDisponible: true, stockTotal: true },
+            })
+          : [];
+        const lotsByProduct = stockedIds.length
+          ? await findBranchLotStocksByProduct(transaction, stockedIds, cashier.sucursalId)
+          : new Map<number, never[]>();
+
         for (const line of lineItems) {
           if (!line.product.controlInventario) continue;
 
-          const stock = await transaction.stock.findFirst({
-            where: { idProducto: line.product.id, sucursalId: cashier.sucursalId },
-            select: { id: true, cantidadDisponible: true, stockTotal: true },
-          });
+          const stock = stocks.find((row) => row.idProducto === line.product.id);
           if (!stock) {
             throw new SaleError(`No hay inventario registrado para ${line.product.nombre}.`, 409);
           }
 
           const quantity = new Prisma.Decimal(line.quantity.toFixed(3));
-          const trackedLots = await findBranchLotStocks(
-            transaction,
-            line.product.id,
-            cashier.sucursalId,
-          );
+          const trackedLots = lotsByProduct.get(line.product.id) ?? [];
           const trackedQuantity = trackedLots.reduce(
             (total, lot) => total.plus(lot.cantidad),
             new Prisma.Decimal(0),
@@ -435,15 +450,18 @@ export async function POST(request: Request) {
             );
           }
           const untrackedAvailable = previous.minus(trackedQuantity);
-          const untrackedUsed = quantity.lt(untrackedAvailable)
-            ? quantity
-            : untrackedAvailable;
+          const chosenLot = chosenLots.get(line.product.id);
+          const untrackedUsed = chosenLot
+            ? new Prisma.Decimal(0)
+            : quantity.lt(untrackedAvailable)
+              ? quantity
+              : untrackedAvailable;
           const lotDemand = quantity.minus(untrackedUsed);
           const { portions: lotPortions, remaining: lotRemaining } =
             lotDemand.gt(0)
               ? await decrementBranchLotStocks(
                   transaction,
-                  trackedLots,
+                  chosenLot ? trackedLots.filter((item) => item.lote.id === chosenLot) : trackedLots,
                   lotDemand,
                   { includeExpired: false },
                 )
@@ -483,8 +501,7 @@ export async function POST(request: Request) {
                 ? remainingSubtotalCents
                 : Math.floor(line.unitPriceCents * Number(part.cantidad));
             remainingSubtotalCents -= partSubtotalCents;
-            await transaction.detalleFactura.create({
-              data: {
+            details.push({
                 idFactura: invoice.id,
                 idProducto: line.product.id,
                 idLote: part.idLote,
@@ -493,15 +510,13 @@ export async function POST(request: Request) {
                 descuentoTipo: line.discountMode,
                 descuentoValor: line.discountValue,
                 subtotal: new Prisma.Decimal((partSubtotalCents / 100).toFixed(2)),
-              },
             });
           }
 
           let movementStock = previous;
           for (const part of movementParts) {
             const next = movementStock.minus(part.cantidad);
-            await transaction.movimientoInventario.create({
-              data: {
+            movements.push({
                 tipo: "SALIDA",
                 subtipo: "VENTA",
                 motivo: "Venta de supermercado",
@@ -516,18 +531,21 @@ export async function POST(request: Request) {
                 numeroLote: part.numeroLote,
                 fechaVencimientoLote: part.fechaVencimiento,
                 sucursalId: cashier.sucursalId,
-              },
             });
             movementStock = next;
           }
         }
+
+        await transaction.detalleFactura.createMany({ data: details });
+        if (movements.length) await transaction.movimientoInventario.createMany({ data: movements });
 
         const cost = lineItems.reduce(
           (sum, line) => sum.plus(new Prisma.Decimal(line.product.precioCompra).mul(line.quantity)),
           new Prisma.Decimal(0),
         );
         if (!cost.isZero()) {
-          await createMappedJournalEntry(transaction, {
+          // Extra de ORBIX (CHAVIX define la cuenta 6.1.01 pero no genera este asiento).
+          await createAutomaticJournalEntry(transaction, {
             date: invoice.fecha,
             description: `Costo de venta #${invoice.id}`,
             reference: `NOTA_VENTA_COSTO#${invoice.id}`,
@@ -535,7 +553,7 @@ export async function POST(request: Request) {
               { accountKey: "costo_ventas", debit: cost, credit: new Prisma.Decimal(0) },
               { accountKey: "inventario", debit: new Prisma.Decimal(0), credit: cost },
             ],
-          });
+          }, journal);
         }
 
         await transaction.cajaSesion.update({
@@ -554,13 +572,15 @@ export async function POST(request: Request) {
           credit: method === "CREDITO",
         };
       },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     );
 
     return NextResponse.json({ sale }, { status: 201 });
   } catch (error) {
     if (error instanceof SaleError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    if (error instanceof BusySalesError) {
+      return NextResponse.json({ error: error.message }, { status: 409 });
     }
     throw error;
   }

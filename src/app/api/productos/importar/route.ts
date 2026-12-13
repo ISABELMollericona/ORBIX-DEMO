@@ -223,16 +223,14 @@ export async function POST(request: Request) {
 
   const result = await prisma.producto.createMany({
     data: newProducts.map((candidate) => candidate.data),
-    skipDuplicates: true,
   });
-  const concurrentDuplicates = Math.max(0, newProducts.length - result.count);
 
   return NextResponse.json({
     created: result.count,
-    skipped: errors.length + concurrentDuplicates,
+    skipped: errors.length,
     errors: errors.slice(0, 100),
     additionalErrors: Math.max(0, errors.length - 100),
-    concurrentDuplicates,
+    concurrentDuplicates: 0,
   });
 }
 

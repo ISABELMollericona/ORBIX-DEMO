@@ -32,6 +32,7 @@ const settings = {
   iva_porcentaje: { group: "impuestos", type: "number", defaultValue: "13" },
   it_porcentaje: { group: "impuestos", type: "number", defaultValue: "3" },
   mostrar_impuestos_ticket: { group: "impuestos", type: "boolean", defaultValue: "1" },
+  reportes_utilidad_porcentaje: { group: "impuestos", type: "number", defaultValue: "15" },
   stock_minimo_alerta: { group: "inventario", type: "number", defaultValue: "5" },
   ui_guardar_resize_columnas: { group: "interfaz", type: "boolean", defaultValue: "1" },
 } as const;
@@ -91,7 +92,7 @@ function isValidValue(key: SettingKey, value: unknown): value is string {
   if (key === "siat_tipo_cambio") {
     return /^\d+(?:\.\d{1,2})?$/.test(value) && number > 0 && number <= 10000;
   }
-  if (key === "iva_porcentaje" || key === "it_porcentaje") {
+  if (key === "iva_porcentaje" || key === "it_porcentaje" || key === "reportes_utilidad_porcentaje") {
     return /^\d+(?:\.\d{1,2})?$/.test(value) && number >= 0 && number <= 100;
   }
   return number >= 0 && number <= 100000;
@@ -228,35 +229,51 @@ export async function PUT(request: Request) {
   }
 
   try {
-    await prisma.$transaction(async (transaction) => {
-      await Promise.all(validEntries.map(({ key, value }) => {
-        const definition = settings[key];
-        return transaction.configuracion.upsert({
-          where: { clave: key },
-          update: { valor: value, grupo: definition.group, tipo: definition.type },
-          create: { clave: key, valor: value, grupo: definition.group, tipo: definition.type },
-        });
-      }));
+    // Solo se escribe lo que cambió, en un lote sin el límite de 5 s de las transacciones interactivas.
+    const stored = new Map(
+      (await prisma.configuracion.findMany({
+        where: { clave: { in: validEntries.map(({ key }) => key) } },
+        select: { clave: true, valor: true, grupo: true, tipo: true },
+      })).map((row) => [row.clave, row]),
+    );
+    const rows = validEntries.map(({ key, value }) => ({
+      clave: key,
+      valor: value,
+      grupo: settings[key].group,
+      tipo: settings[key].type,
+    }));
+    const writes: Prisma.PrismaPromise<unknown>[] = [
+      prisma.configuracion.createMany({
+        data: rows.filter((row) => !stored.has(row.clave)),
+        skipDuplicates: true,
+      }),
+      ...rows
+        .filter((row) => {
+          const current = stored.get(row.clave);
+          return current && (current.valor !== row.valor || current.grupo !== row.grupo || current.tipo !== row.tipo);
+        })
+        .map(({ clave, ...data }) => prisma.configuracion.update({ where: { clave }, data })),
+    ];
 
-      const valuesByKey = new Map(validEntries.map(({ key, value }) => [key, value]));
-      const siatCompanyData: Prisma.SiatConfigUpdateManyMutationInput = {};
-      const razonSocial = valuesByKey.get("razon_social")?.trim();
-      const nit = valuesByKey.get("nit")?.trim();
-      const municipio = valuesByKey.get("municipio")?.trim();
-      const direccion = valuesByKey.get("direccion")?.trim();
-      const telefono = valuesByKey.get("telefono")?.trim();
-      if (razonSocial) {
-        siatCompanyData.razonSocial = razonSocial;
-        siatCompanyData.nombreEmpresa = razonSocial;
-      }
-      if (nit) siatCompanyData.nit = nit;
-      if (municipio) siatCompanyData.municipio = municipio;
-      if (direccion) siatCompanyData.direccion = direccion;
-      if (telefono) siatCompanyData.telefono = telefono;
-      if (Object.keys(siatCompanyData).length > 0) {
-        await transaction.siatConfig.updateMany({ data: siatCompanyData });
-      }
-    });
+    const valuesByKey = new Map(validEntries.map(({ key, value }) => [key, value]));
+    const siatCompanyData: Prisma.SiatConfigUpdateManyMutationInput = {};
+    const razonSocial = valuesByKey.get("razon_social")?.trim();
+    const nit = valuesByKey.get("nit")?.trim();
+    const municipio = valuesByKey.get("municipio")?.trim();
+    const direccion = valuesByKey.get("direccion")?.trim();
+    const telefono = valuesByKey.get("telefono")?.trim();
+    if (razonSocial) {
+      siatCompanyData.razonSocial = razonSocial;
+      siatCompanyData.nombreEmpresa = razonSocial;
+    }
+    if (nit) siatCompanyData.nit = nit;
+    if (municipio) siatCompanyData.municipio = municipio;
+    if (direccion) siatCompanyData.direccion = direccion;
+    if (telefono) siatCompanyData.telefono = telefono;
+    if (Object.keys(siatCompanyData).length > 0) {
+      writes.push(prisma.siatConfig.updateMany({ data: siatCompanyData }));
+    }
+    await prisma.$transaction(writes);
     return NextResponse.json({ ok: true });
   } catch (error) {
     console.error("No se pudieron guardar las configuraciones.", error);

@@ -1,176 +1,116 @@
 import bcrypt from "bcryptjs";
 import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
-import { requireAdmin } from "@/lib/require-admin";
-import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
+import { activePermissions, canAssignRole, denied, getOperator, isLastActiveAdmin, recordAudit } from "@/lib/privileges";
+import { requirePermission } from "@/lib/require-permission";
+import { parseUserInput } from "../user-input";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
-function isPositiveIntegerArray(value: unknown): value is number[] {
-  return Array.isArray(value) &&
-    value.every((branchId) => typeof branchId === "number" && Number.isSafeInteger(branchId) && branchId > 0) &&
-    new Set(value).size === value.length;
-}
+const policyRole = { select: { id: true, esAdmin: true, permisos: { select: { idPermiso: true } } } } as const;
 
 export async function PATCH(request: Request, { params }: RouteContext) {
-  const access = await requireAdmin();
+  const access = await requirePermission("usuariosyroles", "EDITAR");
   if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
-  const branchAccess = await getBranchAccess(access.user.id);
-  if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
-  const requireBranchAssignment = branchAccess.mode === "asignacion";
-  if (!process.env.DATABASE_URL) {
-    return NextResponse.json({ error: "La base de datos no está configurada." }, { status: 503 });
-  }
 
   const id = Number((await params).id);
   if (!Number.isSafeInteger(id) || id <= 0) {
     return NextResponse.json({ error: "Selecciona un usuario válido." }, { status: 400 });
   }
 
-  let body: unknown;
+  let input: Record<string, unknown>;
   try {
-    body = await request.json();
+    const body: unknown = await request.json();
+    if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("invalid");
+    input = body as Record<string, unknown>;
   } catch {
     return NextResponse.json({ error: "Solicitud inválida." }, { status: 400 });
   }
-  if (!body || typeof body !== "object" || Array.isArray(body)) {
-    return NextResponse.json({ error: "Solicitud inválida." }, { status: 400 });
-  }
-  const input = body as Record<string, unknown>;
+
+  const [operator, active, target] = await Promise.all([
+    getOperator(access.userId),
+    activePermissions(),
+    prisma.usuario.findUnique({
+      where: { id },
+      select: { id: true, idRol: true, estado: true, rol: policyRole },
+    }),
+  ]);
+  if (!operator) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
+  if (!target) return NextResponse.json({ error: "El usuario no existe." }, { status: 404 });
+  const activeIds = new Set(active.map(({ id: permissionId }) => permissionId));
+  const canManage = canAssignRole(operator, target.rol, activeIds);
+
   if (input.action === "SET_STATE") {
     if (input.estado !== "ACTIVO" && input.estado !== "INACTIVO") {
       return NextResponse.json({ error: "El estado del usuario no es válido." }, { status: 400 });
     }
-
-    const existing = await prisma.usuario.findUnique({
-      where: { id },
-      select: { id: true, rol: { select: { esAdmin: true } } },
-    });
-    if (!existing) return NextResponse.json({ error: "El usuario no existe." }, { status: 404 });
-    if (existing.rol.esAdmin) {
-      return NextResponse.json({ error: "No se puede modificar la cuenta de administrador desde esta pantalla." }, { status: 403 });
+    if (id === operator.id) {
+      return NextResponse.json({ error: "No puedes desactivar tu propio usuario." }, { status: 422 });
     }
-
+    if (!canManage) return denied("No tienes privilegios para modificar a este usuario.");
+    if (input.estado === "INACTIVO" && (await isLastActiveAdmin(id))) {
+      return NextResponse.json({ error: "No se puede desactivar al ultimo administrador activo." }, { status: 422 });
+    }
     const user = await prisma.usuario.update({
       where: { id },
       data: { estado: input.estado },
-      select: { id: true, nombre: true, estado: true },
+      select: { id: true, estado: true },
     });
-    return NextResponse.json({ user });
+    await recordAudit(request, operator.id, "usuarios", "CAMBIAR_ESTADO_USUARIO", id, { estado: target.estado }, { estado: user.estado });
+    return NextResponse.json({ user, message: user.estado === "ACTIVO" ? "Usuario activado" : "Usuario desactivado" });
   }
 
-  const { nombre, username: rawUsername, email: rawEmail, roleId, branchIds, estado } = input;
-  const ci = typeof input.ci === "string" ? input.ci.trim() : "";
-  const username = typeof rawUsername === "string" && rawUsername.trim()
-    ? rawUsername.trim().toLowerCase()
-    : ci.toLowerCase();
-  const branchIdsValid = isPositiveIntegerArray(branchIds);
-  const assignedBranchIds = requireBranchAssignment && branchIdsValid ? branchIds : [];
+  const parsed = await parseUserInput(input, false);
+  if ("error" in parsed) return NextResponse.json({ error: parsed.error }, { status: 400 });
+  const { data } = parsed;
 
-  if (
-    typeof nombre !== "string" ||
-    nombre.trim().length < 2 ||
-    nombre.trim().length > 150 ||
-    ci.length < 1 ||
-    ci.length > 40 ||
-    username.length < 1 ||
-    username.length > 50 ||
-    typeof rawEmail !== "string" ||
-    rawEmail.trim().length > 254 ||
-    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail.trim()) ||
-    typeof roleId !== "number" ||
-    !Number.isSafeInteger(roleId) ||
-    roleId <= 0 ||
-    (requireBranchAssignment && (!branchIdsValid || branchIds.length === 0 || branchIds.length > 50)) ||
-    (!requireBranchAssignment && branchIds !== undefined && !branchIdsValid) ||
-    (estado !== "ACTIVO" && estado !== "INACTIVO") ||
-    (input.password !== undefined && typeof input.password !== "string") ||
-    (typeof input.password === "string" && input.password !== "" && (
-      input.password.length < 8 || Buffer.byteLength(input.password, "utf8") > 72
-    )) ||
-    (input.apellidos !== undefined && typeof input.apellidos !== "string") ||
-    (input.ci !== undefined && typeof input.ci !== "string") ||
-    (input.telefono !== undefined && typeof input.telefono !== "string") ||
-    (typeof input.apellidos === "string" && input.apellidos.length > 150) ||
-    (typeof input.ci === "string" && input.ci.length > 40) ||
-    (typeof input.telefono === "string" && input.telefono.length > 40)
-  ) {
-    return NextResponse.json({ error: "Uno o más datos del usuario son inválidos." }, { status: 400 });
+  if (id === operator.id && data.estado === "INACTIVO") {
+    return NextResponse.json({ error: "No puedes desactivar tu propio usuario." }, { status: 422 });
   }
-
-  const existingUser = await prisma.usuario.findUnique({
-    where: { id },
-    select: { id: true, rol: { select: { esAdmin: true } } },
+  if (!canManage) return denied("No tienes privilegios para modificar a este usuario.");
+  const changesRole = data.roleId !== target.idRol;
+  if (changesRole && id === operator.id) return denied("No puedes cambiar tu propio rol.");
+  if ((changesRole || data.estado === "INACTIVO") && (await isLastActiveAdmin(id))) {
+    return NextResponse.json({ error: "No se puede quitar o desactivar al ultimo administrador activo." }, { status: 422 });
+  }
+  if (changesRole) {
+    const role = await prisma.rol.findFirst({ where: { id: data.roleId, estado: 1 }, ...policyRole });
+    if (!role) return NextResponse.json({ error: "El rol no está disponible." }, { status: 400 });
+    if (!canAssignRole(operator, role, activeIds)) {
+      return denied("No puedes asignar un rol con privilegios superiores a los tuyos.");
+    }
+  }
+  const duplicate = await prisma.usuario.findFirst({
+    where: { id: { not: id }, OR: [{ username: data.username }, { email: data.email }] },
+    select: { id: true },
   });
-  if (!existingUser) return NextResponse.json({ error: "El usuario no existe." }, { status: 404 });
-  if (existingUser.rol.esAdmin) {
-    return NextResponse.json({ error: "No se puede modificar la cuenta de administrador desde esta pantalla." }, { status: 403 });
-  }
-
-  const email = rawEmail.trim().toLowerCase();
-  const [duplicate, role, branches] = await Promise.all([
-    prisma.usuario.findFirst({
-      where: { id: { not: id }, OR: [{ username }, { email }] },
-      select: { id: true },
-    }),
-    prisma.rol.findFirst({
-      where: { id: roleId, estado: 1, esAdmin: false },
-      select: { id: true },
-    }),
-    requireBranchAssignment
-      ? prisma.sucursal.findMany({
-          where: { id: { in: assignedBranchIds }, estado: 1 },
-          select: { id: true },
-        })
-      : Promise.resolve([]),
-  ]);
   if (duplicate) return NextResponse.json({ error: "El usuario o correo ya está registrado." }, { status: 409 });
-  if (!role) return NextResponse.json({ error: "El rol no está disponible." }, { status: 400 });
-  if (requireBranchAssignment && branches.length !== assignedBranchIds.length) {
-    return NextResponse.json({ error: "Una o más sucursales no están disponibles." }, { status: 400 });
-  }
 
-  const password = typeof input.password === "string" && input.password !== ""
-    ? await bcrypt.hash(input.password, 12)
-    : undefined;
-  const cleanText = (key: "apellidos" | "ci" | "telefono") => {
-    const value = input[key];
-    return typeof value === "string" ? value.trim().slice(0, key === "apellidos" ? 150 : 40) || null : null;
-  };
-
+  const password = data.password ? await bcrypt.hash(data.password, 12) : undefined;
   try {
-    const user = await prisma.$transaction(
-      async (transaction) => {
-        if (requireBranchAssignment) {
-          await transaction.sucursalUsuario.deleteMany({ where: { usuarioId: id } });
-        }
-        return transaction.usuario.update({
-          where: { id },
-          data: {
-            nombre: nombre.trim(),
-            apellidos: cleanText("apellidos"),
-            ci,
-            username,
-            email,
-            telefono: cleanText("telefono"),
-            idRol: role.id,
-            estado,
-            ...(password ? { password } : {}),
-            ...(requireBranchAssignment ? {
-              sucursales: {
-                create: assignedBranchIds.map((sucursalId) => ({
-                  sucursal: { connect: { id: sucursalId } },
-                })),
-              },
-            } : {}),
-          },
-          select: { id: true, nombre: true, username: true, email: true, estado: true },
-        });
+    const user = await prisma.usuario.update({
+      where: { id },
+      data: {
+        nombre: data.nombre,
+        apellidos: data.apellidos,
+        ci: data.ci || null,
+        username: data.username,
+        email: data.email,
+        telefono: data.telefono,
+        idRol: data.roleId,
+        estado: data.estado,
+        ...(password ? { password } : {}),
       },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
-    );
-    return NextResponse.json({ user });
+      select: { id: true, username: true, idRol: true, estado: true },
+    });
+    await recordAudit(request, operator.id, "usuarios", "EDITAR_USUARIO", id, { id_rol: target.idRol }, {
+      username: user.username,
+      id_rol: user.idRol,
+      estado: user.estado,
+      contrasena_modificada: Boolean(password),
+    });
+    return NextResponse.json({ user, message: "Usuario actualizado correctamente" });
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
       return NextResponse.json({ error: "El usuario o correo ya está registrado." }, { status: 409 });

@@ -1,15 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { formatDashboardDate, formatDashboardTime } from "@/lib/dashboard-clock-format";
 
-const dateFormatter = new Intl.DateTimeFormat("es-BO", {
-  dateStyle: "full",
-  timeZone: "America/La_Paz",
-});
-const timeFormatter = new Intl.DateTimeFormat("es-BO", {
-  timeStyle: "medium",
-  timeZone: "America/La_Paz",
-});
 
 export function DashboardClock({
   initialDate,
@@ -24,8 +17,8 @@ export function DashboardClock({
     const updateClock = () => {
       const now = new Date();
       setClock({
-        date: dateFormatter.format(now),
-        time: timeFormatter.format(now),
+        date: formatDashboardDate(now),
+        time: formatDashboardTime(now),
       });
     };
     const intervalId = window.setInterval(updateClock, 1_000);
@@ -34,7 +27,7 @@ export function DashboardClock({
 
   return (
     <div aria-live="off">
-      <p className="font-semibold capitalize">{clock.date}</p>
+      <p className="font-semibold uppercase">{clock.date}</p>
       <p className="mt-1 text-sm text-white/80">{clock.time}</p>
     </div>
   );

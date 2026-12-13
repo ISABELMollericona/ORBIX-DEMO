@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getBranchAccess, branchSelectionCookieName } from "@/lib/branch-access";
+import { getBranchAccess, branchSelectionCookieName, consolidatedSelection } from "@/lib/branch-access";
 import { getCurrentUserId } from "@/lib/current-user";
 
 export async function GET() {
@@ -12,6 +12,8 @@ export async function GET() {
     branches: access.branches,
     selectedBranchId: access.selectedBranchId,
     mode: access.mode,
+    consolidated: access.consolidated,
+    canViewAll: access.isAdmin,
   });
 }
 
@@ -26,13 +28,13 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Solicitud JSON inválida." }, { status: 400 });
   }
   if (!body || typeof body !== "object" || !("branchId" in body) ||
-      typeof body.branchId !== "number" || !Number.isSafeInteger(body.branchId) || body.branchId <= 0) {
+      typeof body.branchId !== "number" || !Number.isSafeInteger(body.branchId) || body.branchId < consolidatedSelection) {
     return NextResponse.json({ error: "Selecciona una sucursal válida." }, { status: 400 });
   }
 
   const access = await getBranchAccess(userId);
   if (!access) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
-  if (!access.branchIds.includes(body.branchId)) {
+  if (body.branchId === consolidatedSelection ? !access.isAdmin : !access.branchIds.includes(body.branchId)) {
     return NextResponse.json({ error: "No tienes acceso a esta sucursal." }, { status: 403 });
   }
 

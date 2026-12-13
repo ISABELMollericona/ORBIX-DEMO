@@ -1,5 +1,5 @@
-import { InventoryActivity } from "@/components/inventory-activity";
+import { IncomeWorkspace } from "./income-workspace";
 
 export default function InventoryIncomePage() {
-  return <InventoryActivity mode="incomes" />;
+  return <IncomeWorkspace />;
 }

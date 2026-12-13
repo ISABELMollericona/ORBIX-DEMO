@@ -87,8 +87,9 @@ export function AccountMappingPanel({ canEdit }: { canEdit: boolean }) {
       <div>
         <h2 className="font-semibold text-slate-900">Mapeo contable por operación</h2>
         <p className="mt-1 text-xs leading-5 text-slate-500">
-          Define las cuentas de detalle utilizadas automáticamente al registrar ventas, compras,
-          cobros y pagos. Las operaciones sin mapeo completo conservan su flujo operativo sin asiento.
+          Opcional. Los asientos automáticos usan las cuentas fijas de CHAVIX (1.1.01 Caja, 1.1.04, 1.1.05,
+          2.1.01, 4.1.01, 6.1.01…). Elige aquí una cuenta solo si quieres reemplazar alguna; si falta la
+          cuenta, la operación se guarda sin asiento.
         </p>
       </div>
       {error && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</p>}
@@ -98,7 +99,8 @@ export function AccountMappingPanel({ canEdit }: { canEdit: boolean }) {
       ) : (
         <>
           {mappings.map((mapping) => {
-            const eligibleAccounts = accounts.filter((account) => account.tipo === mapping.type);
+            const eligibleAccounts = accounts.filter((account) =>
+              account.tipo === mapping.type || (mapping.key === "costo_ventas" && account.tipo === "COSTO"));
             return (
               <label key={mapping.key} className="block text-xs font-medium text-slate-600">
                 {mapping.label}

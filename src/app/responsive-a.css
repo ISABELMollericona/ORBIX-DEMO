@@ -1,0 +1,603 @@
+/*
+ * Vista móvil y tablet — grupo a.
+ * REGLA: todo va dentro de @media (max-width: 1023.98px) and (pointer: coarse) (o sus variantes móvil/tablet de responsive.css) o de @media print. Nada suelto.
+ * Módulos: Caja, Historial de facturas, Notas crédito/débito, Devoluciones, Reportes. Prefijo: ga-
+ */
+
+/* ───────── Móvil y tablet ───────── */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  /* Texto diminuto (8-11px) a 12px mínimo. */
+  .ga-root :is([class*="text-[8px]"], [class*="text-[9px]"], [class*="text-[10px]"], [class*="text-[11px]"]) {
+    font-size: 12px;
+  }
+
+  /* Las alturas fijas de las tablas se sueltan: la página hace scroll vertical. */
+  .ga-root .ga-scroll {
+    max-height: none;
+    min-height: 0;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .ga-root .ga-wide table {
+    min-width: 640px;
+  }
+
+  /* Textos que solo tienen sentido con ratón (doble clic / clic derecho). */
+  .ga-root .ga-hide-touch {
+    display: none;
+  }
+
+  /* Botón visible para acciones que en escritorio son doble clic o clic derecho. */
+  .ga-row-button {
+    display: inline-flex;
+    min-height: 44px;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border: 1px solid #cbd5e1;
+    border-radius: 10px;
+    background: #fff;
+    padding: 0 14px;
+    color: #334155;
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .ga-row-button.ga-row-button-bad {
+    border-color: #fecdd3;
+    color: #be123c;
+  }
+
+  /* Notas crédito/débito: el panel lateral pasa debajo y a todo el ancho. */
+  .ga-root.ga-notes-root {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .ga-root .ga-notes-aside {
+    width: 100%;
+  }
+
+  .ga-root .ga-notes-aside table {
+    min-width: 560px;
+  }
+
+  /* Reportes: el selector nativo reemplaza el menú y las pestañas. */
+  .ga-report-picker {
+    border-bottom: 1px solid #cbd5e1;
+    background: #f1f5f9;
+    padding: 8px 12px;
+  }
+
+  .ga-report-picker label {
+    display: grid;
+    gap: 4px;
+    color: #475569;
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .ga-report-picker select {
+    width: 100%;
+    border: 1px solid #cbd5e1;
+    border-radius: 10px;
+    background: #fff;
+    padding: 0 10px;
+    color: #0f172a;
+  }
+
+  .ga-root .ga-tabs-row,
+  .ga-root .ga-tablist {
+    display: none;
+  }
+
+  .ga-tab-select {
+    display: block;
+    width: 100%;
+    margin-bottom: 8px;
+    border: 1px solid #cbd5e1;
+    border-radius: 10px;
+    background: #fff;
+    padding: 0 10px;
+    color: #0f172a;
+  }
+
+  .ga-root.ga-report-root {
+    min-height: 0;
+  }
+}
+
+/* ───────── Solo móvil ───────── */
+@media (max-width: 767.98px) and (pointer: coarse) {
+  /* Filtros apilados. */
+  .ga-root .ga-filters.flex {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: stretch;
+  }
+
+  .ga-root .ga-filters.flex :is(input, select, label, button) {
+    width: 100% !important;
+    min-width: 0 !important;
+    margin-left: 0 !important;
+  }
+
+  .ga-root .ga-filters .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ga-root .ga-filters :is(input, select) {
+    width: 100%;
+  }
+
+  .ga-root .ga-field {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+
+  .ga-root .ga-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .ga-root .ga-kpis p.text-2xl {
+    font-size: 18px;
+  }
+
+  .ga-root h1.text-3xl {
+    font-size: 24px;
+  }
+
+  /* Pie del historial: acciones y paginación en bloque. */
+  .ga-root .ga-footer > div {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .ga-root .ga-footer > div:first-child > button {
+    flex: 1 1 40%;
+  }
+
+  /* Devoluciones: botones de aprobar/rechazar a todo el ancho. */
+  .ga-root .ga-return-actions {
+    width: 100%;
+  }
+
+  .ga-root .ga-return-actions > button {
+    flex: 1;
+    min-height: 44px;
+    justify-content: center;
+  }
+
+  .ga-root .ga-return-item {
+    padding-right: 14px;
+    padding-left: 14px;
+  }
+}
+
+/* ───────── Solo tablet ───────── */
+@media (min-width: 768px) and (max-width: 1023.98px) and (pointer: coarse) {
+  .ga-root .ga-filters.flex {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: end;
+  }
+
+  .ga-root .ga-filters.flex :is(input, select) {
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+
+  .ga-root .ga-filters.flex > button {
+    margin-left: 0 !important;
+  }
+
+  /* Historial de 13 columnas: scroll horizontal cómodo con inercia. */
+  .ga-root .ga-scroll {
+    overscroll-behavior-x: contain;
+  }
+
+  .ga-root .ga-footer {
+    gap: 10px;
+  }
+}
+
+/* ───────── Barras fijas: ajustes al desplazar solo <main> ───────── */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  /* La página ya no se desplaza y la barra del navegador no se recoge: las ventanas se miden
+     con dvh (lo visible). Cubre tablet y teléfono acostado, donde quedaban botones fuera. */
+  .ga-root .orbix-modal-overlay .orbix-modal {
+    max-height: min(92dvh, calc(100dvh - 16px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  /* «Ver datos de:» de Reportes avanzados no cabía en 375px. */
+  .ga-dashboard-root > label {
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+
+  .ga-dashboard-root > label select {
+    min-width: 0;
+    flex: 1 1 12rem;
+  }
+}
+
+/* ───────── Filtros y botones a todo el ancho ───────── */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  /* Buscar ocupa la fila entera; un último filtro suelto también. */
+  .ga-root .ga-filters > .grid > button,
+  .ga-root .ga-filters.flex > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+
+  .ga-root .ga-more {
+    width: 100%;
+  }
+
+  .ga-root .ga-more > div {
+    max-width: none;
+  }
+}
+
+@media (max-width: 767.98px) and (pointer: coarse) {
+  .ga-root .ga-fill {
+    width: 100%;
+  }
+
+  .ga-root .ga-fill > button {
+    flex: 1 1 0%;
+    justify-content: center;
+  }
+
+  .ga-root div.ga-fill:not(.flex) > button {
+    width: 100%;
+  }
+
+  /* Caja: estado, pestañas y filtro del historial. */
+  .ga-root .ga-caja-state > button {
+    width: 100%;
+  }
+
+  .ga-root .ga-caja-tabs {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .ga-root .ga-caja-tabs > button {
+    flex: 1;
+    justify-content: center;
+  }
+
+  .ga-root .ga-caja-tabs + button {
+    width: 44px;
+  }
+
+  .ga-root .ga-caja-filters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* El ancho fijo de Tailwind lleva !important: se vence con min-width. */
+  .ga-root .ga-caja-filters > :is(select, input) {
+    min-width: 100%;
+    max-width: 100%;
+  }
+
+  .ga-root .ga-caja-filters > :is(select, button) {
+    grid-column: 1 / -1;
+  }
+
+  /* Tablas de pocas columnas: caben en la pantalla, sin recorte. */
+  .ga-root .ga-narrow table,
+  .ga-root table.ga-narrow-table {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .ga-root .ga-narrow :is(th, td) {
+    white-space: normal;
+    padding-right: 6px;
+    padding-left: 6px;
+  }
+
+  .ga-root table.ga-narrow-table :is(th, td) {
+    padding-right: 8px;
+    padding-left: 8px;
+    overflow-wrap: anywhere;
+  }
+}
+
+/* ───────── Fichas de caja e historial (celular y tablet) ───────── */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  /* Las tarjetas reemplazan a la tabla (la tabla se oculta; las tarjetas solo se montan en móvil). */
+  .ga-root .ga-table-wrap {
+    display: none;
+  }
+
+  .ga-cards {
+    display: grid;
+    gap: 8px;
+    background: #f8fafc;
+    padding: 10px;
+  }
+
+  .ga-card {
+    display: grid;
+    min-width: 0;
+    gap: 6px;
+    border: 1px solid #e2e8f0;
+    border-radius: 14px;
+    background: #fff;
+    padding: 12px;
+    color: #475569;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+
+  .ga-card[data-selected="true"] {
+    border-color: var(--orbix-brand);
+    background: var(--orbix-brand-soft);
+  }
+
+  .ga-card-head {
+    display: flex;
+    min-width: 0;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .ga-card-head > strong {
+    min-width: 0;
+    color: #0f172a;
+    font-size: 14px;
+  }
+
+  .ga-card-line {
+    margin: 0;
+    color: #475569;
+  }
+
+  .ga-card-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .ga-card-foot > strong {
+    color: #0f172a;
+    font-size: 15px;
+  }
+
+  .ga-card-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px 10px;
+  }
+
+  .ga-card-grid > span {
+    display: grid;
+    color: #64748b;
+  }
+
+  .ga-card-grid > span > strong {
+    color: #0f172a;
+    font-size: 13px;
+  }
+
+  .ga-card-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .ga-card-actions > .ga-card-action {
+    flex: 1;
+  }
+
+  .ga-card-action {
+    display: inline-flex;
+    min-height: 44px;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border: 1px solid var(--orbix-brand);
+    border-radius: 10px;
+    background: #fff;
+    padding: 0 14px;
+    color: var(--orbix-brand);
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .ga-card-more {
+    display: grid;
+    width: 44px;
+    min-height: 44px;
+    flex-shrink: 0;
+    place-items: center;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    background: #fff;
+    color: #475569;
+  }
+
+  .ga-badge {
+    flex-shrink: 0;
+    border-radius: 6px;
+    padding: 2px 8px;
+    font-size: 11px;
+    font-weight: 700;
+  }
+
+  .ga-badge-ok {
+    background: #d1fae5;
+    color: #065f46;
+  }
+
+  .ga-badge-bad {
+    background: #ffe4e6;
+    color: #9f1239;
+  }
+
+  .ga-badge-muted {
+    background: #e2e8f0;
+    color: #334155;
+  }
+
+  .ga-empty {
+    margin: 0;
+    padding: 32px 12px;
+    color: #64748b;
+    text-align: center;
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1023.98px) and (pointer: coarse) {
+  .ga-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .ga-empty {
+    grid-column: 1 / -1;
+  }
+}
+
+/* ───────── Tablas anchas como fichas: cada fila muestra todos sus datos ─────────
+   Solo en pantalla: al imprimir se conserva la tabla.
+   El :not(#_) gana a las reglas de tabla de globals.css, que usan el mismo truco. */
+@media screen and (max-width: 767.98px), screen and (max-width: 1023.98px) and (pointer: coarse) {
+  .ga-root table.ga-stack:not(#_),
+  .ga-root table.ga-stack:not(#_) tbody {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .ga-root table.ga-stack:not(#_) thead {
+    display: none;
+  }
+
+  .ga-root table.ga-stack:not(#_) tbody:empty::after {
+    display: block;
+    padding: 16px;
+    color: #64748b;
+    content: "Sin registros";
+    text-align: center;
+  }
+
+  .ga-root table.ga-stack:not(#_) tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 10px;
+    margin: 8px;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    background: #fff;
+    padding: 12px;
+  }
+
+  .ga-root table.ga-stack:not(#_) td {
+    display: block;
+    width: auto;
+    height: auto;
+    min-width: 0;
+    border: 0;
+    background: transparent;
+    padding: 0;
+    color: #0f172a;
+    font-size: 13px;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .ga-root table.ga-stack:not(#_) td::before {
+    display: block;
+    color: #64748b;
+    content: var(--ga-label);
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  /* Filas de aviso y botones: a todo el ancho de la ficha. */
+  .ga-root table.ga-stack:not(#_) td:is([colspan], :has(button)) {
+    grid-column: 1 / -1;
+  }
+
+  .ga-root table.ga-stack:not(#_) td[colspan] {
+    --ga-label: none;
+    text-align: center;
+  }
+
+  .ga-root table.ga-stack:not(#_) td:nth-child(1) { --ga-label: var(--ga-l1); }
+  .ga-root table.ga-stack:not(#_) td:nth-child(2) { --ga-label: var(--ga-l2); }
+  .ga-root table.ga-stack:not(#_) td:nth-child(3) { --ga-label: var(--ga-l3); }
+  .ga-root table.ga-stack:not(#_) td:nth-child(4) { --ga-label: var(--ga-l4); }
+  .ga-root table.ga-stack:not(#_) td:nth-child(5) { --ga-label: var(--ga-l5); }
+  .ga-root table.ga-stack:not(#_) td:nth-child(6) { --ga-label: var(--ga-l6); }
+  .ga-root table.ga-stack:not(#_) td:nth-child(7) { --ga-label: var(--ga-l7); }
+  .ga-root table.ga-stack:not(#_) td:nth-child(8) { --ga-label: var(--ga-l8); }
+  .ga-root table.ga-stack:not(#_) td:nth-child(9) { --ga-label: var(--ga-l9); }
+  .ga-root table.ga-stack:not(#_) td:nth-child(10) { --ga-label: var(--ga-l10); }
+  .ga-root table.ga-stack:not(#_) td:nth-child(11) { --ga-label: var(--ga-l11); }
+  .ga-root table.ga-stack:not(#_) td:nth-child(12) { --ga-label: var(--ga-l12); }
+  .ga-root table.ga-stack:not(#_) td:nth-child(13) { --ga-label: var(--ga-l13); }
+  .ga-root table.ga-stack:not(#_) td:nth-child(14) { --ga-label: var(--ga-l14); }
+}
+
+@media screen and (min-width: 768px) and (max-width: 1023.98px) and (pointer: coarse) {
+  .ga-root table.ga-stack:not(#_) tr {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+/* ───────── Pasada 2: botones angostos, textos justos y cabeceras ───────── */
+@media screen and (max-width: 1023.98px) and (pointer: coarse) {
+  /* Cerrar, actualizar, opciones y paginación medían 28-32px de ancho. */
+  .ga-root button {
+    min-width: 44px;
+  }
+
+  /* «Más filtros» y «Mostrar panel»: zona de toque cómoda. */
+  .ga-root summary {
+    padding: 12px 0;
+    font-size: 13px;
+  }
+
+  .ga-root label:has(> [role="switch"]) {
+    min-height: 44px;
+  }
+
+  /* Vista previa de impresión: el pie con los botones siempre a la vista, también acostado. */
+  .ga-root section[role="dialog"]:has(> iframe) {
+    height: min(92dvh, calc(100dvh - 32px));
+  }
+}
+
+@media screen and (max-width: 767.98px) and (pointer: coarse) {
+  /* Detalle del comprobante: el título y los cuatro botones no caben en una fila de 320px. */
+  .ga-root .ga-modal-head {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .ga-root .ga-modal-head > div:last-child {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .ga-root .ga-modal-head > div:last-child > button:first-child {
+    margin-right: auto;
+  }
+
+  /* Indicadores en dos columnas: los montos largos no se salen de la tarjeta. */
+  .ga-root .ga-kpis > div {
+    min-width: 0;
+    padding: 10px 6px;
+    overflow-wrap: anywhere;
+  }
+}

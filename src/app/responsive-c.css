@@ -1,0 +1,1586 @@
+/*
+ * Vista móvil y tablet — grupo c.
+ * REGLA: todo va dentro de @media (max-width: 1023.98px) and (pointer: coarse) (o sus variantes móvil/tablet de responsive.css) o de @media print. Nada suelto.
+ */
+
+/* ═════════ Tarjetas, campos y piezas comunes (táctil: móvil y tablet) ═════════ */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  .gc-cards {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 10px;
+  }
+
+  .gc-card {
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    background: #fff;
+    padding: 12px;
+    box-shadow: 0 1px 2px rgb(15 23 42 / 6%);
+  }
+
+  .gc-card-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .gc-card-head > div {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .gc-card-head strong {
+    font-size: 14px;
+    line-height: 1.3;
+    color: #0f172a;
+  }
+
+  .gc-card-head span {
+    font-size: 12px;
+    color: #64748b;
+  }
+
+  .gc-card-remove {
+    display: grid;
+    min-width: 44px;
+    place-items: center;
+    border: 0;
+    border-radius: 10px;
+    background: #fee2e2;
+    color: #b91c1c;
+  }
+
+  .gc-card-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-top: 10px;
+  }
+
+  .gc-field {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    color: #64748b;
+  }
+
+  .gc-field input {
+    width: 100%;
+    min-width: 0;
+    height: 44px;
+    border: 1px solid #cbd5e1;
+    border-radius: 10px;
+    padding: 0 10px;
+    text-align: right;
+    color: #0f172a;
+  }
+
+  .gc-field > strong {
+    display: flex;
+    height: 44px;
+    align-items: center;
+    justify-content: flex-end;
+    font-size: 15px;
+    color: #0f172a;
+  }
+
+  .gc-card-total {
+    color: #16a34a !important;
+  }
+
+  .gc-stepper {
+    display: flex;
+    align-items: stretch;
+    gap: 4px;
+  }
+
+  .gc-stepper button {
+    display: grid;
+    width: 44px;
+    flex: none;
+    place-items: center;
+    border: 1px solid #cbd5e1;
+    border-radius: 10px;
+    background: #f1f5f9;
+    color: #0f172a;
+  }
+
+  .gc-stepper input {
+    text-align: center;
+    font-weight: 700;
+  }
+
+  .gc-lot-btn {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    margin-top: 10px;
+    border: 1px solid #93c5fd;
+    border-radius: 10px;
+    background: #eff6ff;
+    font-size: 13px;
+    color: #1d4ed8;
+  }
+
+  .gc-empty {
+    padding: 18px 12px;
+    text-align: center;
+    font-size: 13px;
+    color: #94a3b8;
+  }
+
+  .gc-badge {
+    border-radius: 999px;
+    background: #fef3c7;
+    padding: 3px 10px;
+    font-size: 10px;
+    font-weight: 700;
+    color: #92400e;
+  }
+
+  .gc-card-items {
+    margin-top: 8px;
+    font-size: 12px;
+    color: #475569;
+  }
+
+  .gc-card-sum {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 8px;
+    font-size: 13px;
+    color: #475569;
+  }
+
+  .gc-card-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 10px;
+  }
+
+  .gc-card-actions button {
+    flex: 1;
+    border: 1px solid #cbd5e1;
+    border-radius: 10px;
+    background: #fff;
+    font-size: 13px;
+    font-weight: 600;
+    color: #334155;
+  }
+
+  .gc-card-actions .gc-danger {
+    border-color: #fca5a5;
+    color: #b91c1c;
+  }
+
+  .gc-sec,
+  .gc-sec-static,
+  .gc-products-head {
+    flex: none;
+  }
+}
+
+/* ═════════ Registro de compra — táctil (móvil y tablet) ═════════ */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  .gc-reg {
+    height: calc(100dvh - 52px - var(--orbix-bottom-nav, 0px));
+    min-height: 0;
+  }
+
+  main:has(.gc-reg) {
+    padding-bottom: 0;
+  }
+
+  .gc-reg-bar {
+    justify-content: flex-start;
+    gap: 10px;
+    padding: 8px 12px;
+  }
+
+  .gc-reg-bar select,
+  .gc-reg-bar input {
+    height: 40px;
+  }
+
+  .gc-reg-form {
+    padding: 10px 12px;
+  }
+
+  .gc-reg-form > div {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 12px;
+  }
+
+  .gc-reg-form label,
+  .gc-reg-form div > div {
+    display: flex;
+    min-width: 0 !important;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    white-space: normal;
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .gc-reg-form div > div {
+    flex-direction: row;
+    align-items: center;
+  }
+
+  .gc-reg-form input:not([type="checkbox"]) {
+    width: 100% !important;
+    height: 44px;
+    border: 1px solid #cbd5e1;
+    border-radius: 10px;
+    padding: 0 10px;
+  }
+
+  .gc-reg-barcode {
+    padding: 8px 12px;
+  }
+
+  .gc-reg-barcode input {
+    width: 100%;
+    height: 44px;
+    flex: 1;
+  }
+
+  .gc-reg-barcode > div {
+    display: none;
+  }
+
+  .gc-products-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    border-bottom: 1px solid #e2e8f0;
+    padding: 8px 12px;
+  }
+
+  .gc-sec-title {
+    font-size: 14px;
+    font-weight: 700;
+    color: #0f172a;
+  }
+
+  .gc-add-products {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    border: 0;
+    border-radius: 10px;
+    background: var(--orbix-brand);
+    padding: 0 16px;
+    font-size: 14px;
+    font-weight: 700;
+    color: #fff;
+  }
+
+  .gc-lines {
+    min-height: 220px;
+  }
+
+  .gc-totals-form {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  .gc-totals-form input {
+    height: 44px !important;
+    width: 110px !important;
+  }
+
+  /* El panel lateral pasa a hoja/drawer. */
+  .gc-panel-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 44;
+    background: rgb(2 6 23 / 45%);
+  }
+
+  .gc-panel {
+    position: fixed !important;
+    top: 52px;
+    right: 0;
+    bottom: var(--orbix-bottom-nav, 0px);
+    z-index: 45;
+    width: min(560px, 92vw) !important;
+    min-width: 0 !important;
+    border-left: 0 !important;
+    box-shadow: -8px 0 28px rgb(2 6 23 / 28%);
+  }
+
+  .gc-panel-head {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    background: #fff;
+    padding: 8px 12px;
+    font-size: 14px;
+    border-bottom: 1px solid #e2e8f0;
+  }
+
+  .gc-panel-head button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: 0;
+    border-radius: 10px;
+    background: var(--orbix-brand);
+    padding: 0 16px;
+    font-weight: 700;
+    color: #fff;
+  }
+
+  .gc-added {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: #15803d;
+  }
+
+  .gc-panel select,
+  .gc-panel input {
+    height: 44px !important;
+  }
+
+  .gc-panel .gc-panel-table th,
+  .gc-panel .gc-panel-table td {
+    padding: 10px 8px;
+  }
+
+  .gc-add-cell {
+    width: 56px;
+    text-align: center;
+  }
+
+  .gc-add-btn {
+    display: inline-grid;
+    width: 44px;
+    place-items: center;
+    border: 0;
+    border-radius: 10px;
+    background: var(--orbix-brand);
+    color: #fff;
+  }
+
+  /* Lotes: tarjetas apiladas dentro de la hoja. */
+  .gc-lot-table thead {
+    display: none;
+  }
+
+  .gc-lot-table,
+  .gc-lot-table tbody,
+  .gc-lot-table tr,
+  .gc-lot-table td {
+    display: block;
+    width: 100%;
+  }
+
+  .gc-lot-table tr {
+    margin-bottom: 10px;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 6px 4px;
+  }
+
+  .gc-lot-table td {
+    padding: 4px 8px !important;
+    text-align: left !important;
+  }
+
+  .gc-lot-table td::before {
+    display: block;
+    margin-bottom: 2px;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    color: #64748b;
+  }
+
+  .gc-lot-table td:nth-child(1)::before { content: "N° de lote"; }
+  .gc-lot-table td:nth-child(2)::before { content: "Fecha de vencimiento"; }
+  .gc-lot-table td:nth-child(3)::before { content: "Unidades"; }
+
+  .gc-lot-table td input {
+    width: 100% !important;
+    height: 44px !important;
+  }
+
+  .gc-lot-table td:nth-child(4) button {
+    width: 100%;
+    justify-content: center;
+    height: 44px;
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1023.98px) and (pointer: coarse) {
+  .gc-lines-table {
+    min-width: 840px;
+  }
+
+  .gc-lines {
+    min-height: 300px;
+  }
+
+  .gc-reg-form > div {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 767.98px) and (pointer: coarse) {
+  .gc-reg {
+    flex-direction: column;
+  }
+
+  .gc-reg-main {
+    padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .gc-reg-bar > button[role="switch"] {
+    display: none;
+  }
+
+  .gc-panel {
+    left: 0;
+    width: 100% !important;
+  }
+
+  .gc-panel-backdrop {
+    display: none;
+  }
+
+  .gc-sec {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    border: 0;
+    border-bottom: 1px solid #e2e8f0;
+    background: #f1f5f9;
+    padding: 0 14px;
+    text-align: left;
+    font-size: 14px;
+    font-weight: 700;
+    color: #0f172a;
+  }
+
+  .gc-sec > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .gc-rot {
+    transform: rotate(180deg);
+  }
+
+  .gc-sec-static {
+    background: #f1f5f9;
+    padding: 12px 14px;
+    font-size: 14px;
+    font-weight: 700;
+    color: #0f172a;
+  }
+
+  .gc-reg-form > div {
+    grid-template-columns: 1fr;
+  }
+
+  .gc-lines-table {
+    display: none;
+  }
+
+  .gc-lines {
+    min-height: 0;
+    flex: none;
+    overflow: visible;
+  }
+
+  .gc-totals {
+    display: none;
+  }
+
+  .gc-totals-sum > div:last-child {
+    display: none;
+  }
+
+  .gc-actions {
+    gap: 8px;
+  }
+
+  .gc-actions > div {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .gc-actions button {
+    flex: 1;
+  }
+
+  .gc-save-inline {
+    display: none !important;
+  }
+
+  .gc-savebar {
+    position: fixed;
+    right: 0;
+    bottom: var(--orbix-bottom-nav);
+    left: 0;
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    border-top: 1px solid #e2e8f0;
+    background: #fff;
+    padding: 8px 14px;
+    box-shadow: 0 -6px 18px rgb(2 6 23 / 12%);
+  }
+
+  .gc-savebar > div {
+    display: flex;
+    flex-direction: column;
+    font-size: 11px;
+    color: #64748b;
+  }
+
+  .gc-savebar strong {
+    font-size: 20px;
+    color: #0f172a;
+  }
+
+  .gc-savebar button {
+    display: inline-flex;
+    height: 48px;
+    align-items: center;
+    gap: 8px;
+    border: 0;
+    border-radius: 12px;
+    background: var(--orbix-brand);
+    padding: 0 28px;
+    font-size: 16px;
+    font-weight: 700;
+    color: #fff;
+  }
+
+  .gc-savebar button:disabled {
+    opacity: 0.6;
+  }
+}
+
+/* ═════════ Pedidos ═════════ */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  .gc-ped-search select,
+  .gc-ped-search input {
+    height: 44px;
+  }
+
+  .gc-ped-search input {
+    min-width: 0;
+  }
+
+  .gc-ped-head {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .gc-ped-head-main {
+    min-width: 0;
+    flex: 1;
+    flex-wrap: wrap;
+  }
+
+  .gc-ped-head-main label {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .gc-ped-head-main input {
+    width: 100% !important;
+    min-width: 0;
+    height: 44px;
+  }
+
+  .gc-ped-head > div:last-child button {
+    min-width: 44px;
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1023.98px) and (pointer: coarse) {
+  .gc-ped {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+  }
+
+  .gc-ped-top,
+  .gc-ped-bottom {
+    flex: none;
+    max-height: 75dvh;
+  }
+
+  .gc-ped-top > div:last-child {
+    max-height: 55dvh;
+  }
+
+  .gc-ped-bottom > div.overflow-auto {
+    max-height: 55dvh;
+  }
+
+  .gc-hist-wrap {
+    overflow-x: auto;
+  }
+}
+
+@media (max-width: 767.98px) and (pointer: coarse) {
+  .gc-ped-tabs {
+    display: flex;
+    flex: none;
+    gap: 6px;
+    border-radius: 12px;
+    background: #e2e8f0;
+    padding: 4px;
+  }
+
+  .gc-ped-tabs button {
+    flex: 1;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    font-size: 14px;
+    font-weight: 700;
+    color: #475569;
+  }
+
+  .gc-ped-tabs button[aria-selected="true"] {
+    background: var(--orbix-brand);
+    color: #fff;
+  }
+
+  .gc-ped {
+    height: auto !important;
+    min-height: 0 !important;
+    flex: 1;
+  }
+
+  .gc-ped .spreadsheet-grid {
+    display: none;
+  }
+
+  .gc-ped.gc-pane-productos .gc-ped-bottom,
+  .gc-ped.gc-pane-pedido .gc-ped-top {
+    display: none;
+  }
+
+  .gc-ped-top,
+  .gc-ped-bottom {
+    border-bottom: 0;
+  }
+
+  .gc-pcards {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .gc-pcard {
+    display: flex;
+    min-height: 56px;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    border: 0;
+    border-bottom: 1px solid #e2e8f0;
+    background: #fff;
+    padding: 8px 12px;
+    text-align: left;
+  }
+
+  .gc-pcard-info {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+  }
+
+  .gc-pcard-info strong {
+    font-size: 14px;
+    color: #0f172a;
+  }
+
+  .gc-pcard-info small {
+    font-size: 12px;
+    color: #64748b;
+  }
+
+  .gc-pcard-add {
+    display: grid;
+    min-width: 44px;
+    height: 36px;
+    flex: none;
+    place-items: center;
+    border-radius: 10px;
+    background: var(--orbix-brand);
+    padding: 0 8px;
+    font-weight: 700;
+    color: #fff;
+  }
+
+  .gc-hist-table {
+    display: none;
+  }
+
+  .gc-hist-cards {
+    padding: 8px;
+  }
+}
+
+/* ═════════ Proveedores ═════════ */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  .gc-sup-search {
+    flex-wrap: wrap;
+  }
+
+  .gc-sup-search select {
+    min-width: 0 !important;
+    flex: 1;
+  }
+
+  .gc-sup-search input {
+    flex-basis: 100%;
+    order: -1;
+  }
+
+  .gc-sup-table {
+    max-height: none !important;
+  }
+}
+
+@media (max-width: 767.98px) and (pointer: coarse) {
+  .gc-sup-table,
+  .gc-sup-actions {
+    display: none;
+  }
+
+  .gc-sup {
+    padding-bottom: 72px;
+  }
+
+  .gc-sup-cards {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .gc-sup-card {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    background: #fff;
+    padding: 12px;
+  }
+
+  .gc-sup-card.gc-selected {
+    border-color: var(--orbix-brand);
+    background: #f0fdf4;
+  }
+
+  .gc-sup-main {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 3px;
+    font-size: 13px;
+    color: #475569;
+  }
+
+  .gc-sup-main strong {
+    font-size: 15px;
+    color: #0f172a;
+  }
+
+  .gc-sup-main a {
+    display: inline-flex;
+    min-height: 32px;
+    align-items: center;
+    overflow-wrap: anywhere;
+    color: #1d4ed8;
+    text-decoration: underline;
+  }
+
+  .gc-sup-main em {
+    width: fit-content;
+    border-radius: 999px;
+    padding: 2px 10px;
+    font-size: 11px;
+    font-style: normal;
+    font-weight: 700;
+  }
+
+  .gc-on {
+    background: #dcfce7;
+    color: #166534;
+  }
+
+  .gc-off {
+    background: #fee2e2;
+    color: #991b1b;
+  }
+
+  .gc-sup-more {
+    display: grid;
+    width: 44px;
+    flex: none;
+    place-items: center;
+    border: 0;
+    border-radius: 10px;
+    background: #f1f5f9;
+    color: #334155;
+  }
+
+  .gc-menu-title {
+    padding: 6px 10px 10px;
+    font-size: 13px;
+    font-weight: 700;
+    color: #0f172a;
+  }
+
+  .gc-sup-menu > button {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    border: 0;
+    background: transparent;
+    text-align: left;
+    color: #0f172a;
+  }
+
+  .gc-sup-form > .grid {
+    grid-template-columns: 1fr !important;
+  }
+}
+
+/* ═════════ Informes de compras ═════════ */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  .gc-rep {
+    height: auto;
+    min-height: 0;
+  }
+
+  .gc-rep-box {
+    overflow: visible;
+  }
+
+  .gc-rep-filters > div:first-child {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+
+  .gc-rep-filters > div:first-child > button {
+    grid-column: 1 / -1;
+  }
+
+  .gc-rep-filters select,
+  .gc-rep-filters input {
+    height: 44px;
+    width: 100%;
+  }
+
+  .gc-rep-scroll {
+    max-height: 60dvh;
+    min-height: 220px;
+    overflow: auto;
+  }
+
+  /* Columna y texto a buscar en la misma fila, sin aplastar el texto. */
+  .gc-rep-filters > div:last-child select {
+    width: 42%;
+  }
+
+  .gc-rep-filters > div:last-child input {
+    width: auto;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .gc-rep-actions {
+    flex-wrap: wrap;
+  }
+
+  .gc-rep-actions > * {
+    flex: 1;
+    justify-content: center;
+  }
+}
+
+@media (max-width: 767.98px) and (pointer: coarse) {
+  .gc-rep-box {
+    display: flex;
+  }
+
+  .gc-rep-filters > div:first-child {
+    grid-template-columns: 1fr;
+  }
+
+  /* Resumen arriba, después filtros, tabla y botones. */
+  .gc-rep-totals {
+    order: 1;
+    border-top: 0;
+    border-bottom: 2px solid #1e293b;
+  }
+
+  .gc-rep-filters {
+    order: 2;
+  }
+
+  .gc-rep-scroll {
+    order: 3;
+  }
+
+  .gc-rep-actions {
+    order: 4;
+  }
+
+  .gc-rep-totals > div {
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .gc-rep-totals > div > div {
+    gap: 4px 12px;
+  }
+}
+
+/* ═════════ Sugerencias de reorden ═════════ */
+@media (max-width: 767.98px) and (pointer: coarse) {
+  .gc-sug-table > table {
+    display: none;
+  }
+
+  .gc-sug-nums {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    margin-top: 10px;
+  }
+
+  .gc-sug-nums > div {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    border-radius: 10px;
+    background: #f8fafc;
+    padding: 8px;
+    text-align: center;
+    font-size: 11px;
+    color: #64748b;
+  }
+
+  .gc-sug-nums strong {
+    font-size: 16px;
+    color: #0f172a;
+  }
+
+  .gc-sug-nums .gc-sug-key {
+    background: #ecfdf5;
+  }
+
+  .gc-sug-nums .gc-sug-key strong {
+    color: #047857;
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1023.98px) and (pointer: coarse) {
+  .gc-sug-table {
+    overflow-x: auto;
+  }
+}
+
+/* ═════════ Barras fijas: solo <main> se desplaza (táctil) ═════════ */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  /* Registro de compra: llena <main> exacto, sin un segundo scroll por el relleno. */
+  main:has(.gc-reg) {
+    display: flex;
+    flex-direction: column;
+    padding: 0;
+  }
+
+  main:has(.gc-reg) > div {
+    min-height: 0;
+    flex: 1;
+  }
+
+  main .gc-reg {
+    height: auto;
+    min-height: 0;
+    flex: 1;
+  }
+
+  /* Aviso de borrador: debajo de la barra superior, sin taparla. */
+  .gc-draft {
+    top: 52px;
+    z-index: 43;
+    flex-wrap: wrap;
+    padding: 10px 14px;
+  }
+
+  .gc-panel-filters {
+    flex-wrap: wrap;
+  }
+
+  .gc-panel-filters select {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .gc-panel-filters input {
+    order: 1;
+    flex: 1 1 100%;
+  }
+
+  .gc-panel-filters button {
+    width: 44px;
+    height: 44px;
+  }
+
+  /* El botón "+" queda a la vista aunque la tabla sea más ancha que el panel. */
+  .gc-panel-table th:empty {
+    right: 0;
+    z-index: 1;
+  }
+
+  .gc-panel .gc-panel-table td.gc-add-cell {
+    position: sticky;
+    right: 0;
+    background: #fff !important;
+    box-shadow: -6px 0 10px rgb(2 6 23 / 8%);
+  }
+
+  /* En ventanas bajas (teléfono acostado) el pie de lotes no se sale de la hoja. */
+  .gc-lot > div {
+    min-height: 0;
+  }
+
+  /* Pedidos: <main> desplaza la pantalla y el historial sin aplastarlo. */
+  main:has(.purchase-orders-screen) {
+    display: block;
+  }
+
+  .purchase-orders-history {
+    margin-bottom: 12px;
+  }
+
+  .gc-ped-sum {
+    flex-wrap: wrap;
+    gap: 4px 12px;
+  }
+}
+
+@media (max-width: 767.98px) and (pointer: coarse) {
+  /* Las cuatro pestañas del panel entran en 375px. */
+  .gc-panel [role="tab"] {
+    min-width: 0;
+    padding-right: 2px;
+    padding-left: 2px;
+  }
+
+  .gc-panel [role="tab"] svg {
+    display: none;
+  }
+
+  /* Buscadores legibles: el de resultados y el código de barras en su propia fila. */
+  .gc-ped-search > svg {
+    display: none;
+  }
+
+  .gc-ped-search > input[aria-label="Buscar"] {
+    flex: 1 1 110px;
+  }
+
+  .gc-ped-search > input[aria-label="Buscar en resultados"] {
+    flex: 1 1 100%;
+  }
+
+  .gc-ped-search > input[aria-label="Código de barras"] {
+    width: auto;
+    flex: 1 1 60%;
+  }
+
+  /* Proveedor en su fila y botones del pie sin salirse a la derecha. */
+  .gc-ped-head {
+    align-items: flex-start;
+  }
+
+  .gc-ped-head-main label {
+    flex: 1 1 100%;
+  }
+
+  .gc-ped-bottom > div:last-child {
+    gap: 8px;
+    padding-right: 8px;
+    padding-left: 8px;
+  }
+
+  .gc-ped-bottom > div:last-child > div {
+    min-width: 0;
+    flex: 1;
+    gap: 8px;
+  }
+
+  .gc-ped-bottom > div:last-child button {
+    justify-content: center;
+    padding: 0 10px;
+    white-space: nowrap;
+  }
+
+  .gc-ped-bottom > div:last-child > div > button {
+    min-width: 0;
+    flex: 1;
+  }
+
+  /* Alto = <main> menos pestañas, selector de sucursal y cabecera del historial. */
+  .gc-ped {
+    height: max(440px, calc(100dvh - 52px - var(--orbix-bottom-nav, 0px) - 172px)) !important;
+    flex: none;
+  }
+}
+
+/* ═════════ Filtros y campos a todo el ancho (táctil) ═════════ */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  /* «Ver datos de»: el selector llena la caja. */
+  main:has(.gc-ped) > div > label > select,
+  .gc-rep > label > select {
+    min-width: 0;
+    flex: 1;
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1023.98px) and (pointer: coarse) {
+  /* Un filtro impar no deja media fila vacía. */
+  .gc-rep-filters > div:first-child > label:last-of-type:nth-of-type(odd) {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 767.98px) and (pointer: coarse) {
+  /* Moneda y tipo de cambio reparten la barra del registro. */
+  .gc-reg-bar > label {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .gc-reg-bar > label :is(select, input) {
+    width: 100%;
+    min-width: 0;
+    flex: 1;
+  }
+
+  /* Código de control, descuento y gift card, uno bajo otro y a todo el ancho. */
+  .gc-totals-form {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .gc-totals-form > div {
+    align-items: stretch;
+  }
+
+  .gc-totals-form input {
+    width: 100% !important;
+  }
+
+  .gc-totals-form > div input {
+    min-width: 0;
+    flex: 1;
+  }
+
+  /* Proveedor del pedido a todo el ancho; guardar y opciones suben junto al título. */
+  .gc-ped-head {
+    position: relative;
+  }
+
+  .gc-ped-head-main {
+    flex: 1 1 100%;
+  }
+
+  .gc-ped-head > div:last-child {
+    position: absolute;
+    top: 2px;
+    right: 8px;
+  }
+
+  .gc-ped-bottom > div > label:only-child {
+    width: 100%;
+  }
+
+  .gc-ped-bottom > div > label:only-child input {
+    min-width: 0;
+    height: 44px;
+    flex: 1;
+  }
+}
+
+@media (max-width: 767.98px) and (pointer: coarse) {
+  /* Pestañas de reportes abiertas: una por fila y completas, no cortadas. */
+  .gc-rep-box > nav {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+
+  .gc-rep-box > nav > div:first-child,
+  .gc-rep-box > nav > div:first-child > button {
+    flex: 1;
+  }
+
+  .gc-rep-box > nav > div:nth-child(2) {
+    order: 1;
+    flex: 1 1 100%;
+    flex-direction: column;
+    overflow: visible;
+  }
+
+  .gc-rep-box > nav > div:nth-child(2) > span {
+    height: auto;
+    justify-content: space-between;
+  }
+
+  .gc-rep-box > nav > div:nth-child(2) > span > button:first-child {
+    max-width: none;
+    flex: 1;
+    overflow: visible;
+  }
+}
+
+/* ═════════ 13-dic: cabecera de Compra y tablas completas ═════════ */
+@media (max-width: 767.98px) and (pointer: coarse) {
+  /* Cabecera del registro: Moneda y T.C. a media fila cada uno; el menú «⋯» a la derecha,
+     así su lista abre hacia dentro de la pantalla y no queda cortada. */
+  .gc-reg-bar {
+    flex-wrap: nowrap;
+    align-items: flex-end;
+    gap: 10px;
+  }
+
+  .gc-reg-bar > label {
+    flex: 1 1 0;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    font-size: 11px;
+    font-weight: 700;
+  }
+
+  .gc-reg-bar > label :is(select, input) {
+    flex: none;
+    height: 44px;
+  }
+
+  .gc-reg-bar > div.relative {
+    order: 3;
+    flex: none;
+  }
+
+  .gc-reg-bar > div.relative > button {
+    width: 44px;
+    height: 44px;
+    border: 1px solid rgb(255 255 255 / 40%);
+    border-radius: 8px;
+  }
+
+  .gc-reg-bar > div.relative > div {
+    margin-top: 4px;
+  }
+
+  .gc-reg-bar > div.relative > div a {
+    display: flex;
+    min-height: 44px;
+    align-items: center;
+  }
+
+  /* La flecha repetía lo que ya hace «Proveedor y factura». */
+  .gc-reg-bar > button[aria-label="Colapsar"] {
+    display: none;
+  }
+
+  /* Sin selector de columna, «Actualizar» va al lado del buscador. */
+  .gc-panel-filters input[placeholder="Buscar"] {
+    order: 0;
+    flex: 1 1 0;
+  }
+
+  .gc-panel-filters input[placeholder="Buscar"] + input {
+    order: 2;
+  }
+
+  .gc-panel-filters button {
+    order: 1;
+  }
+
+  /* Panel «Agregar a la compra»: cada fila es una tarjeta, sin columnas cortadas. */
+  .gc-panel .gc-panel-table thead {
+    display: none;
+  }
+
+  .gc-panel .gc-panel-table :is(tbody, tr, td) {
+    display: block;
+    width: 100%;
+  }
+
+  .gc-panel .gc-panel-table tr {
+    border-bottom: 1px solid #e2e8f0;
+    padding: 8px 12px;
+  }
+
+  .gc-panel .gc-panel-table tr.font-semibold {
+    box-shadow: inset 4px 0 0 var(--orbix-brand);
+  }
+
+  .gc-panel .gc-panel-table td {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    border: 0 !important;
+    padding: 2px 0;
+    background: transparent !important;
+    text-align: right;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .gc-panel .gc-panel-table td.gc-add-cell {
+    position: static;
+    padding-top: 6px;
+    box-shadow: none;
+  }
+
+  .gc-panel .gc-add-btn {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+
+  .gc-panel .gc-add-btn::after {
+    content: "Agregar";
+    font-weight: 700;
+  }
+}
+
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  .gc-panel .gc-panel-table td[data-label]::before,
+  .gc-rep .gc-rep-scroll td[data-label]::before {
+    content: attr(data-label);
+  }
+
+  .gc-panel .gc-panel-table td[data-label]::before {
+    flex: none;
+    color: #64748b;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+  }
+
+  /* Informes de compras: todas las columnas como fichas; nada queda fuera de la pantalla. */
+  .gc-rep .gc-rep-scroll thead {
+    display: none;
+  }
+
+  .gc-rep .gc-rep-scroll :is(table, tbody) {
+    display: block;
+    width: 100%;
+  }
+
+  .gc-rep .gc-rep-scroll tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 12px;
+    margin: 8px;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    background: #fff;
+    padding: 10px 12px;
+  }
+
+  .gc-rep .gc-rep-scroll td {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    border: 0 !important;
+    padding: 0;
+    background: transparent !important;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    color: #0f172a;
+    font-size: 13px;
+  }
+
+  .gc-rep .gc-rep-scroll td[data-label]::before {
+    color: #64748b;
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1023.98px) and (pointer: coarse) {
+  .gc-rep .gc-rep-scroll tbody tr {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  /* En la tablet la tabla del panel parte el texto en vez de cortarse. */
+  .gc-panel .gc-panel-table td {
+    overflow-wrap: anywhere;
+  }
+}
+
+/* Líneas de compra, líneas de pedido e historial: fichas también en tablet (sus tablas no caben). */
+@media (min-width: 768px) and (max-width: 1023.98px) and (pointer: coarse) {
+  .gc-lines-table,
+  .gc-ped-bottom .spreadsheet-grid,
+  .gc-hist-table {
+    display: none;
+  }
+
+  .gc-lines .gc-card-grid,
+  .gc-ped-bottom .gc-card-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .gc-ped-top .spreadsheet-grid :is(th, td) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+/* Sin selector de columna en el celular, las opciones de Proveedores van junto al buscador. */
+@media (max-width: 767.98px) and (pointer: coarse) {
+  .gc-sup-search {
+    flex-wrap: nowrap;
+  }
+
+  .gc-sup-search input {
+    order: 0;
+    flex: 1 1 0;
+  }
+}
+
+/* Casillas sueltas del registro y de informes: área cómoda para el dedo. */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  .gc-reg-form input[type="checkbox"] {
+    width: 24px;
+    height: 24px;
+    flex: none;
+  }
+
+  .gc-rep-actions > label {
+    min-height: 44px;
+    gap: 8px;
+  }
+
+  .gc-rep-actions > label input {
+    width: 22px;
+    height: 22px;
+  }
+}
+
+/* Con la lista corta, el «buscador fijo» marcaba la pantalla entera y sus ventanas quedaban
+   debajo de la barra inferior (sin poder tocar Cancelar ni Guardar). */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  main :is(.gc-sup, .gc-rep, .gc-ped, .gc-reg).orbix-sticky-search {
+    position: static;
+    z-index: auto;
+    box-shadow: none;
+  }
+}
+
+/* Pestañas de informes: la «×» y «abrir todas» medían 13–32 px de ancho. */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  .gc-rep-box > nav span > button:last-child {
+    display: inline-flex;
+    min-width: 40px;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .gc-rep-box > nav > button:last-child {
+    min-width: 44px;
+  }
+}
+
+@media (max-width: 767.98px) and (pointer: coarse) {
+  /* Teléfono y correo del proveedor: fáciles de tocar. */
+  .gc-sup-main a {
+    min-height: 40px;
+  }
+}
+
+/* Pedidos: el menú «…» del buscador medía 28 px de ancho. */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  .gc-ped-search > .relative > button {
+    display: inline-flex;
+    min-width: 44px;
+    align-items: center;
+    justify-content: center;
+  }
+}
+
+/* Pantallas angostas (320–374 px): la cantidad ocupa toda la fila y el número se lee. */
+@media (max-width: 374.98px) and (pointer: coarse) {
+  :is(.gc-lines, .gc-ped-bottom) .gc-card-grid > .gc-field:first-child {
+    grid-column: 1 / -1;
+  }
+}
+
+/* «…» del registro (tablet) y «×» de la ventana de lotes: 22–28 px de ancho. */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  .gc-reg-bar > .relative > button,
+  .gc-lot > header > button {
+    display: inline-flex;
+    min-width: 44px;
+    align-items: center;
+    justify-content: center;
+  }
+}
+
+/* Tablet: la nota flotante «Duda» tapaba el último «+» del panel; la lista sube por encima de ella. */
+@media (min-width: 768px) and (max-width: 1023.98px) and (pointer: coarse) {
+  .gc-panel > .overflow-auto {
+    padding-bottom: 72px;
+  }
+}
+
+/* «×» de nuevo/editar proveedor: medía 32 px de ancho. */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  .gc-sup .orbix-modal > header > button {
+    min-width: 44px;
+  }
+}
+
+/* Tablet: con las «×» más anchas, las tres pestañas de informes bajan de fila en vez de esconderse. */
+@media (min-width: 768px) and (max-width: 1023.98px) and (pointer: coarse) {
+  .gc-rep-box > nav > div:nth-child(2) {
+    flex-wrap: wrap;
+    overflow: visible;
+  }
+}

@@ -6,66 +6,41 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
-export async function GET(request: Request) {
+export async function GET() {
   const access = await requirePermission("siat", "VER");
   if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
 
-  const params = new URL(request.url).searchParams;
-  const search = params.get("buscar")?.trim() ?? "";
-  if (search.length > 100) return NextResponse.json({ error: "La búsqueda no puede superar 100 caracteres." }, { status: 400 });
-  const filter = params.get("estado");
-  if (filter && filter !== "TODOS" && filter !== "HOMOLOGADOS" && filter !== "SIN_HOMOLOGAR") {
-    return NextResponse.json({ error: "El filtro de homologación no es válido." }, { status: 400 });
-  }
-
-  const products = await prisma.producto.findMany({
-    where: {
-      estado: "ACTIVO",
-      ...(search
-        ? {
-            OR: [
-              { nombre: { contains: search, mode: "insensitive" } },
-              { nombreGenerico: { contains: search, mode: "insensitive" } },
-              { codigo: { contains: search, mode: "insensitive" } },
-              { codigoBarras: { contains: search, mode: "insensitive" } },
-            ],
-          }
-        : {}),
-      ...(filter === "HOMOLOGADOS"
-        ? { codigoProductoSin: { not: null } }
-        : filter === "SIN_HOMOLOGAR"
-          ? { codigoProductoSin: null }
-          : {}),
-    },
-    orderBy: [{ nombreGenerico: "asc" }, { nombre: "asc" }],
-    take: 500,
-    select: {
-      id: true,
-      codigo: true,
-      codigoBarras: true,
-      nombre: true,
-      nombreGenerico: true,
-      presentacion: true,
-      codigoProductoSin: true,
-      codigoActividadSin: true,
-      homologacion: {
-        select: { id: true, codigoProductoSin: true, codigoActividad: true, updatedAt: true },
+  const [products, catalog] = await Promise.all([
+    prisma.producto.findMany({
+      where: { estado: "ACTIVO" },
+      orderBy: [{ nombreGenerico: "asc" }, { nombre: "asc" }],
+      select: {
+        id: true,
+        codigo: true,
+        nombre: true,
+        nombreGenerico: true,
+        codigoProductoSin: true,
+        homologacion: { select: { codigoProductoSin: true } },
       },
-    },
-  });
+    }),
+    prisma.siatProductoServicio.findMany({
+      orderBy: { descripcion: "asc" },
+      select: { codigoProducto: true, descripcion: true },
+    }),
+  ]);
 
-  const homologated = products.filter((product) => product.codigoProductoSin !== null || product.homologacion !== null).length;
+  const mapped = products.map((product) => ({
+    id: product.id,
+    codigo: product.codigo,
+    nombre: product.nombre,
+    nombreGenerico: product.nombreGenerico,
+    effectiveCode: product.homologacion?.codigoProductoSin ?? product.codigoProductoSin,
+  }));
+  const homologated = mapped.filter((product) => product.effectiveCode !== null).length;
   return NextResponse.json({
-    products: products.map((product) => ({
-      ...product,
-      effectiveCode: product.homologacion?.codigoProductoSin ?? product.codigoProductoSin,
-      effectiveActivity: product.homologacion?.codigoActividad ?? product.codigoActividadSin,
-    })),
-    summary: {
-      total: products.length,
-      homologated,
-      pending: products.length - homologated,
-    },
+    products: mapped,
+    catalog,
+    summary: { total: mapped.length, homologated, pending: mapped.length - homologated },
   });
 }
 
@@ -99,13 +74,9 @@ export async function POST(request: Request) {
   if (body.action === "ASIGNAR" && (
     typeof body.codigoProductoSin !== "number" ||
     !Number.isSafeInteger(body.codigoProductoSin) ||
-    body.codigoProductoSin < 1 ||
-    body.codigoProductoSin > 2_147_483_647 ||
-    typeof body.codigoActividad !== "string" ||
-    body.codigoActividad.trim().length < 1 ||
-    body.codigoActividad.trim().length > 60
+    body.codigoProductoSin < 1
   )) {
-    return NextResponse.json({ error: "El código de producto debe ser entero válido y el código de actividad no puede superar 60 caracteres." }, { status: 400 });
+    return NextResponse.json({ error: "Selecciona un código SIAT antes de guardar" }, { status: 400 });
   }
 
   try {
@@ -141,7 +112,11 @@ export async function POST(request: Request) {
       }
 
       const codigoProductoSin = body.codigoProductoSin as number;
-      const codigoActividad = (body.codigoActividad as string).trim();
+      const entry = await transaction.siatProductoServicio.findFirst({ where: { codigoProducto: codigoProductoSin } });
+      if (!entry) {
+        throw new HomologationError(`El código ${codigoProductoSin} no existe en el catálogo SIN.`, 422);
+      }
+      const codigoActividad = entry.codigoActividad;
       await transaction.producto.updateMany({
         where: { id: { in: productIds } },
         data: { codigoProductoSin, codigoActividadSin: codigoActividad },

@@ -1,0 +1,1210 @@
+/*
+ * Vista móvil y tablet de ORBIX.
+ *
+ * REGLA: la computadora (>= 1024px) y el .exe no cambian. Por eso TODO va dentro de
+ * una condición "ancho < 1024px Y pantalla táctil" (o de impresión). No escribir
+ * reglas sueltas en este archivo. Las condiciones son las de src/lib/use-touch-layout.ts.
+ */
+
+/* ───────── Móvil y tablet ───────── */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  .orbix-menu-button {
+    display: grid;
+    width: 44px;
+    height: 44px;
+    flex-shrink: 0;
+    place-items: center;
+    margin-left: -10px;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+  }
+
+  .orbix-app-header > div:first-child {
+    min-width: 0;
+    flex: 1;
+  }
+
+  /* En el navegador los botones de ventana están desactivados: se ocultan. En el .exe no. */
+  .orbix-window-controls:has(button:disabled) {
+    display: none;
+  }
+
+  body:has(.orbix-mobile-scrim) {
+    overflow: hidden;
+  }
+
+  /* 16px evita el zoom automático de iOS al escribir; 44px para tocar con el dedo. */
+  main :is(input:not([type="checkbox"], [type="radio"]), select, textarea) {
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  main button {
+    min-height: 44px;
+  }
+}
+
+/* ───────── Solo móvil ───────── */
+@media (max-width: 767.98px) and (pointer: coarse) {
+  :root {
+    --orbix-bottom-nav: calc(60px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .orbix-bottom-nav {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 25;
+    display: flex;
+    height: var(--orbix-bottom-nav);
+    border-top: 1px solid #e2e8f0;
+    background: #fff;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .orbix-bottom-nav :is(a, button) {
+    display: flex;
+    min-width: 0;
+    flex: 1;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    border: 0;
+    background: transparent;
+    color: #475569;
+    font-size: 11px;
+    font-weight: 600;
+  }
+
+  .orbix-bottom-nav [aria-current="page"] {
+    color: var(--orbix-brand);
+  }
+
+  main {
+    padding-bottom: calc(1.75rem + var(--orbix-bottom-nav));
+  }
+
+  /* globals.css fija este relleno con más especificidad. */
+  main:has(.dashboard-home) {
+    padding-bottom: calc(28px + var(--orbix-bottom-nav));
+  }
+
+  /* Pantallas de altura fija: descontar la barra inferior. */
+  main:has(.products-screen),
+  main:has(.purchase-orders-screen) {
+    height: calc(100dvh - 52px - var(--orbix-bottom-nav));
+    padding-bottom: 0;
+  }
+
+  .orbix-config-page {
+    height: calc(100dvh - 52px - var(--orbix-bottom-nav));
+  }
+
+  /* Ventanas emergentes como hoja inferior. */
+  .orbix-modal-overlay {
+    place-items: end stretch;
+    padding: 0;
+  }
+
+  .orbix-modal-overlay .orbix-modal {
+    width: 100%;
+    max-width: none;
+    max-height: 92dvh;
+    border-radius: 18px 18px 0 0;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .orbix-modal-overlay .orbix-modal-scroll {
+    overflow-y: auto;
+  }
+
+  /* El relleno de ModalDialog (p-5) se conserva abajo. */
+  .orbix-modal-overlay section.orbix-modal.orbix-modal-scroll {
+    padding-bottom: calc(1.25rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  .orbix-modal-actions > button {
+    flex: 1;
+    min-height: 44px;
+  }
+
+  /* Menú de acciones de fila como hoja inferior (la posición viene en línea). */
+  .orbix-row-menu-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 79;
+    background: rgb(2 6 23 / 45%);
+  }
+
+  .orbix-row-menu {
+    top: auto !important;
+    right: 0;
+    bottom: 0;
+    left: 0 !important;
+    width: 100%;
+    max-width: none;
+    border-radius: 18px 18px 0 0;
+    padding: 10px 10px calc(10px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .orbix-row-menu > button {
+    min-height: 50px;
+    gap: 12px;
+    font-size: 14px;
+  }
+
+  .orbix-fab {
+    position: fixed;
+    right: 14px;
+    bottom: calc(var(--orbix-bottom-nav) + 14px);
+    z-index: 20;
+    display: inline-flex;
+    height: 52px;
+    align-items: center;
+    gap: 8px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--orbix-brand);
+    padding: 0 20px;
+    color: #fff;
+    font-size: 13px;
+    font-weight: 700;
+    box-shadow: 0 8px 24px rgb(2 6 23 / 28%);
+  }
+
+  /* ── Clientes ── */
+  .customers-screen {
+    height: calc(100dvh - 52px - var(--orbix-bottom-nav));
+  }
+
+  .customers-screen label:has(+ .customers-search) {
+    font-size: 12px;
+  }
+
+  .customers-search {
+    flex-wrap: wrap;
+  }
+
+  .customers-search .customers-search-input {
+    order: -1;
+    flex-basis: 100%;
+  }
+
+  .customers-search > select {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .customers-search > div > button {
+    width: 44px;
+    height: 44px;
+  }
+
+  /* Las columnas solo existen en la tabla. */
+  .customers-columns-menu {
+    display: none;
+  }
+
+  .customer-cards {
+    display: grid;
+    min-height: 0;
+    flex: 1;
+    align-content: start;
+    gap: 8px;
+    overflow-y: auto;
+    background: #f8fafc;
+    padding: 10px 10px 84px;
+  }
+
+  .customer-card {
+    display: flex;
+    min-width: 0;
+    border: 1px solid #e2e8f0;
+    border-radius: 14px;
+    background: #fff;
+  }
+
+  .customer-card-main {
+    display: flex;
+    min-width: 0;
+    flex: 1;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+    border: 0;
+    background: transparent;
+    padding: 12px;
+    color: #475569;
+    font-size: 12px;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+
+  .customer-card-main strong {
+    color: #0f172a;
+    font-size: 14px;
+  }
+
+  .customer-card-main em {
+    margin-top: 3px;
+    border-radius: 999px;
+    background: #f1f5f9;
+    padding: 2px 9px;
+    font-size: 11px;
+    font-style: normal;
+    font-weight: 700;
+  }
+
+  .customer-card-main em[data-status="ACTIVO"] {
+    background: #dcfce7;
+    color: #166534;
+  }
+
+  .customer-card-more {
+    display: grid;
+    width: 48px;
+    flex-shrink: 0;
+    place-items: center;
+    border: 0;
+    background: transparent;
+    color: #475569;
+  }
+}
+
+/* El relleno de main cambia en 640px (py-7 → py-9). */
+@media (min-width: 640px) and (max-width: 767.98px) and (pointer: coarse) {
+  main {
+    padding-bottom: calc(2.25rem + var(--orbix-bottom-nav));
+  }
+
+  main:has(.products-screen),
+  main:has(.purchase-orders-screen) {
+    padding-bottom: 0;
+  }
+}
+
+/* ───────── Solo tablet ───────── */
+@media (min-width: 768px) and (max-width: 1023.98px) and (pointer: coarse) {
+  .customers-screen {
+    padding-bottom: 8px;
+  }
+
+  .customers-tablet-actions {
+    display: flex;
+    flex-shrink: 0;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 0 10px;
+  }
+
+  .customers-tablet-actions button {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    border: 1px solid #cbd5e1;
+    border-radius: 10px;
+    background: #fff;
+    padding: 0 16px;
+    color: #334155;
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .customers-tablet-actions button[data-primary="true"] {
+    border-color: var(--orbix-brand);
+    background: var(--orbix-brand);
+    color: #fff;
+  }
+
+  .customers-tablet-actions button:disabled {
+    opacity: 0.45;
+  }
+}
+
+/* ───────── POS: móvil y tablet ───────── */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  .pos-screen {
+    height: calc(100dvh - 52px);
+    min-height: 0;
+    margin: -2.25rem -1.75rem;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .touch-pos {
+    display: flex;
+    min-height: 0;
+    flex: 1;
+  }
+
+  .touch-pos-catalog,
+  .touch-pos-cart {
+    display: flex;
+    min-width: 0;
+    min-height: 0;
+    flex-direction: column;
+    background: #f8fafc;
+  }
+
+  .touch-pos-catalog {
+    flex: 1;
+  }
+
+  .touch-pos-search {
+    display: grid;
+    flex-shrink: 0;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px;
+    border-bottom: 1px solid #e2e8f0;
+    background: #fff;
+    padding: 10px;
+  }
+
+  .touch-pos-search form {
+    display: flex;
+    grid-column: 1 / -1;
+    gap: 8px;
+  }
+
+  .touch-pos input,
+  .touch-pos select {
+    min-width: 0;
+    border: 1px solid #cbd5e1;
+    border-radius: 10px;
+    background: #fff;
+    padding: 0 10px;
+  }
+
+  .touch-pos-search form input {
+    flex: 1;
+  }
+
+  .touch-pos-search form button {
+    display: grid;
+    width: 48px;
+    flex-shrink: 0;
+    place-items: center;
+    border: 0;
+    border-radius: 10px;
+    background: var(--orbix-brand);
+    color: #fff;
+  }
+
+  .touch-pos-barcode,
+  .touch-pos-default-quantity {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: 6px;
+    color: #475569;
+    font-size: 12px;
+    font-weight: 700;
+  }
+
+  .touch-pos-barcode input,
+  .touch-pos-default-quantity input {
+    width: 100%;
+  }
+
+  .touch-pos-alert {
+    flex-shrink: 0;
+    border-bottom: 1px solid #fcd34d;
+    background: #fffbeb;
+    padding: 10px 12px;
+    color: #92400e;
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .touch-pos-alert[data-tone="error"] {
+    border-color: #fecdd3;
+    background: #fff1f2;
+    color: #9f1239;
+  }
+
+  .touch-pos-products {
+    display: grid;
+    min-height: 0;
+    flex: 1;
+    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+    grid-auto-rows: max-content;
+    align-content: start;
+    gap: 8px;
+    overflow-y: auto;
+    padding: 10px;
+  }
+
+  .touch-pos-products li {
+    position: relative;
+    display: flex;
+    min-width: 0;
+    border: 1px solid #e2e8f0;
+    border-radius: 14px;
+    background: #fff;
+  }
+
+  .touch-pos-products li[data-in-cart="true"] {
+    border-color: var(--orbix-brand);
+    background: var(--orbix-brand-soft);
+  }
+
+  .touch-pos-product {
+    display: flex;
+    min-width: 0;
+    flex: 1;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+    border: 0;
+    background: transparent;
+    padding: 12px;
+    color: #64748b;
+    font-size: 11px;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+
+  .touch-pos-product strong {
+    padding-right: 30px;
+    color: #0f172a;
+    font-size: 13px;
+  }
+
+  .touch-pos-product b {
+    margin-top: auto;
+    color: var(--orbix-brand);
+    font-size: 16px;
+  }
+
+  .touch-pos-product em {
+    border-radius: 999px;
+    background: var(--orbix-brand);
+    padding: 2px 10px;
+    color: #fff;
+    font-size: 12px;
+    font-style: normal;
+    font-weight: 700;
+  }
+
+  .touch-pos-product-more {
+    position: absolute;
+    top: 0;
+    right: 0;
+    display: grid;
+    width: 44px;
+    place-items: center;
+    border: 0;
+    background: transparent;
+    color: #64748b;
+  }
+
+  .touch-pos-empty {
+    flex-shrink: 0;
+    padding: 24px 12px;
+    color: #64748b;
+    font-size: 13px;
+    text-align: center;
+  }
+
+  .touch-pos-cart > header {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: space-between;
+    background: var(--orbix-brand);
+    padding: 4px 6px 4px 14px;
+    color: #fff;
+    font-weight: 700;
+  }
+
+  .touch-pos-cart > header h2 {
+    padding: 10px 0;
+    font-size: 14px;
+  }
+
+  .touch-pos-lines {
+    min-height: 0;
+    flex: 1;
+    overflow-y: auto;
+    padding: 8px;
+  }
+
+  .touch-pos-lines li {
+    margin-bottom: 8px;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    background: #fff;
+    padding: 8px 10px;
+    font-size: 12px;
+  }
+
+  .touch-pos-line-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .touch-pos-line-head strong {
+    min-width: 0;
+    flex: 1;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+
+  .touch-pos-line-head button {
+    display: grid;
+    width: 44px;
+    place-items: center;
+    border: 0;
+    background: transparent;
+    color: #be123c;
+  }
+
+  .touch-pos-line-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 6px;
+  }
+
+  .touch-pos-line-row > b {
+    margin-left: auto;
+    font-size: 14px;
+  }
+
+  .touch-pos-line-row > input {
+    width: 90px;
+    text-align: right;
+  }
+
+  .touch-pos-quantity,
+  .touch-pos-toggle {
+    display: inline-flex;
+    gap: 4px;
+  }
+
+  .touch-pos-quantity button,
+  .touch-pos-toggle button {
+    display: grid;
+    width: 44px;
+    place-items: center;
+    border: 1px solid #cbd5e1;
+    border-radius: 10px;
+    background: #fff;
+    color: #0f172a;
+    font-weight: 700;
+  }
+
+  .touch-pos-quantity button:disabled {
+    opacity: 0.35;
+  }
+
+  .touch-pos-quantity input {
+    width: 64px;
+    text-align: center;
+  }
+
+  .touch-pos-toggle button[aria-pressed="true"] {
+    border-color: var(--orbix-brand);
+    background: var(--orbix-brand);
+    color: #fff;
+  }
+
+  .touch-pos-cart > footer {
+    flex-shrink: 0;
+    border-top: 1px solid #e2e8f0;
+    background: #fff;
+    padding: 8px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+    font-size: 12px;
+  }
+
+  .touch-pos-cart > footer p {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: 6px;
+    color: #475569;
+  }
+
+  .touch-pos-cart > footer .touch-pos-total {
+    align-items: baseline;
+  }
+
+  .touch-pos-total strong {
+    color: var(--orbix-brand);
+    font-size: 28px;
+  }
+
+  .touch-pos-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 6px;
+  }
+
+  .touch-pos-actions button {
+    display: flex;
+    min-height: 50px;
+    flex: 1;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    border: 1px solid #cbd5e1;
+    border-radius: 12px;
+    background: #fff;
+    font-size: 14px;
+    font-weight: 700;
+  }
+
+  .touch-pos-actions button[data-primary="true"] {
+    flex: 2;
+    border-color: var(--orbix-brand);
+    background: var(--orbix-brand);
+    color: #fff;
+  }
+
+  .touch-pos-actions button:disabled {
+    opacity: 0.45;
+  }
+
+  .pos-document-types label {
+    display: inline-flex;
+    min-height: 44px;
+    min-width: 52px;
+    align-items: center;
+    gap: 6px;
+  }
+}
+
+/* Celular: catálogo a pantalla completa y carrito aparte. */
+@media (max-width: 767.98px) and (pointer: coarse) {
+  .pos-screen {
+    height: calc(100dvh - 52px - var(--orbix-bottom-nav));
+    margin: -1.75rem -1rem;
+  }
+
+  .touch-pos {
+    flex-direction: column;
+  }
+
+  .touch-pos-bar {
+    display: flex;
+    min-height: 54px;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 10px;
+    border: 0;
+    background: var(--orbix-brand);
+    padding: 0 16px;
+    color: #fff;
+    font-size: 14px;
+    font-weight: 700;
+  }
+
+  .touch-pos-bar strong {
+    margin-left: auto;
+    font-size: 18px;
+  }
+
+  .touch-pos-bar:disabled {
+    opacity: 0.55;
+  }
+
+  .touch-pos-cart {
+    display: none;
+  }
+
+  .touch-pos-cart[data-open="true"] {
+    position: fixed;
+    inset: 0;
+    z-index: 45;
+    display: flex;
+  }
+
+  .pos-payment table :is(th, td) {
+    padding-right: 4px;
+    padding-left: 4px;
+    font-size: 11px;
+  }
+}
+
+@media (min-width: 640px) and (max-width: 767.98px) and (pointer: coarse) {
+  .pos-screen {
+    margin: -2.25rem -1.75rem;
+  }
+}
+
+/* Tablet: catálogo y carrito lado a lado. */
+@media (min-width: 768px) and (max-width: 1023.98px) and (pointer: coarse) {
+  .touch-pos-bar,
+  .touch-pos-cart-close {
+    display: none;
+  }
+
+  .touch-pos-cart {
+    width: 360px;
+    flex-shrink: 0;
+    border-left: 1px solid #e2e8f0;
+  }
+
+  .touch-pos-cart > header {
+    min-height: 44px;
+  }
+}
+
+/* Pantalla baja (teléfono acostado): el carrito se desplaza completo. */
+@media (max-width: 1023.98px) and (max-height: 500px) and (pointer: coarse) {
+  .touch-pos-cart {
+    overflow-y: auto;
+  }
+
+  .touch-pos-lines {
+    flex: none;
+    overflow: visible;
+  }
+}
+
+/* Los controles táctiles nunca se imprimen. */
+@media print {
+  .orbix-bottom-nav,
+  .orbix-fab,
+  .orbix-menu-button,
+  .customers-tablet-actions {
+    display: none !important;
+  }
+}
+
+/* ═════════ Barras fijas al desplazar (móvil y tablet) ═════════
+   La página no se desplaza: solo <main>. Así la barra superior y la inferior no se mueven. */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  html:has(.orbix-shell),
+  body:has(.orbix-shell) {
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
+  .orbix-shell {
+    position: fixed;
+    inset: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .orbix-shell-body {
+    display: flex;
+    height: calc(100dvh - var(--orbix-bottom-nav, 0px));
+    min-height: 0;
+    flex-direction: column;
+  }
+
+  .orbix-shell-body > .orbix-app-header {
+    flex: none;
+  }
+
+  .orbix-shell-body > main {
+    min-height: 0;
+    flex: 1 1 0%;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  /* La barra inferior ya queda fuera de <main>: no hace falta reservarle relleno. */
+  :where(.orbix-shell-body) > main {
+    padding-bottom: 1.75rem;
+  }
+
+  .orbix-shell-body > main:has(.dashboard-home) {
+    padding-bottom: 28px;
+  }
+}
+
+/* ═════════ Inicio: elegir accesos rápidos (móvil y tablet) ═════════ */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  .orbix-quick-edit {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+    border: 1px solid #cbd5e1;
+    border-radius: 10px;
+    background: #fff;
+    padding: 0 12px;
+    color: #334155;
+    font-size: 12px;
+    font-weight: 700;
+  }
+
+  .orbix-quick-options {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px 10px;
+    margin-bottom: 12px;
+    border: 1px solid #e2e8f0;
+    border-radius: 14px;
+    background: #fff;
+    padding: 8px 12px 12px;
+  }
+
+  .orbix-quick-options legend {
+    padding: 0 4px;
+    color: #475569;
+    font-size: 12px;
+  }
+
+  .orbix-quick-options label {
+    display: flex;
+    min-height: 44px;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+  }
+
+  .orbix-quick-options input {
+    width: 20px;
+    height: 20px;
+    flex: none;
+    accent-color: var(--orbix-brand);
+  }
+}
+
+/* La nota «DUDA» no debe tapar la barra inferior. */
+@media (max-width: 767.98px) and (pointer: coarse) {
+  [data-review-note] {
+    bottom: calc(var(--orbix-bottom-nav) + 10px);
+  }
+}
+
+/* ═════════ Cantidad escribible (la etiqueta ×N se toca y se escribe) ═════════ */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  .qty-badge {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 2px;
+    border-radius: 10px;
+    background: var(--orbix-brand);
+    padding: 0 4px 0 8px;
+    color: #fff;
+    font-weight: 700;
+  }
+
+  .qty-badge input,
+  main .qty-badge input {
+    width: 56px;
+    min-height: 44px;
+    border: 0;
+    border-radius: 8px;
+    background: rgb(255 255 255 / 16%);
+    padding: 0 2px;
+    color: #fff;
+    text-align: center;
+    font-size: 16px;
+    font-weight: 700;
+  }
+
+  .touch-pos-product-qty {
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+  }
+
+  .touch-pos-products li[data-in-cart="true"] .touch-pos-product {
+    padding-bottom: 60px;
+  }
+
+  main .gc-pcard .gc-pcard-main {
+    display: flex;
+    min-width: 0;
+    min-height: 44px;
+    flex: 1;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    border: 0;
+    background: transparent;
+    padding: 0;
+    text-align: left;
+  }
+}
+
+/* ═════════ Móvil: filtros a todo el ancho y título sin cortar ═════════ */
+@media (max-width: 767.98px) and (pointer: coarse) {
+  main select[aria-label="Filtrar por rol"] {
+    width: 100%;
+  }
+
+  main select[aria-label="Filtrar por estado"] {
+    min-width: 0;
+    flex: 1 1 0%;
+  }
+
+  main select[aria-label="Filtrar por estado"] + button {
+    flex: 2 1 0%;
+    justify-content: center;
+  }
+
+  .orbix-app-header .orbix-header-module {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    font-size: 12px;
+    line-height: 1.25;
+    white-space: normal;
+  }
+}
+
+/* ═════════ Barra inferior: iluminar el módulo actual ═════════ */
+@media (max-width: 767.98px) and (pointer: coarse) {
+  .orbix-bottom-nav :is(a, button) {
+    position: relative;
+    margin: 4px 3px;
+    border-radius: 14px;
+  }
+
+  .orbix-bottom-nav :is([aria-current="page"], [data-active]) {
+    background: var(--orbix-brand-soft);
+    background: color-mix(in srgb, var(--orbix-brand) 14%, white);
+    color: var(--orbix-brand);
+    font-weight: 800;
+  }
+
+  .orbix-bottom-nav :is([aria-current="page"], [data-active])::before {
+    position: absolute;
+    top: -4px;
+    width: 28px;
+    height: 3px;
+    border-radius: 999px;
+    background: var(--orbix-brand);
+    content: "";
+  }
+}
+
+/* ═════════ Ventana de producto: fácil de usar con el dedo ═════════ */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  /* La nota «DUDA» no debe tapar los botones de una ventana abierta. */
+  body:has(.orbix-modal-overlay) [data-review-note] {
+    display: none;
+  }
+
+  .gb-product-form .gb-tabs > button::before {
+    display: block;
+    width: 22px;
+    height: 22px;
+    margin: 0 auto 2px;
+    border-radius: 999px;
+    background: #e2e8f0;
+    content: attr(data-step);
+    font-size: 12px;
+    line-height: 22px;
+  }
+
+  .gb-product-form .gb-tabs > button[aria-selected="true"]::before {
+    background: var(--orbix-brand);
+    color: #fff;
+  }
+
+  .gb-product-form .gb-step {
+    width: 48px;
+    flex: none;
+    border: 1px solid #cbd5e1;
+    border-radius: 10px;
+    background: #f8fafc;
+    color: var(--orbix-brand);
+    font-size: 22px;
+    font-weight: 700;
+  }
+
+  .gb-product-form .gb-step:active {
+    background: color-mix(in srgb, var(--orbix-brand) 14%, white);
+  }
+
+  .gb-product-form .gb-steps {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    border-top: 1px solid #e2e8f0;
+    padding: 6px 12px;
+    color: #64748b;
+    font-size: 12px;
+    font-weight: 700;
+  }
+
+  .gb-product-form .gb-steps button {
+    display: inline-flex;
+    min-width: 112px;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    border: 1px solid #cbd5e1;
+    border-radius: 10px;
+    background: #fff;
+    color: var(--orbix-brand);
+    font-size: 13px;
+    font-weight: 700;
+  }
+
+  .gb-product-form .gb-steps button:disabled {
+    opacity: 0.35;
+  }
+
+  .gb-product-form .orbix-modal-actions > button {
+    justify-content: center;
+    flex: 1;
+    min-height: 48px;
+  }
+}
+
+/* En celular la nota «DUDA» va arriba: abajo tapaba los botones de cada pantalla. */
+@media (max-width: 767.98px) and (pointer: coarse) {
+  [data-review-note] {
+    top: 56px;
+    bottom: auto;
+  }
+}
+
+/* ═════════ Buscadores fijos al bajar (móvil y tablet) ═════════ */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  main .orbix-sticky-search {
+    position: sticky;
+    z-index: 15;
+    background: #fff;
+    box-shadow: 0 6px 10px -8px rgb(2 6 23 / 35%);
+  }
+
+  main input.orbix-float-search {
+    position: fixed;
+    right: 12px;
+    left: 12px;
+    z-index: 24;
+    width: auto;
+    border-color: var(--orbix-brand);
+    background: #fff;
+    box-shadow: 0 8px 20px rgb(2 6 23 / 22%);
+  }
+
+  main .orbix-sticky-clip {
+    overflow: clip;
+  }
+}
+
+/* La nota «DUDA» no tapa el buscador flotante. */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  body:has(.orbix-float-search) [data-review-note] {
+    display: none;
+  }
+}
+
+/* En Compra la nota «DUDA» cerrada va en el hueco de la barra de total, sin tapar la cabecera. */
+@media (max-width: 767.98px) and (pointer: coarse) {
+  body:has(.gc-reg) [data-review-note]:has(> button) {
+    top: auto;
+    right: 176px;
+    bottom: calc(var(--orbix-bottom-nav, 0px) + 18px);
+  }
+}
+
+/* Con el panel «Agregar a la compra» abierto, la nota «DUDA» no tapa los productos. */
+@media (max-width: 767.98px) and (pointer: coarse) {
+  body:has(.gc-panel-head) [data-review-note] {
+    display: none;
+  }
+}
+
+/* Productos del panel de compra: fichas bajas con el «+» al lado, para ver más de una vez. */
+@media (max-width: 767.98px) and (pointer: coarse) {
+  main .gc-panel .gc-panel-table tr:has(> td[data-label="Existencia"]) {
+    display: grid;
+    grid-template-columns: repeat(3, auto) minmax(0, 1fr) 48px;
+    align-items: center;
+    gap: 3px 8px;
+    padding: 10px 12px;
+  }
+
+  main .gc-panel .gc-panel-table tr:has(> td[data-label="Existencia"]) > td {
+    display: block;
+    width: auto;
+    padding: 0;
+    color: #64748b;
+    font-size: 12px;
+    text-align: left;
+  }
+
+  main .gc-panel .gc-panel-table tr:has(> td[data-label="Existencia"]) > td[data-label]::before {
+    content: none;
+  }
+
+  main .gc-panel .gc-panel-table tr > td[data-label="Nombre"]:first-child {
+    grid-column: 1 / 5;
+    grid-row: 1;
+    color: #0f172a;
+    font-size: 14px;
+    font-weight: 700;
+  }
+
+  main .gc-panel .gc-panel-table tr:has(> td[data-label="Existencia"]) > td[data-label="Existencia"]::before {
+    content: "Stock: ";
+    color: inherit;
+    font-size: inherit;
+    text-transform: none;
+  }
+
+  main .gc-panel .gc-panel-table tr:has(> td[data-label="Existencia"]) > td.gc-add-cell {
+    grid-column: 5;
+    grid-row: 1 / 3;
+    padding: 0;
+  }
+
+  main .gc-panel .gc-panel-table tr:has(> td[data-label="Existencia"]) .gc-add-btn {
+    width: 48px;
+    height: 48px;
+  }
+
+  main .gc-panel .gc-panel-table tr:has(> td[data-label="Existencia"]) .gc-add-btn::after {
+    content: none;
+  }
+}
+@media (max-width: 767.98px) and (pointer: coarse) {
+  /* El código de barras no se parte en dos líneas. */
+  main .gc-panel .gc-panel-table tr:has(> td[data-label="Existencia"]) > td[data-label]:not([data-label="Nombre"]) {
+    white-space: nowrap;
+    overflow-wrap: normal;
+  }
+}
+@media (max-width: 767.98px) and (pointer: coarse) {
+  /* El «+» queda siempre dentro de la pantalla: si falta sitio, se acorta la marca. */
+  main .gc-panel .gc-panel-table {
+    display: block;
+    width: 100%;
+    table-layout: fixed;
+  }
+
+  main .gc-panel .gc-panel-table tr:has(> td[data-label="Existencia"]) {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 100%;
+    grid-template-columns: minmax(0, max-content) max-content minmax(0, 1fr) 48px;
+  }
+
+  main .gc-panel .gc-panel-table tr:has(> td[data-label="Existencia"]) > td {
+    min-width: 0;
+  }
+
+  main .gc-panel .gc-panel-table tr > td[data-label="Nombre"]:first-child {
+    grid-column: 1 / 4;
+  }
+
+  main .gc-panel .gc-panel-table tr > td[data-label="Marca"] {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  main .gc-panel .gc-panel-table tr:has(> td[data-label="Existencia"]) > td.gc-add-cell {
+    grid-column: 4;
+  }
+}

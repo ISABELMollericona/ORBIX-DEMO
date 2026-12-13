@@ -1,1259 +1,769 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { ArrowDownToLine, LoaderCircle, Search, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { ChevronUp, CreditCard, FileText, MoreHorizontal, Pause, Printer, Receipt, Save, X } from "lucide-react";
+import { ChevronDown, Minus, PackagePlus, Plus } from "lucide-react";
+import { useTouchLayout } from "@/lib/use-touch-layout";
+import { BranchViewSelect } from "@/components/branch-view-select";
 import { ModalDialog } from "@/components/modal-dialog";
-import { ModuleToolbar } from "@/components/module-toolbar";
+import { PrintPreview } from "@/components/print-preview";
 import {
-  amountToBobCents,
   convertCurrencyAmount,
+  isPurchaseCurrency,
   isValidPurchaseExchangeRate,
   type PurchaseCurrency,
 } from "@/lib/purchase-currency";
+import { LotModal } from "./lot-modal";
+import { PurchasePanel } from "./purchase-panel";
+import { purchasePrintHtml, type PrintPurchase } from "./purchase-print";
+import {
+  isActivePurchase,
+  isShippingPending,
+  isWithinEditWindow,
+  type Line,
+  type OrderSummary,
+  type Product,
+  type PurchaseSummary,
+  type Supplier,
+} from "./purchase-types";
 
-type Branch = { id: number; nombre: string };
-type Supplier = { id: number; nombreFiscal: string; numeroDocumento: string | null };
-type Product = {
-  id: number;
-  codigo: string | null;
-  nombre: string;
-  precioCompra: number;
-};
-type PurchaseBatch = { number: string; expiryDate: string; quantity: number };
-type PurchaseLine = {
-  product: Product;
-  quantity: number;
-  unitCost: number;
-  batches: PurchaseBatch[];
-};
-type PurchaseData = {
-  branches: Branch[];
+type PageData = {
+  company: string;
+  selectedBranchId: number | null;
+  consolidated?: boolean;
+  branches: Array<{ id: number; nombre: string }>;
   suppliers: Supplier[];
   products: Product[];
-  purchases: PurchaseHistory[];
+  purchases: PurchaseSummary[];
 };
-type PurchaseHistory = {
+
+type PurchaseDetail = {
   id: number;
-  nroFactura: string | null;
+  idProveedor: number | null;
+  nitProveedor: string | null;
   razonSocial: string | null;
-  fechaFactura?: string | null;
-  nitProveedor?: string | null;
-  nit?: string | null;
-  estado: string;
-  createdAt: string;
-  canEdit?: boolean;
-  totalPagar: number;
-  moneda?: PurchaseCurrency;
-  tipoCambio?: number;
-  sucursal: { nombre: string } | null;
+  nroFactura: string | null;
+  fechaFactura: string | null;
+  codigoAutorizacion: string | null;
+  nroDuiDim: string | null;
+  glosa: string | null;
+  codigoControl: string | null;
+  descuento: number;
+  giftCard: number;
+  moneda: string;
+  tipoCambio: number;
+  detalles: Array<{
+    quantity: number;
+    unitCost: number;
+    salePrice: number;
+    product: { id: number; codigo: string | null; codigoBarras: string | null; nombre: string; marca: string | null };
+    lote: { number: string; expiryDate: string | null } | null;
+  }>;
 };
-type PurchaseOrderSummary = {
-  id: number;
-  nroPedido: string | null;
-  proveedor: string;
-  fechaPedido: string;
-  estado: string;
-  total: number;
-};
-type PurchasePanelTab = "productos" | "pedidos" | "compras" | "proveedores";
 
-const money = new Intl.NumberFormat("es-BO", {
-  style: "currency",
-  currency: "BOB",
-});
+const draftKey = "orbix_compra_temporal";
 
-function getBoliviaDateValue(date = new Date()) {
-  const parts = new Intl.DateTimeFormat("en", {
-    timeZone: "America/La_Paz",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(date);
-  const part = (type: string) => parts.find((value) => value.type === type)?.value ?? "";
-  return `${part("year")}-${part("month")}-${part("day")}`;
+function today() {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/La_Paz" }).format(new Date());
 }
 
+const emptyForm = () => ({
+  supplierId: null as number | null,
+  // Nombre y NIT del proveedor elegido: si el usuario los cambia, se deja de usar su id.
+  pickedName: "",
+  pickedNit: "",
+  nit: "",
+  name: "",
+  invoiceChecked: false,
+  invoiceNumber: "",
+  invoiceDate: today(),
+  authorizationCode: "",
+  customsDocument: "0",
+  supplierDocument: "",
+  observation: "",
+  controlCode: "0",
+  discount: "0.00",
+  giftCard: "0.00",
+});
+
+const round = (value: number) => Math.round(value * 100) / 100;
+const underline = "h-7 border-0 border-b border-slate-400 bg-transparent px-2 text-sm outline-none focus:border-[var(--orbix-brand)]";
+const cellInput = "h-7 w-20 rounded border border-slate-400 px-1.5 text-right text-xs font-semibold";
+
 export default function PurchasesPage() {
-  const [data, setData] = useState<PurchaseData>({
-    branches: [],
-    suppliers: [],
-    products: [],
-    purchases: [],
-  });
-  const [branchId, setBranchId] = useState("");
+  const touchLayout = useTouchLayout();
+  const [data, setData] = useState<PageData>({ company: "ORBIX", selectedBranchId: null, branches: [], suppliers: [], products: [], purchases: [] });
+  const [form, setForm] = useState(emptyForm);
+  const [lines, setLines] = useState<Line[]>([]);
+  const [editingId, setEditingId] = useState<number | null>(null);
   const [currency, setCurrency] = useState<PurchaseCurrency>("BOB");
   const [exchangeRate, setExchangeRate] = useState("6.96");
-  const [historyPanelVisible, setHistoryPanelVisible] = useState(true);
-  const [panelTab, setPanelTab] = useState<PurchasePanelTab>("productos");
-  const [panelSearch, setPanelSearch] = useState("");
-  const [panelOrders, setPanelOrders] = useState<PurchaseOrderSummary[]>([]);
-  const [panelOrdersLoading, setPanelOrdersLoading] = useState(false);
-  const [panelOrdersError, setPanelOrdersError] = useState("");
-  const [formCollapsed, setFormCollapsed] = useState(false);
-  const [supplierId, setSupplierId] = useState("");
-  const [search, setSearch] = useState("");
-  const [cart, setCart] = useState<PurchaseLine[]>([]);
-  const [invoiceNumber, setInvoiceNumber] = useState("");
-  const [invoiceDate, setInvoiceDate] = useState(getBoliviaDateValue);
-  const [authorizationCode, setAuthorizationCode] = useState("");
-  const [customsDocument, setCustomsDocument] = useState("0");
-  const [observation, setObservation] = useState("");
-  const [controlCode, setControlCode] = useState("0");
-  const [discount, setDiscount] = useState(0);
-  const [giftCard, setGiftCard] = useState(0);
-  const [loading, setLoading] = useState(true);
+  const [panelVisible, setPanelVisible] = useState(false);
+  const [orders, setOrders] = useState<OrderSummary[] | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [formVisible, setFormVisible] = useState(true);
+  const [barcode, setBarcode] = useState("");
+  const [lotIndex, setLotIndex] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
-  const [historyField, setHistoryField] = useState("todos");
-  const [selectedPurchase, setSelectedPurchase] = useState<Record<string, unknown> | null>(null);
-  const [confirmCancelPurchase, setConfirmCancelPurchase] = useState(false);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [editingPurchaseId, setEditingPurchaseId] = useState<number | null>(null);
-  const productSearchRef = useRef<HTMLInputElement>(null);
-
-  const subtotal = useMemo(
-    () =>
-      cart.reduce(
-        (sum, line) => sum + line.quantity * Math.round(line.unitCost * 100),
-        0,
-      ) / 100,
-    [cart],
-  );
-  const total = Math.max(0, subtotal - discount - giftCard);
-  const currencyMoney = new Intl.NumberFormat("es-BO", {
-    style: "currency",
-    currency,
-  });
-  const exchangeRateNumber = Number(exchangeRate);
-  const exchangeRateValid = isValidPurchaseExchangeRate(exchangeRateNumber);
-  const totalInBob = exchangeRateValid
-    ? amountToBobCents(total, currency, exchangeRateNumber) / 100
-    : null;
-  const suggestions = search.trim()
-    ? data.products
-        .filter((product) =>
-          `${product.nombre} ${product.codigo ?? ""}`
-            .toLocaleLowerCase("es")
-            .includes(search.trim().toLocaleLowerCase("es")),
-        )
-        .slice(0, 8)
-    : [];
+  const [toast, setToast] = useState("");
+  const [view, setView] = useState("");
+  const [draftActive, setDraftActive] = useState(false);
+  const [draftBanner, setDraftBanner] = useState(false);
+  const [draftReady, setDraftReady] = useState(false);
+  const [printing, setPrinting] = useState<PrintPurchase | null>(null);
+  const [preview, setPreview] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState<{ id: number; message: string } | null>(null);
+  const [cancelCode, setCancelCode] = useState("");
+  const [cancelError, setCancelError] = useState("");
+  const barcodeRef = useRef<HTMLInputElement>(null);
+  const collapsedForMobile = useRef(false);
 
   useEffect(() => {
-    let active = true;
-    void fetch("/api/compras", { cache: "no-store" })
-      .then(async (response) => {
-        const result = (await response.json()) as PurchaseData & { error?: string };
-        if (!response.ok) throw new Error(result.error || "No se pudo cargar el módulo de compras.");
-        return result;
-      })
-      .then((result) => {
-        if (!active) return;
-        setData(result);
-        if (result.branches.length) setBranchId(String(result.branches[0].id));
-        if (result.suppliers.length) setSupplierId(String(result.suppliers[0].id));
-        const rawDraft = window.sessionStorage.getItem("orbix_order_to_purchase");
-        if (rawDraft) {
-          try {
-            const draft = JSON.parse(rawDraft) as {
-              supplierId?: number;
-              supplierName?: string;
-              discount?: number;
-              observation?: string;
-              items?: Array<{ productId: number; quantity: number; unitCost: number; expiryDate: string }>;
-            };
-            if (draft.supplierId) setSupplierId(String(draft.supplierId));
-            else {
-              const supplier = result.suppliers.find((item) => item.nombreFiscal === draft.supplierName);
-              if (supplier) setSupplierId(String(supplier.id));
-            }
-            setDiscount(draft.discount ?? 0);
-            setObservation(draft.observation ?? "");
-            const draftLines = (draft.items ?? []).map((item) => {
-              const product = result.products.find((candidate) => candidate.id === item.productId);
-              return product
-                ? [{
-                    product,
-                    quantity: item.quantity,
-                    unitCost: item.unitCost,
-                    batches: [{ number: "", expiryDate: item.expiryDate || "", quantity: item.quantity }],
-                  }]
-                : [];
-            }).flat();
-            setCart(draftLines);
-          } finally {
-            window.sessionStorage.removeItem("orbix_order_to_purchase");
-          }
-        }
-      })
-      .catch((loadError: unknown) => {
-        if (active) {
-          setError(
-            loadError instanceof Error
-              ? loadError.message
-              : "No se pudo cargar el módulo de compras.",
-          );
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+    // En móvil el formulario del proveedor empieza plegado (se abre desde su encabezado).
+    if (touchLayout === "mobile" && !collapsedForMobile.current) {
+      collapsedForMobile.current = true;
+      setFormVisible(false);
+    }
+  }, [touchLayout]);
 
-    return () => {
-      active = false;
-    };
+  const rate = Number(exchangeRate);
+  const subtotal = round(lines.reduce((sum, line) => sum + line.quantity * line.unitCost, 0));
+  const discount = Number(form.discount) || 0;
+  const giftCard = Number(form.giftCard) || 0;
+  const total = round(Math.max(0, subtotal - discount - giftCard));
+  const dollars = currency === "USD" ? total : total / (rate || 6.96);
+  const currencyLabel = currency === "USD" ? "USD" : "Bs";
+
+  const field = (key: keyof ReturnType<typeof emptyForm>) => ({
+    value: form[key] as string,
+    onChange: (event: React.ChangeEvent<HTMLInputElement>) => setForm((current) => ({ ...current, [key]: event.target.value })),
+  });
+
+  async function load(branch = view) {
+    try {
+      const response = await fetch(`/api/compras?branch=${branch}`, { cache: "no-store" });
+      const result = (await response.json()) as PageData & { error?: string };
+      if (!response.ok) throw new Error(result.error || "No se pudo cargar el módulo de compras.");
+      setData(result);
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "No se pudo cargar el módulo de compras.");
+    }
+  }
+
+  async function loadOrders() {
+    const response = await fetch("/api/pedidos", { cache: "no-store" });
+    const result = (await response.json()) as { orders?: OrderSummary[] };
+    setOrders((result.orders ?? []).filter((order) => order.estado !== "ANULADO"));
+  }
+
+  function notify(message: string) {
+    setToast(message);
+    window.setTimeout(() => setToast(""), 4000);
+  }
+
+  useEffect(() => {
+    // Carga inicial y borrador guardado (7 días, como CHAVIX).
+    const timer = window.setTimeout(() => {
+      void load();
+      try {
+        const draft = JSON.parse(window.localStorage.getItem(draftKey) ?? "null") as
+          | { form: ReturnType<typeof emptyForm>; lines: Line[]; editingId: number | null; currency: PurchaseCurrency; exchangeRate: string; ts: number }
+          | null;
+        if (draft && Date.now() - draft.ts < 7 * 24 * 3600 * 1000 && draft.lines.length) {
+          setForm(draft.form);
+          setLines(draft.lines);
+          setEditingId(draft.editingId);
+          setCurrency(draft.currency);
+          setExchangeRate(draft.exchangeRate);
+          setDraftBanner(true);
+          setDraftActive(true);
+        } else if (draft) {
+          window.localStorage.removeItem(draftKey);
+        }
+      } catch {
+        window.localStorage.removeItem(draftKey);
+      }
+      setDraftReady(true);
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, []);
 
   useEffect(() => {
-    function focusProductSearch(event: KeyboardEvent) {
+    if (!draftReady || lines.length === 0) return;
+    window.localStorage.setItem(draftKey, JSON.stringify({ form, lines, editingId, currency, exchangeRate, ts: Date.now() }));
+  }, [draftReady, form, lines, editingId, currency, exchangeRate]);
+
+  useEffect(() => {
+    function focusBarcode(event: KeyboardEvent) {
       if (event.key === "F9") {
         event.preventDefault();
-        productSearchRef.current?.focus();
+        barcodeRef.current?.focus();
       }
     }
-
-    window.addEventListener("keydown", focusProductSearch);
-    return () => window.removeEventListener("keydown", focusProductSearch);
+    window.addEventListener("keydown", focusBarcode);
+    return () => window.removeEventListener("keydown", focusBarcode);
   }, []);
 
+  const fromBob = (value: number) =>
+    currency === "USD" && isValidPurchaseExchangeRate(rate) ? convertCurrencyAmount(value, "BOB", "USD", rate) : value;
+
   function addProduct(product: Product) {
-    if (currency === "USD" && !exchangeRateValid) {
-      setError("Ingresa un tipo de cambio válido antes de añadir productos en USD.");
-      return;
-    }
-    const unitCost = currency === "USD"
-      ? convertCurrencyAmount(product.precioCompra, "BOB", "USD", exchangeRateNumber)
-      : product.precioCompra;
-    setCart((current) => {
-      const existing = current.find((line) => line.product.id === product.id);
-      if (existing) {
-        return current.map((line) =>
-          line.product.id === product.id
-            ? {
-                ...line,
-                quantity: line.quantity + 1,
-                batches:
-                  line.batches.length === 1
-                    ? [{ ...line.batches[0], quantity: line.quantity + 1 }]
-                    : line.batches,
-              }
+    setLines((current) => {
+      const index = current.findIndex((line) => line.productId === product.id);
+      if (index >= 0) {
+        return current.map((line, position) =>
+          position === index
+            ? { ...line, quantity: line.quantity + 1, lots: line.lots.map((lot, i) => (i === 0 ? { ...lot, quantity: lot.quantity + 1 } : lot)) }
             : line,
         );
       }
-      return [
-        ...current,
-        {
-          product,
-          quantity: 1,
-          unitCost,
-          batches: [{ number: "", expiryDate: "", quantity: 1 }],
-        },
-      ];
+      return [...current, {
+        productId: product.id,
+        name: product.nombre,
+        brand: product.marca ?? "",
+        barcode: product.codigoBarras || product.codigo || "",
+        quantity: 1,
+        unitCost: fromBob(product.precioCompra),
+        salePrice: product.precioVenta,
+        lots: [],
+      }];
     });
-    setSearch("");
   }
 
-  function changeCurrency(nextCurrency: PurchaseCurrency) {
-    if (nextCurrency === currency) return;
-    if (!exchangeRateValid) {
-      setError("Ingresa un tipo de cambio válido antes de cambiar la moneda.");
-      return;
+  function addByBarcode() {
+    const code = barcode.trim().toLocaleLowerCase("es");
+    if (!code) return;
+    const product = data.products.find((item) =>
+      [item.codigoBarras, item.codigo].some((value) => value?.trim().toLocaleLowerCase("es") === code));
+    if (product) addProduct(product);
+    else window.alert("Producto no encontrado");
+    setBarcode("");
+  }
+
+  const updateLine = (index: number, patch: Partial<Line>) =>
+    setLines((current) => current.map((line, position) => (position === index ? { ...line, ...patch } : line)));
+
+  function changeQuantity(index: number, value: string) {
+    const quantity = Math.max(1, Math.trunc(Number(value)) || 1);
+    const line = lines[index];
+    updateLine(index, { quantity, lots: line.lots.length === 1 ? [{ ...line.lots[0], quantity }] : line.lots });
+  }
+
+  function openLots(index: number) {
+    if (lines[index].lots.length === 0) {
+      updateLine(index, { lots: [{ number: "", expiryDate: "", quantity: lines[index].quantity }] });
     }
-    setCart((current) => current.map((line) => ({
-      ...line,
-      unitCost: convertCurrencyAmount(line.unitCost, currency, nextCurrency, exchangeRateNumber),
-    })));
-    setDiscount((value) => convertCurrencyAmount(value, currency, nextCurrency, exchangeRateNumber));
-    setGiftCard((value) => convertCurrencyAmount(value, currency, nextCurrency, exchangeRateNumber));
-    setCurrency(nextCurrency);
-    setError("");
+    setLotIndex(index);
   }
 
-  function updateLine(productId: number, patch: Partial<PurchaseLine>) {
-    setCart((current) =>
-      current.map((line) =>
-        line.product.id === productId
-          ? {
-              ...line,
-              ...patch,
-              batches:
-                patch.quantity !== undefined && line.batches.length === 1
-                  ? [{ ...line.batches[0], quantity: patch.quantity }]
-                  : line.batches,
-            }
-          : line,
-      ),
-    );
-  }
-
-  function addBatch(productId: number) {
-    setCart((current) =>
-      current.map((line) =>
-        line.product.id === productId
-          ? {
-              ...line,
-              batches: [...line.batches, { number: "", expiryDate: "", quantity: 1 }],
-            }
-          : line,
-      ),
-    );
-  }
-
-  function updateBatch(productId: number, index: number, patch: Partial<PurchaseBatch>) {
-    setCart((current) =>
-      current.map((line) =>
-        line.product.id === productId
-          ? {
-              ...line,
-              batches: line.batches.map((batch, batchIndex) =>
-                batchIndex === index ? { ...batch, ...patch } : batch,
-              ),
-            }
-          : line,
-      ),
-    );
-  }
-
-  function removeBatch(productId: number, index: number) {
-    setCart((current) =>
-      current.map((line) =>
-        line.product.id === productId
-          ? {
-              ...line,
-              batches: line.batches.filter((_, batchIndex) => batchIndex !== index),
-            }
-          : line,
-      ),
-    );
-  }
-
-  const invalidBatchLines = cart.filter((line) => {
-    if (line.batches.length === 0) return true;
-    const batchQuantity = line.batches.reduce((sum, batch) => sum + batch.quantity, 0);
-    return (
-      batchQuantity !== line.quantity ||
-      line.batches.some(
-        (batch) =>
-          !batch.number.trim() ||
-          !batch.expiryDate ||
-          !Number.isSafeInteger(batch.quantity) ||
-          batch.quantity <= 0,
-      )
-    );
-  });
-  const panelQuery = panelSearch.trim().toLocaleLowerCase("es");
-  const panelProducts = data.products.filter((product) =>
-    `${product.nombre} ${product.codigo ?? ""}`.toLocaleLowerCase("es").includes(panelQuery),
-  );
-  const panelSuppliers = data.suppliers.filter((supplier) =>
-    `${supplier.nombreFiscal} ${supplier.numeroDocumento ?? ""}`.toLocaleLowerCase("es").includes(panelQuery),
-  );
-  const panelPurchases = data.purchases.filter((purchase) =>
-    `${purchase.id} ${purchase.nroFactura ?? ""} ${purchase.razonSocial ?? ""}`.toLocaleLowerCase("es").includes(panelQuery),
-  );
-  const panelOrderRows = panelOrders.filter((order) =>
-    `${order.nroPedido ?? order.id} ${order.proveedor} ${order.estado}`.toLocaleLowerCase("es").includes(panelQuery),
-  );
-
-  async function loadPanelOrders() {
-    setPanelOrdersLoading(true);
-    setPanelOrdersError("");
-    try {
-      const response = await fetch("/api/pedidos", { cache: "no-store" });
-      const result = await response.json() as { orders?: PurchaseOrderSummary[]; error?: string };
-      if (!response.ok) throw new Error(result.error || "No se pudieron cargar los pedidos.");
-      setPanelOrders(result.orders ?? []);
-    } catch (loadError) {
-      setPanelOrdersError(loadError instanceof Error ? loadError.message : "No se pudieron cargar los pedidos.");
-    } finally {
-      setPanelOrdersLoading(false);
-    }
-  }
-
-  async function searchPurchases(search: string, field: string) {
-    try {
-      const params = new URLSearchParams();
-      if (search.trim()) params.set("search", search.trim());
-      params.set("field", field);
-      const response = await fetch(`/api/compras?${params.toString()}`, { cache: "no-store" });
-      const result = (await response.json()) as PurchaseData & { error?: string };
-      if (!response.ok) throw new Error(result.error || "No se pudo buscar compras.");
-      setData((current) => ({ ...current, purchases: result.purchases }));
-    } catch (searchError) {
-      setError(searchError instanceof Error ? searchError.message : "No se pudo buscar compras.");
-    }
-  }
-
-  async function openPurchase(id: number) {
-    setDetailLoading(true);
-    setSelectedPurchase(null);
-    try {
-      const response = await fetch(`/api/compras/${id}`, { cache: "no-store" });
-      const result = (await response.json()) as { purchase?: Record<string, unknown>; error?: string };
-      if (!response.ok || !result.purchase) throw new Error(result.error || "No se pudo abrir la compra.");
-      setSelectedPurchase(result.purchase);
-    } catch (detailError) {
-      setError(detailError instanceof Error ? detailError.message : "No se pudo abrir la compra.");
-    } finally {
-      setDetailLoading(false);
-    }
-  }
-
-  function startEditingPurchase() {
-    if (!selectedPurchase?.canEdit) return;
-    const supplier = selectedPurchase.proveedor as { id?: number; nombreFiscal?: string; numeroDocumento?: string | null } | null;
-    const purchaseCurrency: PurchaseCurrency = selectedPurchase.moneda === "USD" ? "USD" : "BOB";
-    const rawPurchaseRate = Number(selectedPurchase.tipoCambio ?? 1);
-    const purchaseRate = isValidPurchaseExchangeRate(rawPurchaseRate) ? rawPurchaseRate : 1;
-    setCurrency(purchaseCurrency);
-    setExchangeRate(purchaseRate.toFixed(2));
-    const details = selectedPurchase.detalles as Array<{
-      id: number;
-      quantity: number;
-      unitCost: number;
-      product: { id: number; codigo: string | null; nombre: string };
-      lote: { id: number; number: string; expiryDate: string | null } | null;
-    }>;
-    if (supplier?.id) setSupplierId(String(supplier.id));
-    setInvoiceNumber(typeof selectedPurchase.nroFactura === "string" ? selectedPurchase.nroFactura : "");
-    setInvoiceDate(typeof selectedPurchase.fechaFactura === "string" ? selectedPurchase.fechaFactura.slice(0, 10) : getBoliviaDateValue());
-    setAuthorizationCode(typeof selectedPurchase.codigoAutorizacion === "string" ? selectedPurchase.codigoAutorizacion : "");
-    setCustomsDocument(typeof selectedPurchase.nroDuiDim === "string" ? selectedPurchase.nroDuiDim : "0");
-    setObservation(typeof selectedPurchase.glosa === "string" ? selectedPurchase.glosa : "");
-    setControlCode(typeof selectedPurchase.codigoControl === "string" ? selectedPurchase.codigoControl : "0");
-    setDiscount(typeof selectedPurchase.descuento === "number"
-      ? convertCurrencyAmount(selectedPurchase.descuento, "BOB", purchaseCurrency, purchaseRate)
-      : 0);
-    setGiftCard(typeof selectedPurchase.giftCard === "number"
-      ? convertCurrencyAmount(selectedPurchase.giftCard, "BOB", purchaseCurrency, purchaseRate)
-      : 0);
-
-    const grouped = new Map<number, PurchaseLine>();
-    for (const detail of details) {
-      const existing = grouped.get(detail.product.id);
-      if (existing) {
-        existing.quantity += detail.quantity;
-        if (detail.lote) {
-          existing.batches.push({
-            number: detail.lote.number,
-            expiryDate: detail.lote.expiryDate ?? "",
-            quantity: detail.quantity,
-          });
-        }
-      } else {
-        grouped.set(detail.product.id, {
-          product: {
-            id: detail.product.id,
-            codigo: detail.product.codigo,
-            nombre: detail.product.nombre,
-            precioCompra: detail.unitCost,
-          },
-          quantity: detail.quantity,
-          unitCost: convertCurrencyAmount(detail.unitCost, "BOB", purchaseCurrency, purchaseRate),
-          batches: detail.lote
-            ? [{ number: detail.lote.number, expiryDate: detail.lote.expiryDate ?? "", quantity: detail.quantity }]
-            : [],
-        });
-      }
-    }
-    setCart(Array.from(grouped.values()));
-    setEditingPurchaseId(Number(selectedPurchase.id));
-    setSelectedPurchase(null);
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  }
-
-  async function cancelSelectedPurchase() {
-    if (!selectedPurchase?.canEdit) return;
-    try {
-      const requestResponse = await fetch(`/api/compras/${String(selectedPurchase.id)}`, {
-        method: "POST",
-      });
-      const requestResult = (await requestResponse.json()) as { error?: string; success?: boolean };
-      if (!requestResponse.ok || !requestResult.success) {
-        throw new Error(requestResult.error || "No se pudo enviar el código.");
-      }
-      const code = window.prompt("Ingresa el código de 6 dígitos enviado por correo:");
-      if (!code) return;
-      const response = await fetch(`/api/compras/${String(selectedPurchase.id)}`, {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code: code.trim() }),
-      });
-      const result = (await response.json()) as { error?: string; success?: boolean };
-      if (!response.ok || !result.success) throw new Error(result.error || "No se pudo anular la compra.");
-      setSelectedPurchase(null);
-      setSuccess(`Compra #${String(selectedPurchase.id)} anulada y stock revertido.`);
-      await searchPurchases("", historyField);
-    } catch (cancelError) {
-      setError(cancelError instanceof Error ? cancelError.message : "No se pudo anular la compra.");
-    }
-  }
-
-  async function registerPurchase(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setError("");
-    setSuccess("");
-    const rate = Number(exchangeRate);
+  function changeCurrency(next: PurchaseCurrency) {
+    if (next === currency) return;
     if (!isValidPurchaseExchangeRate(rate)) {
-      setError("Ingresa un tipo de cambio válido entre 0.01 y 10,000.");
+      window.alert("Ingresa un tipo de cambio válido antes de cambiar la moneda.");
       return;
     }
+    const convert = (value: number) => convertCurrencyAmount(value, currency, next, rate);
+    setLines((current) => current.map((line) => ({ ...line, unitCost: convert(line.unitCost) })));
+    setForm((current) => ({
+      ...current,
+      discount: convert(Number(current.discount) || 0).toFixed(2),
+      giftCard: convert(Number(current.giftCard) || 0).toFixed(2),
+    }));
+    setCurrency(next);
+  }
+
+  function newPurchase() {
+    window.localStorage.removeItem(draftKey);
+    setForm(emptyForm());
+    setLines([]);
+    setEditingId(null);
+    setCurrency("BOB");
+    setLotIndex(null);
+    setDraftActive(false);
+    setDraftBanner(false);
+  }
+
+  function pause() {
+    if (lines.length) {
+      window.localStorage.setItem(draftKey, JSON.stringify({ form, lines, editingId, currency, exchangeRate, ts: Date.now() }));
+    }
+    setDraftActive(true);
+    notify("Compra pausada y guardada como borrador. Puedes salir con seguridad.");
+  }
+
+  function print() {
+    if (!lines.length) {
+      window.alert("No hay artículos en la compra.");
+      return;
+    }
+    setPrinting({
+      company: data.company,
+      nit: form.nit,
+      supplier: form.name,
+      invoiceNumber: form.invoiceNumber,
+      invoiceDate: form.invoiceDate,
+      discount,
+      total,
+      observation: form.observation,
+      lines,
+    });
+  }
+
+  async function save() {
+    if (lines.length === 0) return window.alert("Agrega al menos un artículo.");
+    if (!form.invoiceDate) return window.alert("La fecha de factura es requerida.");
+    if (total <= 0) return window.alert("El total debe ser mayor a 0.");
+    if (!isValidPurchaseExchangeRate(rate)) return window.alert("Ingresa un tipo de cambio válido entre 0.01 y 10,000.");
+
+    const lotErrors: string[] = [];
+    const items = lines.map((line) => {
+      let inLots = 0;
+      let withoutLot = 0;
+      const lots = line.lots.filter((lot, index) => {
+        const number = lot.number.trim();
+        if (number && lot.expiryDate) {
+          inLots += lot.quantity;
+          return true;
+        }
+        if (!number && !lot.expiryDate) {
+          withoutLot += lot.quantity;
+          inLots += lot.quantity;
+        } else {
+          lotErrors.push(`${line.name}, lote ${index + 1}: ${number ? "falta la fecha de vencimiento." : "falta el número de lote."}`);
+        }
+        return false;
+      });
+      withoutLot += Math.max(0, line.quantity - inLots);
+      if (withoutLot > 0) lotErrors.push(`${line.name}: ${withoutLot} unidad(es) sin lote. Registre número de lote y vencimiento.`);
+      return {
+        productId: line.productId,
+        quantity: lots.reduce((sum, lot) => sum + lot.quantity, 0),
+        unitCost: line.unitCost,
+        salePrice: line.salePrice,
+        lots,
+      };
+    });
+    if (lotErrors.length) {
+      return window.alert(`Revise los lotes. Cada producto debe entrar con número de lote Y fecha de vencimiento:\n\n${lotErrors.join("\n")}`);
+    }
+
+    // Lo escrito en pantalla manda sobre el proveedor elegido antes.
+    const samePicked = form.supplierId && form.name.trim() === form.pickedName && form.nit.trim() === form.pickedNit;
     setSaving(true);
     try {
-      const response = await fetch(editingPurchaseId ? `/api/compras/${editingPurchaseId}` : "/api/compras", {
-        method: editingPurchaseId ? "PUT" : "POST",
+      const response = await fetch(editingId ? `/api/compras/${editingId}` : "/api/compras", {
+        method: editingId ? "PUT" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          branchId: Number(branchId),
-          supplierId: Number(supplierId),
-          invoiceNumber,
-          invoiceDate,
-          authorizationCode,
-          customsDocument,
-          observation,
-          controlCode,
-          discount,
-          giftCard,
+          branchId: data.selectedBranchId,
+          supplierId: samePicked ? form.supplierId : null,
+          supplierNit: form.nit,
+          supplierName: form.name,
+          invoiceNumber: form.invoiceNumber,
+          invoiceDate: form.invoiceDate,
+          authorizationCode: form.authorizationCode,
+          customsDocument: form.customsDocument,
+          observation: form.observation,
+          controlCode: form.controlCode,
+          discount: round(discount),
+          giftCard: round(giftCard),
           currency,
           exchangeRate: rate,
-          items: cart.map(({ product, quantity, unitCost, batches }) => ({
-            productId: product.id,
-            quantity,
-            unitCost,
-            lots: batches,
-          })),
+          items,
         }),
       });
-      const result = (await response.json()) as {
-        error?: string;
-        purchase?: { id: number; total: number; currency: PurchaseCurrency; exchangeRate: number };
-      };
-      if (!response.ok || !result.purchase) {
-        throw new Error(result.error || "No se pudo registrar la compra.");
-      }
-      const selectedSupplier = data.suppliers.find(
-        (supplier) => supplier.id === Number(supplierId),
-      );
-      const selectedBranch = data.branches.find(
-        (branch) => branch.id === Number(branchId),
-      );
-      setData((current) => ({
-        ...current,
-        purchases: [
-          {
-            id: result.purchase!.id,
-            nroFactura: invoiceNumber || null,
-            razonSocial: selectedSupplier?.nombreFiscal ?? null,
-            estado: "ACTIVA",
-            createdAt: new Date().toISOString(),
-            totalPagar: result.purchase!.total,
-            moneda: result.purchase!.currency,
-            tipoCambio: result.purchase!.exchangeRate,
-            sucursal: selectedBranch ? { nombre: selectedBranch.nombre } : null,
-          },
-          ...current.purchases,
-        ].slice(0, 30),
-      }));
-      const enteredTotal = currencyMoney.format(total);
-      setSuccess(
-        currency === "USD"
-          ? `Compra #${result.purchase.id} registrada por ${enteredTotal} (equivalente a ${money.format(result.purchase.total)}).`
-          : `Compra #${result.purchase.id} registrada por ${money.format(result.purchase.total)}.`,
-      );
-      setCart([]);
-      setInvoiceNumber("");
-      setInvoiceDate(getBoliviaDateValue());
-      setAuthorizationCode("");
-      setCustomsDocument("0");
-      setObservation("");
-      setControlCode("0");
-      setDiscount(0);
-      setGiftCard(0);
-      setEditingPurchaseId(null);
-      setCurrency("BOB");
-    } catch (saveError) {
-      setError(
-        saveError instanceof Error ? saveError.message : "No se pudo registrar la compra.",
-      );
+      const result = (await response.json()) as { error?: string; supplierCreated?: boolean; purchase?: { id: number } };
+      if (!response.ok || !result.purchase) throw new Error(result.error || "Error desconocido al guardar");
+      let message = editingId
+        ? `Compra actualizada correctamente. ID: ${result.purchase.id}`
+        : `Compra registrada correctamente. ID: ${result.purchase.id}`;
+      if (result.supplierCreated) message += " — Proveedor creado en PROVEEDORES";
+      notify(message);
+      newPurchase();
+      await load();
+    } catch (error) {
+      window.alert(`Error al guardar la compra:\n${error instanceof Error ? error.message : "Error desconocido"}`);
     } finally {
       setSaving(false);
     }
   }
 
+  async function editPurchase(purchase: PurchaseSummary) {
+    if (!isActivePurchase(purchase)) return window.alert("Esta compra está anulada y solo se puede consultar desde el historial.");
+    if (!isShippingPending(purchase)) return window.alert("El estado de envío al SIAT ya cambió; no se puede editar localmente.");
+    if (!isWithinEditWindow(purchase)) {
+      return window.alert("Esta compra ya tiene más de 24 horas.\n\nNo se puede editar compras después de 24 horas de su creación.\n\nSolo puedes ver sus detalles.");
+    }
+    const response = await fetch(`/api/compras/${purchase.id}`, { cache: "no-store" });
+    const result = (await response.json()) as { purchase?: PurchaseDetail; error?: string };
+    if (!response.ok || !result.purchase) return window.alert(result.error || "No se pudo abrir la compra.");
+    const detail = result.purchase;
+    const purchaseCurrency: PurchaseCurrency = detail.moneda === "USD" ? "USD" : "BOB";
+    const purchaseRate = isValidPurchaseExchangeRate(detail.tipoCambio) ? detail.tipoCambio : 1;
+    const convert = (value: number) => convertCurrencyAmount(value, "BOB", purchaseCurrency, purchaseRate);
+    setCurrency(purchaseCurrency);
+    if (purchaseCurrency === "USD") setExchangeRate(purchaseRate.toFixed(2));
+    setForm({
+      ...emptyForm(),
+      supplierId: detail.idProveedor,
+      pickedName: detail.razonSocial ?? "",
+      pickedNit: detail.nitProveedor ?? "",
+      nit: detail.nitProveedor ?? "",
+      name: detail.razonSocial ?? "",
+      invoiceNumber: detail.nroFactura ?? "",
+      invoiceDate: detail.fechaFactura?.slice(0, 10) ?? today(),
+      authorizationCode: detail.codigoAutorizacion ?? "",
+      customsDocument: detail.nroDuiDim ?? "0",
+      observation: detail.glosa ?? "",
+      controlCode: detail.codigoControl ?? "0",
+      discount: convert(detail.descuento).toFixed(2),
+      giftCard: convert(detail.giftCard).toFixed(2),
+    });
+    setLines(detail.detalles.map((item) => ({
+      productId: item.product.id,
+      name: item.product.nombre,
+      brand: item.product.marca ?? "",
+      barcode: item.product.codigoBarras || item.product.codigo || "",
+      quantity: item.quantity,
+      unitCost: convert(item.unitCost),
+      salePrice: item.salePrice,
+      lots: item.lote ? [{ number: item.lote.number, expiryDate: item.lote.expiryDate ?? "", quantity: item.quantity }] : [],
+    })));
+    setEditingId(detail.id);
+  }
+
+  async function requestCancel(purchase: PurchaseSummary) {
+    if (!window.confirm(`¿Solicitar anulación de la compra #${purchase.id}? Se enviará un código de 6 dígitos por correo. El sistema verificará el stock antes de aplicar cambios.`)) return;
+    const response = await fetch(`/api/compras/${purchase.id}`, { method: "POST" });
+    const result = (await response.json()) as { success?: boolean; message?: string; error?: string };
+    if (!response.ok || !result.success) return window.alert(result.error || "No se pudo enviar el código.");
+    setCancelCode("");
+    setCancelError("");
+    setCancelling({ id: purchase.id, message: `${result.message ?? "Código enviado por correo."} Ingresa aquí el código recibido para confirmar la anulación.` });
+  }
+
+  async function confirmCancel() {
+    if (!cancelling) return;
+    if (!/^\d{6}$/.test(cancelCode)) return setCancelError("Escribe los 6 dígitos que recibiste por correo.");
+    const response = await fetch(`/api/compras/${cancelling.id}`, {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: cancelCode }),
+    });
+    const result = (await response.json()) as { success?: boolean; error?: string };
+    if (!response.ok || !result.success) return setCancelError(result.error || "No se pudo anular la compra.");
+    setCancelling(null);
+    notify(`Compra #${cancelling.id} anulada.`);
+    await load();
+  }
+
+  function pickOrder(order: OrderSummary) {
+    setForm((current) => ({ ...current, name: order.proveedor === "Sin proveedor" ? "" : order.proveedor }));
+    setLines(order.detalles.map((detail) => {
+      const product = data.products.find((item) => item.id === detail.idProducto);
+      return {
+        productId: detail.idProducto,
+        name: product?.nombre ?? detail.producto,
+        brand: product?.marca ?? "",
+        barcode: product?.codigoBarras || product?.codigo || "",
+        quantity: detail.cantidad,
+        unitCost: fromBob(detail.precioUnitario),
+        salePrice: product?.precioVenta ?? 0,
+        lots: [],
+      };
+    }));
+    setEditingId(null);
+  }
+
+  function pickSupplier(supplier: Supplier) {
+    const nit = supplier.numeroDocumento ?? "";
+    setForm((current) => ({
+      ...current,
+      supplierId: supplier.id,
+      pickedName: supplier.nombreFiscal,
+      pickedNit: nit,
+      nit,
+      name: supplier.nombreFiscal,
+      supplierDocument: nit,
+    }));
+  }
+
+  const viewValue = view || (data.consolidated ? "todas" : String(data.selectedBranchId ?? ""));
+  const activeBranchName = data.branches.find((branch) => branch.id === data.selectedBranchId)?.nombre ?? "la sucursal activa";
+
   return (
-    <div className="space-y-5">
-      <header className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--orbix-brand)]">
-            Abastecimiento
-          </p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-950">
-            {editingPurchaseId ? `Editar compra #${editingPurchaseId}` : "Registrar compra"}
-          </h1>
-          <p className="mt-1 text-sm text-slate-500">
-            Registra la recepción y actualiza el stock de la sucursal en una sola operación.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center justify-end gap-3">
-          {editingPurchaseId && (
-            <button
-              type="button"
-              onClick={() => {
-                setEditingPurchaseId(null);
-                setCart([]);
-                setError("");
-                setSuccess("");
-                setCurrency("BOB");
-              }}
-              className="text-sm font-semibold text-slate-600 hover:text-slate-900"
-            >
-              Cancelar edición
-            </button>
-          )}
-          <ModuleToolbar
-            links={[
-              { label: "Productos", href: "/productos" },
-              { label: "Pedidos", href: "/compras/pedidos" },
-              { label: "Proveedores", href: "/proveedores" },
-              { label: "Inventario", href: "/inventario" },
-              { label: "Informes de compras", href: "/compras/reportes" },
-            ]}
-            panelVisible={historyPanelVisible}
-            onTogglePanel={() => setHistoryPanelVisible((visible) => !visible)}
-            collapsed={formCollapsed}
-            onToggleCollapse={() => setFormCollapsed((collapsed) => !collapsed)}
-            collapseLabel="formulario"
-            currency={currency}
-            onCurrencyChange={changeCurrency}
-            exchangeRate={exchangeRate}
-            onExchangeRateChange={setExchangeRate}
-          />
-        </div>
-      </header>
-
-      {error && (
-        <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
-          {error}
-        </p>
+    <div className="flex w-full min-w-0 flex-col gap-2">
+      {touchLayout === "desktop" && (
+      <div className="flex flex-wrap items-center gap-2">
+        <BranchViewSelect branches={data.branches} value={viewValue} onChange={(value) => { setView(value); void load(value); }} />
+        {viewValue !== String(data.selectedBranchId ?? "") && (
+          <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs text-amber-800">Solo lectura · lo que registres se guarda en {activeBranchName}</span>
+        )}
+      </div>
       )}
-      {success && (
-        <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
-          {success}
-        </p>
-      )}
-
-      {(detailLoading || selectedPurchase) && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/40 p-4" role="dialog" aria-modal="true">
-          <section className="max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white shadow-xl">
-            <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
-              <h2 className="font-semibold text-slate-900">
-                {selectedPurchase ? `Compra #${String(selectedPurchase.id)}` : "Cargando compra"}
-              </h2>
-              <button
-                type="button"
-                onClick={() => setSelectedPurchase(null)}
-                className="rounded-lg px-3 py-1.5 text-sm text-slate-500 hover:bg-slate-100"
-              >
-                Cerrar
-              </button>
-            </div>
-            {detailLoading ? (
-              <p className="px-5 py-10 text-center text-sm text-slate-500">Cargando detalles…</p>
-            ) : selectedPurchase ? (
-              <div className="space-y-5 p-5">
-                <dl className="grid gap-3 sm:grid-cols-2">
-                  <div><dt className="text-xs text-slate-500">Proveedor</dt><dd className="text-sm font-medium text-slate-800">{String((selectedPurchase.proveedor as { nombreFiscal?: string } | null)?.nombreFiscal ?? "Proveedor")}</dd></div>
-                  <div><dt className="text-xs text-slate-500">Sucursal</dt><dd className="text-sm font-medium text-slate-800">{String((selectedPurchase.sucursal as { nombre?: string } | null)?.nombre ?? "Sucursal")}</dd></div>
-                  <div><dt className="text-xs text-slate-500">N.º de factura</dt><dd className="text-sm text-slate-800">{String(selectedPurchase.nroFactura ?? "—")}</dd></div>
-                  <div><dt className="text-xs text-slate-500">Fecha</dt><dd className="text-sm text-slate-800">{String(selectedPurchase.fechaFactura ? String(selectedPurchase.fechaFactura).slice(0, 10) : "—")}</dd></div>
-                  <div><dt className="text-xs text-slate-500">Moneda de origen</dt><dd className="text-sm text-slate-800">{String(selectedPurchase.moneda ?? "BOB")}</dd></div>
-                  <div><dt className="text-xs text-slate-500">Tipo de cambio</dt><dd className="text-sm text-slate-800">{Number(selectedPurchase.tipoCambio ?? 1).toFixed(2)}</dd></div>
-                  <div><dt className="text-xs text-slate-500">Estado</dt><dd className="text-sm text-slate-800">{String(selectedPurchase.estado)}</dd></div>
-                  <div><dt className="text-xs text-slate-500">Total a pagar (Bs)</dt><dd className="text-sm font-semibold text-slate-900">{money.format(Number(selectedPurchase.totalPagar))}</dd></div>
-                </dl>
-                <div className="overflow-x-auto rounded-xl border border-slate-200">
-                  <table className="w-full text-left text-sm">
-                    <thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="px-3 py-2">Producto</th><th className="px-3 py-2">Lote</th><th className="px-3 py-2 text-right">Cantidad</th><th className="px-3 py-2 text-right">Costo</th></tr></thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {(selectedPurchase.detalles as Array<{ id: number; quantity: number; unitCost: number; product: { nombre: string; codigo: string | null }; lote: { number: string; expiryDate: string | null } | null }>).map((detail) => (
-                        <tr key={detail.id}>
-                          <td className="px-3 py-2.5">{detail.product.nombre}</td>
-                          <td className="px-3 py-2.5 text-slate-600">{detail.lote ? `${detail.lote.number}${detail.lote.expiryDate ? ` · ${detail.lote.expiryDate}` : ""}` : "Sin lote"}</td>
-                          <td className="px-3 py-2.5 text-right tabular-nums">{detail.quantity}</td>
-                          <td className="px-3 py-2.5 text-right tabular-nums">{money.format(detail.unitCost)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                {selectedPurchase.canEdit ? (
-                  <div className="flex flex-wrap justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setConfirmCancelPurchase(true)}
-                      className="h-9 rounded-lg border border-rose-200 px-3 text-xs font-semibold text-rose-700 hover:bg-rose-50"
-                    >
-                      Anular compra
-                    </button>
-                    <button
-                      type="button"
-                      onClick={startEditingPurchase}
-                      className="h-9 rounded-lg bg-emerald-700 px-3 text-xs font-semibold text-white hover:bg-emerald-800"
-                    >
-                      Editar compra
-                    </button>
-                  </div>
-                ) : (
-                  <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
-                    Esta compra ya no permite edición local por estado o por haber superado 24 horas.
-                  </p>
-                )}
+    <div className="gc-reg flex h-[calc(100vh-156px)] min-h-[520px] overflow-hidden border border-slate-200 bg-white">
+      <div className="gc-reg-main flex min-w-0 flex-1 flex-col overflow-y-auto">
+        <div className="gc-reg-bar flex shrink-0 flex-wrap items-center justify-end gap-3 bg-[var(--orbix-brand)] px-4 py-1.5 text-sm text-white">
+          <button type="button" role="switch" aria-checked={panelVisible} onClick={() => setPanelVisible((visible) => !visible)} className="flex items-center gap-1.5">
+            {panelVisible ? "Ocultar panel" : "Mostrar panel"}
+            <span className={`relative inline-block h-5 w-9 rounded-full ${panelVisible ? "bg-white" : "bg-white/30"}`}>
+              <span className={`absolute top-0.5 size-4 rounded-full shadow ${panelVisible ? "left-[18px] bg-[var(--orbix-brand)]" : "left-0.5 bg-white"}`} />
+            </span>
+          </button>
+          <div className="relative">
+            <button type="button" aria-label="Opciones" title="Opciones" aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)} className="grid size-7 place-items-center"><MoreHorizontal size={20} /></button>
+            {menuOpen && (
+              <div className="absolute right-0 top-full z-40 min-w-44 overflow-hidden rounded-md border border-slate-200 bg-white text-slate-700 shadow-lg">
+                {[["Productos", "/productos"], ["Pedidos", "/compras/pedidos"], ["Proveedores", "/proveedores"]].map(([label, href]) => (
+                  <Link key={href} href={href} className="block border-b border-slate-100 px-4 py-2.5 hover:bg-slate-50">{label}</Link>
+                ))}
               </div>
-            ) : null}
-          </section>
+            )}
+          </div>
+          <label className="flex items-center gap-1">
+            Moneda
+            <select value={currency} onChange={(event) => { if (isPurchaseCurrency(event.target.value)) changeCurrency(event.target.value); }} className="h-7 rounded border border-white/40 bg-[var(--orbix-brand)] px-1">
+              <option value="BOB">Bs</option>
+              <option value="USD">USD</option>
+            </select>
+          </label>
+          <label className="flex items-center gap-1">
+            T.C.:
+            <input aria-label="Tipo de cambio" type="number" step="0.01" value={exchangeRate} onChange={(event) => setExchangeRate(event.target.value)} className="h-7 w-16 rounded border border-white/40 bg-white/15 text-center" />
+          </label>
+          <button type="button" aria-label="Colapsar" title="Colapsar" onClick={() => setFormVisible((visible) => !visible)} className="rounded border border-white/30 bg-white/20 px-3 py-1"><ChevronUp size={14} /></button>
         </div>
-      )}
-      {confirmCancelPurchase && selectedPurchase?.canEdit === true && (
-        <ModalDialog
-          title="Anular compra"
-          description={`¿Anular la compra #${String(selectedPurchase.id)}? Se revertirá el stock recibido.`}
-          confirmLabel="Anular compra"
-          destructive
-          onClose={() => setConfirmCancelPurchase(false)}
-          onConfirm={() => {
-            setConfirmCancelPurchase(false);
-            void cancelSelectedPurchase();
-          }}
+
+        {touchLayout === "mobile" && (
+          <button type="button" aria-expanded={formVisible} onClick={() => setFormVisible((visible) => !visible)} className="gc-sec">
+            <span>Proveedor y factura{form.name ? ` · ${form.name}` : ""}</span>
+            <ChevronDown size={18} className={formVisible ? "gc-rot" : ""} />
+          </button>
+        )}
+
+        {formVisible && (
+          <div className="gc-reg-form shrink-0 space-y-2 border-b border-slate-200 px-4 py-2.5 text-sm text-slate-600">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <label className="flex items-center gap-2 whitespace-nowrap">NIT Proveedor:<input {...field("nit")} maxLength={50} className={`${underline} w-36`} /></label>
+              <label className="flex min-w-64 flex-1 items-center gap-2 whitespace-nowrap">Nombre Fiscal / Razón Social:<input {...field("name")} maxLength={200} className={`${underline} min-w-0 flex-1`} /></label>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <div className="flex items-center gap-2 whitespace-nowrap">
+                Nro. de Factura:
+                <input aria-label="Con factura" type="checkbox" checked={form.invoiceChecked} onChange={(event) => setForm((current) => ({ ...current, invoiceChecked: event.target.checked }))} />
+                <input aria-label="Número de factura" {...field("invoiceNumber")} maxLength={100} className={`${underline} w-24`} />
+              </div>
+              <label className="flex items-center gap-2 whitespace-nowrap">Fecha de Factura:<input type="date" {...field("invoiceDate")} className="h-7 rounded border border-slate-300 px-2" /></label>
+              <label className="flex min-w-60 flex-1 items-center gap-2 whitespace-nowrap">Código de Autorización:<input {...field("authorizationCode")} maxLength={100} className={`${underline} min-w-0 flex-1`} /></label>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <label className="flex items-center gap-2 whitespace-nowrap">Nro. DUI/DIM:<input {...field("customsDocument")} maxLength={100} className={`${underline} w-20`} /></label>
+              <label className="flex items-center gap-2 whitespace-nowrap">Nro. Doc. Proveedor<input {...field("supplierDocument")} maxLength={100} className={`${underline} w-32`} /></label>
+              <label className="flex min-w-60 flex-1 items-center gap-2 whitespace-nowrap">Glosa / Observación:<input {...field("observation")} maxLength={500} className={`${underline} min-w-0 flex-1`} /></label>
+            </div>
+          </div>
+        )}
+
+        {touchLayout !== "desktop" && (
+          <div className="gc-products-head">
+            <span className="gc-sec-title">Productos</span>
+            <button type="button" onClick={() => setPanelVisible(true)} className="gc-add-products"><PackagePlus size={18} /> Agregar productos</button>
+          </div>
+        )}
+        <div className="gc-reg-barcode flex shrink-0 items-center gap-2.5 border-b border-[var(--orbix-brand)] bg-[var(--orbix-brand-soft)] px-4 py-1.5">
+          <input ref={barcodeRef} value={barcode} onChange={(event) => setBarcode(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") addByBarcode(); }} placeholder="Código de barras... (F9)" className="h-8 w-56 rounded border border-slate-300 bg-white px-2.5 text-sm" />
+          <div className="h-6 flex-1 rounded bg-[var(--orbix-brand)]" />
+        </div>
+
+        <div className="gc-lines min-h-32 flex-1 overflow-auto">
+          {lines.length === 0 ? (
+            <p className="p-5 text-center text-sm text-slate-400">Sin artículos. Agrega productos desde el panel o por código de barras.</p>
+          ) : (
+            <table className="gc-lines-table w-full min-w-[840px] border-collapse text-sm">
+              <thead className="sticky top-0 bg-[var(--orbix-brand)] text-white">
+                <tr>
+                  {["Nombre Comercial", "Marca", "Lote", "Cantidad", `P. Unit ${currencyLabel}`, `P. Total ${currencyLabel}`, "P. Venta Bs", "Vencimiento", "Acciones"].map((header) => (
+                    <th key={header} className="px-2 py-2 text-left font-bold">{header}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {lines.map((line, index) => (
+                  <tr key={`${line.productId}-${index}`} className="border-b border-slate-200 even:bg-slate-50">
+                    <td className="px-2 py-2 font-semibold">{line.name}</td>
+                    <td className="px-2 py-2">{line.brand || "—"}</td>
+                    <td className="px-2 py-2 font-mono text-xs">{line.barcode || line.lots[0]?.number || "—"}</td>
+                    <td className="px-2 py-2"><input aria-label={`Cantidad de ${line.name}`} type="number" min="1" step="1" value={line.quantity} onChange={(event) => changeQuantity(index, event.target.value)} className={`${cellInput} !w-16 text-center`} /></td>
+                    <td className="px-2 py-2"><input aria-label={`Precio unitario de ${line.name}`} type="number" min="0" step="0.01" value={line.unitCost} onChange={(event) => updateLine(index, { unitCost: Math.max(0, round(Number(event.target.value) || 0)) })} className={cellInput} /></td>
+                    <td className="px-2 py-2 text-right font-bold tabular-nums text-green-600">{(line.quantity * line.unitCost).toFixed(2)}</td>
+                    <td className="px-2 py-2"><input aria-label={`Precio de venta de ${line.name}`} type="number" min="0" step="0.01" value={line.salePrice} onChange={(event) => updateLine(index, { salePrice: Math.max(0, round(Number(event.target.value) || 0)) })} className={cellInput} /></td>
+                    <td className="px-2 py-2"><button type="button" title="Editar vencimiento y lotes" onClick={() => openLots(index)} className="w-24 rounded border border-blue-300 bg-blue-50 px-1.5 py-1 text-xs font-semibold text-blue-700">{line.lots[0]?.expiryDate || "SIN LOTE"}</button></td>
+                    <td className="px-2 py-2 text-center"><button type="button" aria-label="Quitar artículo" title="Quitar artículo" onClick={() => setLines((current) => current.filter((_, position) => position !== index))} className="rounded bg-red-600 px-2.5 py-1 text-white"><X size={13} /></button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {touchLayout !== "desktop" && lines.length > 0 && (
+            <div className="gc-cards">
+              {lines.map((line, index) => (
+                <article key={`${line.productId}-${index}`} className="gc-card">
+                  <header className="gc-card-head">
+                    <div>
+                      <strong>{line.name}</strong>
+                      <span>{[line.brand, line.barcode].filter(Boolean).join(" · ") || "—"}</span>
+                    </div>
+                    <button type="button" aria-label="Quitar artículo" onClick={() => setLines((current) => current.filter((_, position) => position !== index))} className="gc-card-remove"><X size={18} /></button>
+                  </header>
+                  <div className="gc-card-grid">
+                    <div className="gc-field">
+                      <span>Cantidad</span>
+                      <div className="gc-stepper">
+                        <button type="button" aria-label={`Menos ${line.name}`} onClick={() => changeQuantity(index, String(line.quantity - 1))}><Minus size={16} /></button>
+                        <input aria-label={`Cantidad de ${line.name}`} type="number" inputMode="numeric" min="1" step="1" value={line.quantity} onChange={(event) => changeQuantity(index, event.target.value)} />
+                        <button type="button" aria-label={`Más ${line.name}`} onClick={() => changeQuantity(index, String(line.quantity + 1))}><Plus size={16} /></button>
+                      </div>
+                    </div>
+                    <label className="gc-field">
+                      <span>P. Unit {currencyLabel}</span>
+                      <input aria-label={`Precio unitario de ${line.name}`} type="number" inputMode="decimal" min="0" step="0.01" value={line.unitCost} onChange={(event) => updateLine(index, { unitCost: Math.max(0, round(Number(event.target.value) || 0)) })} />
+                    </label>
+                    <label className="gc-field">
+                      <span>P. Venta Bs</span>
+                      <input aria-label={`Precio de venta de ${line.name}`} type="number" inputMode="decimal" min="0" step="0.01" value={line.salePrice} onChange={(event) => updateLine(index, { salePrice: Math.max(0, round(Number(event.target.value) || 0)) })} />
+                    </label>
+                    <div className="gc-field">
+                      <span>P. Total {currencyLabel}</span>
+                      <strong className="gc-card-total">{(line.quantity * line.unitCost).toFixed(2)}</strong>
+                    </div>
+                  </div>
+                  <button type="button" onClick={() => openLots(index)} className="gc-lot-btn">Lote y vencimiento: <strong>{line.lots[0]?.expiryDate || "SIN LOTE"}</strong></button>
+                </article>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {touchLayout === "mobile" && <div className="gc-sec-static">Totales</div>}
+        <div className="gc-totals flex shrink-0 justify-end gap-8 px-4 py-1.5 text-sm font-bold">
+          <span>Total: {subtotal.toFixed(2)}</span>
+          <span>Importe: {subtotal.toFixed(2)}</span>
+        </div>
+        <div className="gc-totals-form flex shrink-0 items-start justify-between border-t border-slate-200 px-4 py-1.5 text-sm text-slate-600">
+          <label>Código de Control:<br /><input {...field("controlCode")} maxLength={100} className={`${underline} w-20`} /></label>
+          <div className="flex flex-col items-end gap-1">
+            <label className="flex items-center gap-2">
+              <span className="font-semibold text-red-600">Descuento General</span>
+              <input type="number" min="0" step="0.01" {...field("discount")} className="h-7 w-20 rounded border border-slate-300 px-1.5 text-right" />
+              <span className="w-12 text-right">{discount.toFixed(2)}</span>
+            </label>
+            <label className="flex items-center gap-2">Gift Card:<input type="number" min="0" step="0.01" {...field("giftCard")} className="h-7 w-20 rounded border border-slate-300 px-1.5 text-right" /></label>
+          </div>
+        </div>
+        <div className="gc-totals-sum flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-4 py-2 text-sm">
+          <div className="flex gap-5">
+            <span>Cantidad: <strong>{lines.reduce((sum, line) => sum + line.quantity, 0).toFixed(2)}</strong></span>
+            <span>Saldo: <strong className="text-red-600">0.00</strong></span>
+            <span className="text-green-600">$us: <strong>{dollars.toFixed(2)}</strong></span>
+          </div>
+          <div className="text-lg font-bold">Total a pagar: <span className="text-xl">{total.toFixed(2)}</span></div>
+        </div>
+        <div className="gc-actions flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-4 py-2 text-sm font-semibold text-white">
+          <div className="flex items-center gap-2.5">
+            <button type="button" onClick={newPurchase} className="h-9 rounded bg-slate-800 px-5">+ Nuevo</button>
+            <button type="button" onClick={() => window.alert("Función de pago en desarrollo.")} className="inline-flex h-9 items-center gap-1.5 rounded bg-amber-500 px-5"><CreditCard size={14} /> Pagar</button>
+            <button type="button" onClick={pause} className="inline-flex h-9 items-center gap-1.5 rounded bg-violet-700 px-5"><Pause size={14} /> Pausar</button>
+            {draftActive && <span className="rounded-full bg-amber-400 px-2.5 py-1 text-xs font-bold text-slate-900">BORRADOR ACTIVO</span>}
+          </div>
+          <div className="flex gap-2.5">
+            <button type="button" onClick={print} className="inline-flex h-9 items-center gap-1.5 rounded bg-slate-500 px-5"><Printer size={14} /> Imprimir</button>
+            <button type="button" onClick={() => void save()} disabled={saving} className="gc-save-inline inline-flex h-10 items-center gap-1.5 rounded bg-[var(--orbix-brand)] px-10 text-base font-bold disabled:opacity-60"><Save size={16} /> {saving ? "Guardando..." : "Guardar"}</button>
+          </div>
+        </div>
+      </div>
+
+      {panelVisible && touchLayout !== "desktop" && <div className="gc-panel-backdrop" onClick={() => setPanelVisible(false)} aria-hidden="true" />}
+      {panelVisible && (
+        <PurchasePanel
+          onClose={touchLayout !== "desktop" ? () => setPanelVisible(false) : undefined}
+          products={data.products}
+          suppliers={data.suppliers}
+          purchases={data.purchases}
+          orders={orders}
+          onOpen={(tab) => { if (tab === "pedidos") void loadOrders(); else void load(); }}
+          onRefreshProducts={() => void load()}
+          onPickProduct={addProduct}
+          onPickOrder={pickOrder}
+          onPickSupplier={pickSupplier}
+          onEditPurchase={(purchase) => void editPurchase(purchase)}
+          onCancelPurchase={(purchase) => void requestCancel(purchase)}
         />
       )}
 
-      <div className="flex min-h-[620px] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm lg:h-[calc(100vh-220px)] lg:min-h-[600px] lg:flex-row">
-        {formCollapsed ? (
-          <p className="flex-1 p-4 text-xs text-slate-600">
-            Formulario de compra colapsado. Usa «Expandir» para continuar registrando.
-          </p>
-        ) : loading ? (
-          <div className="flex-1 p-8 text-sm text-slate-500">
-            Cargando proveedores y catálogo…
+      {touchLayout === "mobile" && (
+        <div className="gc-savebar">
+          <div>
+            <span>Total a pagar</span>
+            <strong>{currencyLabel} {total.toFixed(2)}</strong>
           </div>
-        ) : (
-          <form onSubmit={registerPurchase} className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto p-3 lg:w-[42%] lg:flex-none">
-          <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-3">
-              <div>
-                <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--orbix-brand)]">
-                  Datos de compra
-                </p>
-                <h2 className="mt-0.5 text-sm font-semibold text-slate-900">Proveedor y documento</h2>
-              </div>
-              <label className="flex items-center gap-2 text-xs font-medium text-slate-600">
-                Sucursal
-                <select
-                  required
-                  value={branchId}
-                  onChange={(event) => setBranchId(event.target.value)}
-                  className="h-9 min-w-40 rounded-md border border-slate-200 bg-white px-2.5 text-sm text-slate-800"
-                >
-                  {data.branches.map((branch) => (
-                    <option key={branch.id} value={branch.id}>{branch.nombre}</option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            <div className="grid gap-x-4 gap-y-3 p-4 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4">
-              <label className="block">
-                <span className="mb-1 block text-[11px] font-medium text-slate-600">Proveedor / razón social</span>
-                <select
-                  required
-                  value={supplierId}
-                  onChange={(event) => setSupplierId(event.target.value)}
-                  className="h-9 w-full rounded-md border border-slate-300 bg-white px-2.5 text-sm text-slate-800"
-                >
-                  {data.suppliers.map((supplier) => (
-                    <option key={supplier.id} value={supplier.id}>{supplier.nombreFiscal}</option>
-                  ))}
-                </select>
-                {data.suppliers.length === 0 && (
-                  <span className="mt-1 block text-xs text-amber-700">Registra un proveedor activo antes de continuar.</span>
-                )}
-              </label>
-              <label className="block">
-                <span className="mb-1 block text-[11px] font-medium text-slate-600">NIT / documento proveedor</span>
-                <input
-                  readOnly
-                  value={data.suppliers.find((supplier) => supplier.id === Number(supplierId))?.numeroDocumento ?? ""}
-                  placeholder="No registrado"
-                  className="h-9 w-full rounded-md border border-slate-200 bg-slate-50 px-2.5 text-sm text-slate-600"
-                />
-              </label>
-              <label className="block">
-                <span className="mb-1 block text-[11px] font-medium text-slate-600">N.º de factura</span>
-                <input
-                  value={invoiceNumber}
-                  onChange={(event) => setInvoiceNumber(event.target.value)}
-                  maxLength={100}
-                  className="h-9 w-full rounded-md border border-slate-300 px-2.5 text-sm"
-                />
-              </label>
-              <label className="block">
-                <span className="mb-1 block text-[11px] font-medium text-slate-600">Fecha de factura</span>
-                <input
-                  type="date"
-                  required
-                  value={invoiceDate}
-                  onChange={(event) => setInvoiceDate(event.target.value)}
-                  className="h-9 w-full rounded-md border border-slate-300 bg-white px-2.5 text-sm"
-                />
-              </label>
-              <label className="block">
-                <span className="mb-1 block text-[11px] font-medium text-slate-600">Código de autorización</span>
-                <input
-                  value={authorizationCode}
-                  onChange={(event) => setAuthorizationCode(event.target.value)}
-                  maxLength={100}
-                  className="h-9 w-full rounded-md border border-slate-300 px-2.5 text-sm"
-                />
-              </label>
-              <label className="block">
-                <span className="mb-1 block text-[11px] font-medium text-slate-600">N.º DUI / DIM</span>
-                <input
-                  value={customsDocument}
-                  onChange={(event) => setCustomsDocument(event.target.value)}
-                  maxLength={100}
-                  className="h-9 w-full rounded-md border border-slate-300 px-2.5 text-sm"
-                />
-              </label>
-              <label className="block">
-                <span className="mb-1 block text-[11px] font-medium text-slate-600">Código de control</span>
-                <input
-                  value={controlCode}
-                  onChange={(event) => setControlCode(event.target.value)}
-                  maxLength={100}
-                  className="h-9 w-full rounded-md border border-slate-300 px-2.5 text-sm"
-                />
-              </label>
-              <label className="block xl:col-span-2">
-                <span className="mb-1 block text-[11px] font-medium text-slate-600">Glosa / observación</span>
-                <input
-                  value={observation}
-                  onChange={(event) => setObservation(event.target.value)}
-                  maxLength={500}
-                  className="h-9 w-full rounded-md border border-slate-300 px-2.5 text-sm"
-                />
-              </label>
+          <button type="button" onClick={() => void save()} disabled={saving}><Save size={18} /> {saving ? "Guardando..." : "Guardar"}</button>
+        </div>
+      )}
+
+      {lotIndex !== null && lines[lotIndex] && (
+        <LotModal
+          line={lines[lotIndex]}
+          onChange={(lots) => updateLine(lotIndex, { lots, quantity: lots.reduce((sum, lot) => sum + lot.quantity, 0) })}
+          onClose={() => setLotIndex(null)}
+        />
+      )}
+
+      {draftBanner && (
+        <div className="gc-draft fixed inset-x-0 top-0 z-[70] flex items-center justify-between gap-3 border-b-2 border-amber-300 bg-amber-100 px-5 py-3 text-sm text-amber-900 shadow">
+          <span><strong>Encontramos una compra en borrador.</strong> Puedes continuar desde donde la dejaste.</span>
+          <span className="flex gap-2">
+            <button type="button" onClick={newPurchase} className="rounded bg-slate-500 px-3 py-1.5 font-semibold text-white">Descartar</button>
+            <button type="button" onClick={() => { setDraftBanner(false); notify("Continuando con el borrador guardado..."); }} className="rounded bg-blue-600 px-3 py-1.5 font-semibold text-white">Continuar</button>
+          </span>
+        </div>
+      )}
+
+      {toast && <div role="status" className="fixed right-5 top-5 z-[90] rounded-lg border-l-4 border-green-600 bg-green-100 px-5 py-3 text-sm font-semibold text-green-900 shadow-lg">{toast}</div>}
+
+      {printing && (
+        <ModalDialog title="Seleccionar Formato de Impresión" description="Elige el formato en el que deseas imprimir el documento:" onClose={() => setPrinting(null)}>
+          <div className="space-y-3">
+            {([["letter", "Hoja Carta", "Formato estándar 8.5\" × 11\"", FileText], ["thermal", "Ticket", "Papel térmico de 80 mm", Receipt]] as const).map(([format, title, detail, Icon]) => (
+              <button key={format} type="button" onClick={() => { setPreview(purchasePrintHtml(printing, format)); setPrinting(null); }} className="flex w-full items-center gap-4 rounded-md border-2 border-slate-200 bg-slate-50 p-4 text-left hover:border-emerald-600">
+                <Icon size={26} className="text-emerald-700" />
+                <span><span className="block text-sm font-bold">{title}</span><span className="text-xs text-slate-500">{detail}</span></span>
+              </button>
+            ))}
+            <button type="button" onClick={() => setPrinting(null)} className="ml-auto block h-9 rounded bg-slate-500 px-5 text-sm font-semibold text-white">Cancelar</button>
+          </div>
+        </ModalDialog>
+      )}
+      {preview && <PrintPreview title="Registro de compra" html={preview} onClose={() => setPreview(null)} />}
+
+      {cancelling && (
+        <div className="orbix-modal-overlay fixed inset-0 z-[70] grid place-items-center bg-black/50 p-4">
+          <section role="dialog" aria-modal="true" aria-label="Verificar código de anulación" className="orbix-modal w-full max-w-[420px] rounded-xl bg-white p-6 shadow-2xl">
+            <h3 className="text-lg font-semibold">Verificar código de anulación</h3>
+            <p className="mt-2 text-sm text-slate-600">{cancelling.message}</p>
+            <label className="mt-3 block text-sm font-semibold">
+              Código de seguridad
+              <input autoFocus inputMode="numeric" maxLength={6} placeholder="000000" value={cancelCode} onChange={(event) => setCancelCode(event.target.value.trim())} onKeyDown={(event) => { if (event.key === "Enter") void confirmCancel(); if (event.key === "Escape") setCancelling(null); }} className="mt-1 w-full rounded border border-slate-400 px-3 py-2.5 text-center text-xl tracking-[6px]" />
+            </label>
+            {cancelError && <p role="alert" className="mt-2 text-sm text-red-700">{cancelError}</p>}
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" onClick={() => setCancelling(null)} className="rounded border border-slate-300 px-3.5 py-2 text-sm">Cancelar</button>
+              <button type="button" onClick={() => void confirmCancel()} className="rounded bg-red-700 px-3.5 py-2 text-sm font-semibold text-white">Verificar y anular</button>
             </div>
           </section>
-
-          <label className="block rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
-            <span className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-medium text-slate-600">
-              <span>Código de barras / buscar producto</span>
-              <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] text-slate-500">F9 para enfocar</span>
-            </span>
-            <span className="flex h-10 items-center gap-2 rounded-md border border-slate-300 px-3 focus-within:border-[var(--orbix-brand)] focus-within:ring-2 focus-within:ring-[var(--orbix-brand-soft)]">
-              <Search size={16} className="shrink-0 text-slate-400" />
-              <input
-                ref={productSearchRef}
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    const match = data.products.find(
-                      (product) => product.codigo?.trim().toLocaleLowerCase("es") === search.trim().toLocaleLowerCase("es"),
-                    );
-                    if (match) addProduct(match);
-                  }
-                }}
-                maxLength={100}
-                placeholder="Escanea el código o escribe nombre / código del producto"
-                className="h-full min-w-0 flex-1 text-sm outline-none"
-              />
-            </span>
-            {suggestions.length > 0 && (
-              <span className="mt-2 block overflow-hidden rounded-lg border border-slate-200 bg-white">
-                {suggestions.map((product) => (
-                  <button
-                    type="button"
-                    key={product.id}
-                    onClick={() => addProduct(product)}
-                    className="flex w-full items-center justify-between gap-3 border-b border-slate-100 px-3 py-2.5 text-left text-sm last:border-0 hover:bg-[var(--orbix-brand-soft)]"
-                  >
-                    <span className="min-w-0">
-                      <span className="block truncate font-medium text-slate-800">{product.nombre}</span>
-                      <span className="mt-0.5 block text-xs text-slate-500">{product.codigo || "Sin código"}</span>
-                    </span>
-                    <span className="shrink-0 text-xs tabular-nums text-slate-500">
-                      Último costo {money.format(product.precioCompra)}
-                    </span>
-                  </button>
-                ))}
-              </span>
-            )}
-          </label>
-
-          <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3">
-              <div>
-                <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--orbix-brand)]">Detalle</p>
-                <h2 className="mt-0.5 text-sm font-semibold text-slate-900">Productos recibidos</h2>
-              </div>
-              <span className="text-xs text-slate-500">{cart.length} {cart.length === 1 ? "línea" : "líneas"}</span>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[860px] text-left text-sm">
-                <thead className="bg-[var(--orbix-brand)] text-[10px] uppercase tracking-wide text-white">
-                  <tr>
-                    <th className="px-4 py-2.5 font-semibold">Producto</th>
-                    <th className="w-32 px-3 py-2.5 text-right font-semibold">Unidades</th>
-                    <th className="w-40 px-3 py-2.5 text-right font-semibold">Costo unitario ({currency === "USD" ? "USD" : "Bs"})</th>
-                    <th className="w-40 px-4 py-2.5 text-right font-semibold">Importe</th>
-                    <th className="w-16 px-3 py-2.5 text-center font-semibold">Quitar</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {cart.length === 0 ? (
-                    <tr>
-                      <td colSpan={5} className="h-28 px-4 text-center text-sm text-slate-500">
-                        Busca o escanea un producto para añadirlo a la compra.
-                      </td>
-                    </tr>
-                  ) : (
-                    cart.map(({ product, quantity, unitCost, batches }) => {
-                      const batchQuantity = batches.reduce((sum, batch) => sum + batch.quantity, 0);
-                      return (
-                        <tr key={product.id} className="align-top even:bg-slate-50/60">
-                          <td className="min-w-64 px-4 py-3">
-                            <span className="block font-medium text-slate-800">{product.nombre}</span>
-                            <span className="mt-0.5 block text-xs text-slate-500">{product.codigo || "Sin código"}</span>
-                            <details className="mt-2 rounded-md border border-slate-200 bg-white px-2.5 py-1.5">
-                              <summary className="cursor-pointer text-[11px] font-medium text-slate-600">
-                                Lotes y vencimientos ({batches.length})
-                                {invalidBatchLines.some((line) => line.product.id === product.id) && (
-                                  <span className="ml-2 text-amber-700">Completar</span>
-                                )}
-                              </summary>
-                              <p className="mt-2 text-[11px] text-slate-500">
-                                Asigna cada unidad recibida a un lote con fecha de vencimiento.
-                              </p>
-                              {batches.map((batch, index) => (
-                                <div key={index} className="mt-2 grid grid-cols-1 items-end gap-2 sm:grid-cols-[minmax(120px,1fr)_minmax(140px,1fr)_90px_32px]">
-                                  <label className="text-[10px] text-slate-500">
-                                    N.º de lote
-                                    <input
-                                      value={batch.number}
-                                      maxLength={100}
-                                      onChange={(event) => updateBatch(product.id, index, { number: event.target.value })}
-                                      className="mt-1 h-8 w-full rounded border border-slate-300 px-2 text-xs text-slate-800"
-                                    />
-                                  </label>
-                                  <label className="text-[10px] text-slate-500">
-                                    Vencimiento
-                                    <input
-                                      type="date"
-                                      value={batch.expiryDate}
-                                      onChange={(event) => updateBatch(product.id, index, { expiryDate: event.target.value })}
-                                      className="mt-1 h-8 w-full rounded border border-slate-300 px-2 text-xs text-slate-800"
-                                    />
-                                  </label>
-                                  <label className="text-[10px] text-slate-500">
-                                    Unidades
-                                    <input
-                                      type="number"
-                                      min="1"
-                                      max="100000"
-                                      step="1"
-                                      value={batch.quantity}
-                                      onChange={(event) => updateBatch(product.id, index, { quantity: Number(event.target.value) })}
-                                      className="mt-1 h-8 w-full rounded border border-slate-300 px-1.5 text-xs text-slate-800"
-                                    />
-                                  </label>
-                                  <button
-                                    type="button"
-                                    onClick={() => removeBatch(product.id, index)}
-                                    className="grid size-8 place-items-center rounded-md text-slate-400 hover:bg-rose-50 hover:text-rose-700"
-                                    aria-label={`Quitar lote ${index + 1} de ${product.nombre}`}
-                                  >
-                                    <Trash2 size={14} />
-                                  </button>
-                                </div>
-                              ))}
-                              <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => addBatch(product.id)}
-                                  className="rounded border border-slate-300 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
-                                >
-                                  Agregar lote
-                                </button>
-                                {batches.length > 0 && (
-                                  <span className={`text-[11px] ${batchQuantity === quantity ? "text-emerald-700" : "text-amber-700"}`}>
-                                    Total por lote: {batchQuantity} / {quantity}
-                                  </span>
-                                )}
-                              </div>
-                            </details>
-                          </td>
-                          <td className="px-3 py-3 text-right">
-                            <input
-                              aria-label={`Unidades de ${product.nombre}`}
-                              type="number"
-                              required
-                              min="1"
-                              max="100000"
-                              step="1"
-                              value={quantity}
-                              onChange={(event) => updateLine(product.id, { quantity: Number(event.target.value) })}
-                              className="h-9 w-24 rounded-md border border-slate-300 px-2 text-right text-sm tabular-nums text-slate-800"
-                            />
-                          </td>
-                          <td className="px-3 py-3 text-right">
-                            <input
-                              aria-label={`Costo unitario de ${product.nombre}`}
-                              type="number"
-                              required
-                              min="0.01"
-                              max="1000000"
-                              step="0.01"
-                              value={unitCost}
-                              onChange={(event) => updateLine(product.id, { unitCost: Number(event.target.value) })}
-                              className="h-9 w-32 rounded-md border border-slate-300 px-2 text-right text-sm tabular-nums text-slate-800"
-                            />
-                          </td>
-                          <td className="px-4 py-3 text-right font-semibold tabular-nums text-slate-800">
-                            {currencyMoney.format(quantity * unitCost)}
-                          </td>
-                          <td className="px-3 py-3 text-center">
-                            <button
-                              type="button"
-                              onClick={() => setCart((current) => current.filter((line) => line.product.id !== product.id))}
-                              className="inline-grid size-8 place-items-center rounded-md text-slate-400 hover:bg-rose-50 hover:text-rose-700"
-                              aria-label={`Quitar ${product.nombre}`}
-                            >
-                              <Trash2 size={15} />
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-            {invalidBatchLines.length > 0 && (
-              <p role="alert" className="border-t border-amber-100 bg-amber-50 px-4 py-2 text-xs text-amber-800">
-                Completa número, vencimiento y cantidad de cada lote antes de registrar.
-              </p>
-            )}
-          </section>
-
-          <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(320px,0.8fr)] lg:items-end">
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="block">
-                  <span className="mb-1 block text-[11px] font-medium text-slate-600">
-                    Descuento general ({currency === "USD" ? "USD" : "Bs"})
-                  </span>
-                  <input
-                    type="number"
-                    min="0"
-                    max="1000000"
-                    step="0.01"
-                    value={discount}
-                    onChange={(event) => setDiscount(Number(event.target.value))}
-                    className="h-9 w-full rounded-md border border-slate-300 px-2.5 text-sm"
-                  />
-                </label>
-                <label className="block">
-                  <span className="mb-1 block text-[11px] font-medium text-slate-600">
-                    Gift card ({currency === "USD" ? "USD" : "Bs"})
-                  </span>
-                  <input
-                    type="number"
-                    min="0"
-                    max="1000000"
-                    step="0.01"
-                    value={giftCard}
-                    onChange={(event) => setGiftCard(Number(event.target.value))}
-                    className="h-9 w-full rounded-md border border-slate-300 px-2.5 text-sm"
-                  />
-                </label>
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-4 border-t border-slate-100 pt-3 lg:border-l lg:border-t-0 lg:pl-5 lg:pt-0">
-                <dl className="min-w-40 space-y-1 text-xs">
-                  <div className="flex justify-between gap-5 text-slate-500">
-                    <dt>Importe</dt><dd className="tabular-nums">{currencyMoney.format(subtotal)}</dd>
-                  </div>
-                  <div className="flex justify-between gap-5 text-slate-500">
-                    <dt>Descuento</dt><dd className="tabular-nums">-{currencyMoney.format(discount)}</dd>
-                  </div>
-                  <div className="flex justify-between gap-5 text-slate-500">
-                    <dt>Gift card</dt><dd className="tabular-nums">-{currencyMoney.format(giftCard)}</dd>
-                  </div>
-                  <div className="flex justify-between gap-5 border-t border-slate-200 pt-1.5 text-sm font-bold text-slate-900">
-                    <dt>Total a pagar</dt><dd className="tabular-nums">{currencyMoney.format(total)}</dd>
-                  </div>
-                  {currency === "USD" && totalInBob !== null && (
-                    <div className="flex justify-between gap-5 text-slate-500">
-                      <dt>Equivalente en Bs</dt><dd className="tabular-nums">{money.format(totalInBob)}</dd>
-                    </div>
-                  )}
-                </dl>
-                <button
-                  disabled={saving || cart.length === 0 || invalidBatchLines.length > 0 || total <= 0 || !branchId || !supplierId || !exchangeRateValid}
-                  className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-md bg-[var(--orbix-brand)] px-4 text-sm font-semibold text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50 sm:flex-none"
-                >
-                  {saving ? <LoaderCircle size={16} className="animate-spin" /> : <ArrowDownToLine size={16} />}
-                  {saving ? "Registrando…" : editingPurchaseId ? "Guardar cambios" : "Registrar compra"}
-                </button>
-              </div>
-            </div>
-            <p className="mt-3 text-right text-[10px] leading-4 text-slate-500">
-              El stock y los movimientos se guardan juntos; si una validación falla no se confirma la compra.
-            </p>
-          </section>
-          </form>
-        )}
-
-        {historyPanelVisible && (
-          <aside className="flex min-h-[360px] min-w-0 flex-1 flex-col border-t border-slate-200 bg-white lg:w-[58%] lg:flex-none lg:border-l lg:border-t-0">
-            <div role="tablist" aria-label="Panel de compras" className="flex shrink-0 overflow-x-auto border-b border-slate-200 bg-slate-50">
-              {([
-                ["productos", "Productos"],
-                ["pedidos", "Pedidos"],
-                ["compras", "Compras"],
-                ["proveedores", "Proveedores"],
-              ] as const).map(([tab, label]) => (
-                <button
-                  key={tab}
-                  type="button"
-                  role="tab"
-                  aria-selected={panelTab === tab}
-                  onClick={() => {
-                    setPanelTab(tab);
-                    setPanelSearch("");
-                    if (tab === "pedidos") void loadPanelOrders();
-                  }}
-                  className={`min-w-0 flex-1 whitespace-nowrap border-b-2 px-2 py-3 text-xs font-semibold transition-colors ${panelTab === tab ? "border-[var(--orbix-brand)] bg-white text-[var(--orbix-brand)]" : "border-transparent text-slate-500 hover:bg-white hover:text-slate-800"}`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            <form
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (panelTab === "compras") void searchPurchases(panelSearch, historyField);
-              }}
-              className="flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-200 p-3"
-            >
-              {panelTab === "compras" && (
-                <select
-                  aria-label="Buscar compras por"
-                  value={historyField}
-                  onChange={(event) => setHistoryField(event.target.value)}
-                  className="h-9 rounded-md border border-slate-300 bg-white px-2 text-xs"
-                >
-                  <option value="todos">Todos</option>
-                  <option value="factura">Factura</option>
-                  <option value="proveedor">Proveedor</option>
-                  <option value="fecha">Fecha</option>
-                </select>
-              )}
-              <input
-                value={panelSearch}
-                onChange={(event) => setPanelSearch(event.target.value)}
-                placeholder={panelTab === "productos" ? "Buscar producto o código…" : panelTab === "pedidos" ? "Buscar pedido o proveedor…" : panelTab === "compras" ? "Buscar factura o proveedor…" : "Buscar proveedor o NIT…"}
-                aria-label={`Buscar ${panelTab}`}
-                className="h-9 min-w-[150px] flex-1 rounded-md border border-slate-300 px-3 text-xs"
-              />
-              {panelTab === "compras" && (
-                <button type="submit" className="inline-flex h-9 items-center gap-1 rounded-md bg-[var(--orbix-brand)] px-3 text-xs font-semibold text-white">
-                  <Search size={13} /> Buscar
-                </button>
-              )}
-            </form>
-            <div className="min-h-0 flex-1 overflow-auto">
-              {panelTab === "productos" && (
-                <table className="w-full min-w-[420px] text-left text-xs">
-                  <thead className="sticky top-0 bg-[var(--orbix-brand)] text-white">
-                    <tr><th className="px-3 py-2.5 font-semibold">Nombre comercial</th><th className="px-3 py-2.5">Código</th><th className="px-3 py-2.5 text-right">Último costo (Bs)</th><th className="px-3 py-2.5 text-center">Añadir</th></tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200">
-                    {panelProducts.map((product) => (
-                      <tr key={product.id} className="odd:bg-white even:bg-slate-50/70">
-                        <td className="px-3 py-2 font-medium text-slate-800">{product.nombre}</td>
-                        <td className="px-3 py-2 text-slate-500">{product.codigo || "—"}</td>
-                        <td className="px-3 py-2 text-right tabular-nums">{money.format(product.precioCompra)}</td>
-                        <td className="px-3 py-1.5 text-center">
-                          <button type="button" onClick={() => addProduct(product)} className="rounded-md px-2 py-1 font-semibold text-[var(--orbix-brand)] hover:bg-[var(--orbix-brand-soft)]">Añadir</button>
-                        </td>
-                      </tr>
-                    ))}
-                    {panelProducts.length === 0 && <tr><td colSpan={4} className="px-4 py-8 text-center text-slate-500">No se encontraron productos.</td></tr>}
-                  </tbody>
-                </table>
-              )}
-              {panelTab === "pedidos" && (
-                panelOrdersLoading ? <p className="p-6 text-center text-xs text-slate-500">Cargando pedidos…</p> :
-                  panelOrdersError ? <div role="alert" className="p-4 text-xs text-rose-700">{panelOrdersError}<button type="button" onClick={() => void loadPanelOrders()} className="ml-2 font-semibold underline">Reintentar</button></div> :
-                    <table className="w-full min-w-[440px] text-left text-xs">
-                      <thead className="sticky top-0 bg-[var(--orbix-brand)] text-white">
-                        <tr><th className="px-3 py-2.5">Pedido</th><th className="px-3 py-2.5">Proveedor</th><th className="px-3 py-2.5">Fecha</th><th className="px-3 py-2.5">Estado</th><th className="px-3 py-2.5 text-right">Total (Bs)</th></tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-200">
-                        {panelOrderRows.map((order) => (
-                          <tr key={order.id} className="odd:bg-white even:bg-slate-50/70">
-                            <td className="px-3 py-2 font-medium">{order.nroPedido || `Pedido #${order.id}`}</td>
-                            <td className="px-3 py-2">{order.proveedor}</td>
-                            <td className="px-3 py-2 whitespace-nowrap">{new Intl.DateTimeFormat("es-BO", { dateStyle: "short", timeZone: "America/La_Paz" }).format(new Date(order.fechaPedido))}</td>
-                            <td className="px-3 py-2">{order.estado}</td>
-                            <td className="px-3 py-2 text-right tabular-nums">{money.format(order.total)}</td>
-                          </tr>
-                        ))}
-                        {panelOrderRows.length === 0 && <tr><td colSpan={5} className="px-4 py-8 text-center text-slate-500">No hay pedidos que coincidan.</td></tr>}
-                      </tbody>
-                    </table>
-              )}
-              {panelTab === "compras" && (
-                <table className="w-full min-w-[600px] text-left text-xs">
-                  <thead className="sticky top-0 bg-[var(--orbix-brand)] text-white">
-                    <tr><th className="px-3 py-2.5">Compra</th><th className="px-3 py-2.5">Proveedor</th><th className="px-3 py-2.5">Fecha</th><th className="px-3 py-2.5">Estado</th><th className="px-3 py-2.5 text-right">Total (Bs)</th></tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200">
-                    {panelPurchases.map((purchase) => (
-                      <tr key={purchase.id} onClick={() => void openPurchase(purchase.id)} className="cursor-pointer odd:bg-white even:bg-slate-50/70 hover:bg-[var(--orbix-brand-soft)]">
-                        <td className="px-3 py-2 font-medium">Compra #{purchase.id}{purchase.nroFactura && <span className="block text-[10px] font-normal text-slate-500">Factura {purchase.nroFactura}</span>}</td>
-                        <td className="px-3 py-2">{purchase.razonSocial || "Proveedor"}</td>
-                        <td className="px-3 py-2 whitespace-nowrap">{new Intl.DateTimeFormat("es-BO", { dateStyle: "short", timeZone: "America/La_Paz" }).format(new Date(purchase.fechaFactura ?? purchase.createdAt))}</td>
-                        <td className="px-3 py-2">{purchase.estado}</td>
-                        <td className="px-3 py-2 text-right tabular-nums">{money.format(purchase.totalPagar)}</td>
-                      </tr>
-                    ))}
-                    {panelPurchases.length === 0 && <tr><td colSpan={5} className="px-4 py-8 text-center text-slate-500">No hay compras que coincidan.</td></tr>}
-                  </tbody>
-                </table>
-              )}
-              {panelTab === "proveedores" && (
-                <table className="w-full min-w-[360px] text-left text-xs">
-                  <thead className="sticky top-0 bg-[var(--orbix-brand)] text-white">
-                    <tr><th className="px-3 py-2.5">Nombre fiscal</th><th className="px-3 py-2.5">NIT / documento</th></tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200">
-                    {panelSuppliers.map((supplier) => (
-                      <tr key={supplier.id} onClick={() => setSupplierId(String(supplier.id))} className={`cursor-pointer odd:bg-white even:bg-slate-50/70 hover:bg-[var(--orbix-brand-soft)] ${supplierId === String(supplier.id) ? "font-semibold text-[var(--orbix-brand)]" : "text-slate-700"}`}>
-                        <td className="px-3 py-2">{supplier.nombreFiscal}</td>
-                        <td className="px-3 py-2">{supplier.numeroDocumento || "—"}</td>
-                      </tr>
-                    ))}
-                    {panelSuppliers.length === 0 && <tr><td colSpan={2} className="px-4 py-8 text-center text-slate-500">No se encontraron proveedores.</td></tr>}
-                  </tbody>
-                </table>
-              )}
-            </div>
-          </aside>
-        )}
-      </div>
+        </div>
+      )}
+    </div>
     </div>
   );
 }

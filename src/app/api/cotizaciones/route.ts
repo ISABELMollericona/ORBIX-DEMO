@@ -49,6 +49,12 @@ export async function GET() {
             controlInventario: true,
             precioVenta: true,
             unidadMedida: { select: { nombre: true, abreviatura: true } },
+            marca: { select: { nombre: true } },
+            lotes: {
+              where: { sucursalId: { in: branchIds }, estado: "ACTIVO", fechaVencimiento: { not: null } },
+              orderBy: { fechaVencimiento: "asc" },
+              select: { fechaVencimiento: true, stockLotes: { select: { cantidad: true } } },
+            },
             stock: {
               where: { sucursalId: { in: branchIds } },
               select: { sucursalId: true, cantidadDisponible: true },
@@ -97,8 +103,12 @@ export async function GET() {
     branches: branches.map(({ sucursal }) => sucursal),
     customers,
     seller: seller ? `${seller.nombre} ${seller.apellidos ?? ""}`.trim() : "",
-    products: products.map(({ precioVenta, unidadMedida, stock, ...product }) => ({
+    products: products.map(({ precioVenta, unidadMedida, stock, marca, lotes, ...product }) => ({
       ...product,
+      marca: marca?.nombre ?? null,
+      vencimiento:
+        lotes.find((lot) => lot.stockLotes.some((item) => Number(item.cantidad) > 0))
+          ?.fechaVencimiento?.toISOString().slice(0, 10) ?? null,
       precioVenta: Number(precioVenta),
       unidad:
         unidadMedida?.abreviatura ||

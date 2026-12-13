@@ -4,6 +4,7 @@ import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
 import { ProductsTable } from "./products-table";
+import type { Product } from "./product-row";
 
 export const metadata: Metadata = { title: "Productos" };
 export const dynamic = "force-dynamic";
@@ -14,47 +15,15 @@ type Subcategory = {
   estado: string;
   categoria: { id: number; nombre: string; estado: string };
 };
-type CategoryOption = { id: number; nombre: string; estado: string };
-type ProductCatalogOption = { id: number; nombre: string; estado: string };
-type UnitCatalogOption = ProductCatalogOption & { abreviatura: string | null };
-type ProductRowData = {
-  id: number;
-  codigo: string | null;
-  codigoBarras: string | null;
-  nombre: string;
-  nombreGenerico: string | null;
-  presentacion: string | null;
-  alertaCaducidadDias: number | null;
-  ubicacion: string | null;
-  precioCompra: number;
-  precioVenta: number;
-  margenUtilidad: number | null;
-  codigoProductoSin: number | null;
-  codigoActividadSin: string | null;
-  cantMinInventario: number | null;
-  cantMaxInventario: number | null;
-  cantMinPedido: number | null;
-  idSubcategoria: number | null;
-  idMarca: number | null;
-  idUnidadMedida: number | null;
-  estado: string;
-  createdAt: string;
-  updatedAt: string;
-  granel: boolean;
-  perecedero: boolean;
-  controlInventario: boolean;
-  disponible: number;
-  subcategoria: { nombre: string; categoria: { nombre: string } } | null;
-  marca: { nombre: string } | null;
-  unidadMedida: { nombre: string; abreviatura: string | null } | null;
-};
+type CatalogOption = { id: number; nombre: string; estado: string };
+type SinCode = { codigo: number; descripcion: string };
 
 export default async function ProductosPage({
   searchParams,
 }: {
-  searchParams: Promise<{ editarProducto?: string }>;
+  searchParams: Promise<{ editarProducto?: string; filtro_sucursal?: string }>;
 }) {
-  const { editarProducto } = await searchParams;
+  const { editarProducto, filtro_sucursal: branchFilter } = await searchParams;
   const parsedEditProductId =
     editarProducto && /^\d+$/.test(editarProducto) ? Number(editarProducto) : undefined;
   const initialEditProductId =
@@ -63,11 +32,12 @@ export default async function ProductosPage({
       : undefined;
   const databaseConfigured = Boolean(process.env.DATABASE_URL);
   let branchName: string | null = null;
-  let products: ProductRowData[] = [];
-  let categories: CategoryOption[] = [];
+  let viewBar: { current: string; value: string; options: Array<{ value: string; label: string }> } | null = null;
+  let products: Product[] = [];
+  let categories: CatalogOption[] = [];
   let subcategories: Subcategory[] = [];
-  let brands: ProductCatalogOption[] = [];
-  let units: UnitCatalogOption[] = [];
+  let brands: CatalogOption[] = [];
+  let sinCodes: SinCode[] = [];
   let canCreate = false;
   let canEdit = false;
   let canDeactivate = false;
@@ -79,7 +49,7 @@ export default async function ProductosPage({
       if (access.status === 401) redirect("/login");
       permissionError = access.error ?? "No tienes permiso para consultar el catálogo.";
     } else {
-      const [branchAccess, availableCategories, availableSubcategories, availableBrands, availableUnits, createAccess, editAccess, deleteAccess] = await Promise.all([
+      const [branchAccess, availableCategories, availableSubcategories, availableBrands, availableSinCodes, createAccess, editAccess, deleteAccess] = await Promise.all([
         getBranchAccess(access.userId),
         prisma.categoria.findMany({
           orderBy: { nombre: "asc" },
@@ -90,9 +60,9 @@ export default async function ProductosPage({
           orderBy: { nombre: "asc" },
           select: { id: true, nombre: true, estado: true },
         }),
-        prisma.unidadMedida.findMany({
-          orderBy: { nombre: "asc" },
-          select: { id: true, nombre: true, abreviatura: true, estado: true },
+        prisma.siatProductoServicio.findMany({
+          orderBy: { descripcion: "asc" },
+          select: { codigoProducto: true, descripcion: true },
         }),
         requirePermission("productos", "CREAR"),
         requirePermission("productos", "EDITAR"),
@@ -101,24 +71,47 @@ export default async function ProductosPage({
       if (!branchAccess) redirect("/login");
       const selectedBranch = branchAccess.branches.find(({ id }) => id === branchAccess.selectedBranchId);
       branchName = selectedBranch?.nombre ?? null;
-      const availableProducts = await loadProducts(selectedBranch?.id ?? null);
-      products = availableProducts.map((product) => ({
+
+      // «Ver datos de»: cambia las existencias que se muestran, no la sucursal donde se registra.
+      const label = (branch: (typeof branchAccess.branches)[number]) =>
+        `${branch.nombre}${branch.tipo === "ALMACEN" ? " (almacén)" : ` (Suc ${branch.codigoSin ?? 0})`}`;
+      const otherBranches = branchAccess.branches.filter(({ id }) => id !== selectedBranch?.id);
+      const requested = branchFilter && /^\d+$/.test(branchFilter) ? Number(branchFilter) : null;
+      const filterValue = requested === 0 && branchAccess.isAdmin
+        ? 0
+        : otherBranches.some(({ id }) => id === requested) ? requested : null;
+      if (selectedBranch && otherBranches.length) {
+        viewBar = {
+          current: label(selectedBranch),
+          value: filterValue === null ? "" : String(filterValue),
+          options: [
+            ...(branchAccess.isAdmin ? [{ value: "0", label: "Todas (sumadas)" }] : []),
+            ...otherBranches.map((branch) => ({ value: String(branch.id), label: label(branch) })),
+          ],
+        };
+      }
+      if (viewBar && branchAccess.consolidated) viewBar.current = "Todas (consolidado)";
+      const stockBranches = filterValue === 0 || (filterValue === null && branchAccess.consolidated)
+        ? branchAccess.branchIds
+        : filterValue !== null ? [filterValue] : selectedBranch ? [selectedBranch.id] : [];
+
+      const sinNames = new Map(availableSinCodes.map((item) => [item.codigoProducto, item.descripcion.trim()]));
+      const availableProducts = await loadProducts(stockBranches);
+      products = availableProducts.map(({ stock, ...product }) => ({
         ...product,
         precioCompra: Number(product.precioCompra),
         precioVenta: Number(product.precioVenta),
         margenUtilidad: product.margenUtilidad === null ? null : Number(product.margenUtilidad),
-        estado: product.estado === "1" ? "ACTIVO" : product.estado,
+        productoSin: product.codigoProductoSin === null ? null : sinNames.get(product.codigoProductoSin) ?? null,
+        estado: product.estado === "1" ? "ACTIVO" : product.estado === "0" ? "INACTIVO" : product.estado,
         createdAt: product.createdAt.toISOString(),
         updatedAt: product.updatedAt.toISOString(),
-        disponible:
-          "stock" in product
-            ? product.stock.reduce((total, stock) => total + Number(stock.cantidadDisponible), 0)
-            : 0,
+        disponible: stock.reduce((total, item) => total + Number(item.cantidadDisponible), 0),
       }));
       categories = availableCategories;
       subcategories = availableSubcategories;
       brands = availableBrands;
-      units = availableUnits;
+      sinCodes = [...new Map(availableSinCodes.map((item) => [item.codigoProducto, { codigo: item.codigoProducto, descripcion: item.descripcion.trim() }])).values()];
       canCreate = !("error" in createAccess);
       canEdit = !("error" in editAccess);
       canDeactivate = !("error" in deleteAccess);
@@ -151,7 +144,8 @@ export default async function ProductosPage({
             categories={categories}
             subcategories={subcategories}
             brands={brands}
-            units={units}
+            sinCodes={sinCodes}
+            viewBar={viewBar}
             canCreate={canCreate}
             canEdit={canEdit}
             canDeactivate={canDeactivate}
@@ -163,7 +157,7 @@ export default async function ProductosPage({
   );
 }
 
-function loadProducts(branchId: number | null) {
+function loadProducts(branchIds: number[]) {
   return prisma.producto.findMany({
     orderBy: { nombre: "asc" },
     select: {
@@ -173,8 +167,6 @@ function loadProducts(branchId: number | null) {
       nombre: true,
       nombreGenerico: true,
       presentacion: true,
-      alertaCaducidadDias: true,
-      ubicacion: true,
       precioVenta: true,
       precioCompra: true,
       margenUtilidad: true,
@@ -182,24 +174,20 @@ function loadProducts(branchId: number | null) {
       codigoActividadSin: true,
       cantMinInventario: true,
       cantMaxInventario: true,
-      cantMinPedido: true,
       idSubcategoria: true,
       idMarca: true,
-      idUnidadMedida: true,
       estado: true,
       createdAt: true,
       updatedAt: true,
       controlInventario: true,
       granel: true,
       perecedero: true,
-      stock: branchId === null
-        ? false
-        : {
-            where: { sucursalId: branchId },
-            select: { cantidadDisponible: true },
-          },
+      stock: {
+        where: { sucursalId: { in: branchIds } },
+        select: { cantidadDisponible: true },
+      },
       subcategoria: {
-        select: { nombre: true, categoria: { select: { nombre: true } } },
+        select: { nombre: true, idCategoria: true, categoria: { select: { nombre: true } } },
       },
       marca: { select: { nombre: true } },
       unidadMedida: { select: { nombre: true, abreviatura: true } },

@@ -19,7 +19,7 @@ function isMappingKey(value: string): value is MappingKey {
 }
 
 export async function GET() {
-  const access = await requirePermission("finanzas", "VER");
+  const access = await requirePermission("contabilidad_plancuentas", "VER");
   if ("error" in access) {
     return NextResponse.json({ error: access.error }, { status: access.status });
   }
@@ -52,7 +52,7 @@ export async function GET() {
 }
 
 export async function PUT(request: Request) {
-  const access = await requirePermission("finanzas", "EDITAR");
+  const access = await requirePermission("contabilidad_plancuentas", "EDITAR");
   if ("error" in access) {
     return NextResponse.json({ error: access.error }, { status: access.status });
   }
@@ -91,7 +91,7 @@ export async function PUT(request: Request) {
   const accountById = new Map(accounts.map((account) => [account.id, account]));
   for (const { key, id } of parsed) {
     if (id === null) continue;
-    if (accountById.get(id)?.tipo !== mappings[key].type) {
+    if (accountById.get(id)?.tipo !== mappings[key].type && !(key === "costo_ventas" && accountById.get(id)?.tipo === "COSTO")) {
       return NextResponse.json({
         error: `La cuenta asignada a "${mappings[key].label}" debe ser de tipo ${mappings[key].type.toLowerCase()}.`,
       }, { status: 400 });

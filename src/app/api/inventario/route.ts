@@ -38,7 +38,7 @@ function isInventoryAdjustmentInput(value: unknown): value is InventoryAdjustmen
     Number.isFinite(value.countedQuantity) &&
     value.countedQuantity >= 0 &&
     value.countedQuantity <= 1_000_000 &&
-    Math.round(value.countedQuantity * 100) / 100 === value.countedQuantity &&
+    Math.round(value.countedQuantity * 1_000) / 1_000 === value.countedQuantity &&
     "reason" in value &&
     typeof value.reason === "string" &&
     value.reason.trim().length >= 3 &&
@@ -47,7 +47,7 @@ function isInventoryAdjustmentInput(value: unknown): value is InventoryAdjustmen
 }
 
 export async function GET(request: Request) {
-  const access = await requirePermission("inventario", "VER");
+  const access = await requirePermission("inventario_lotes", "VER");
   if ("error" in access) {
     return NextResponse.json({ error: access.error }, { status: access.status });
   }
@@ -67,6 +67,9 @@ export async function GET(request: Request) {
     branches.some((branch) => branch.id === requestedBranch)
       ? requestedBranch
       : branches[0]?.id;
+  const rawBranch = new URL(request.url).searchParams.get("branchId");
+  const all = rawBranch === "todas" || (rawBranch === null && branchAccess.consolidated);
+  const scope = all ? { in: branchAccess.branchIds } : selectedBranchId;
 
   if (!selectedBranchId) {
     return NextResponse.json({ branches, products: [], movements: [], selectedBranchId: null });
@@ -91,14 +94,14 @@ export async function GET(request: Request) {
           select: { nombre: true, categoria: { select: { nombre: true } } },
         },
         stock: {
-          where: { sucursalId: selectedBranchId },
+          where: { sucursalId: scope },
           select: { cantidadDisponible: true },
         },
       },
     }),
     prisma.movimientoInventario.findMany({
       where: {
-        sucursalId: selectedBranchId,
+        sucursalId: scope,
         ...(movementType ? { tipo: movementType } : {}),
       },
       orderBy: { createdAt: "desc" },
@@ -119,7 +122,7 @@ export async function GET(request: Request) {
 
   return NextResponse.json({
     branches,
-    selectedBranchId,
+    selectedBranchId: all && branchAccess.consolidated ? "todas" : selectedBranchId,
     products: products.map((product) => ({
       ...product,
       precioVenta: Number(product.precioVenta),
@@ -194,7 +197,7 @@ export async function POST(request: Request) {
           (total, stock) => total.plus(stock.cantidadDisponible),
           new Prisma.Decimal(0),
         );
-        const counted = new Prisma.Decimal(countedQuantity.toFixed(2));
+        const counted = new Prisma.Decimal(countedQuantity.toFixed(3));
         const difference = counted.minus(previous).abs();
         const adjustmentParts: Array<{
           idLote: number | null;
@@ -319,7 +322,7 @@ export async function POST(request: Request) {
           difference: Number(difference),
         };
       },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 10_000, timeout: 60_000 },
     );
     return NextResponse.json({ adjustment });
   } catch (error) {

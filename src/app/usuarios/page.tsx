@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { KeyRound, Pencil, Plus, Power, Search, ShieldCheck, Users } from "lucide-react";
+import { KeyRound, Pencil, Plus, Save, Search, ShieldCheck, ToggleLeft, ToggleRight, Users, X } from "lucide-react";
+import { PermissionsMatrix } from "./permissions-matrix";
+import { useTouchLayout } from "@/lib/use-touch-layout";
 
-type Branch = { id: number; nombre: string; tipo: string };
 type Role = {
   id: number;
   nombre: string;
@@ -12,14 +13,6 @@ type Role = {
   estado: number;
   usersCount: number;
   permissionCount: number;
-};
-type ModulePermissions = {
-  id: number;
-  slug: string;
-  nombre: string;
-  area: string;
-  description: string;
-  permissions: { id: number; accion: string; label?: string }[];
 };
 type ManagedUser = {
   id: number;
@@ -31,14 +24,11 @@ type ManagedUser = {
   telefono: string | null;
   estado: string;
   createdAt: string;
-  rol: { id: number; nombre: string; esAdmin: boolean };
-  branches: Branch[];
+  rol: { id: number; nombre: string };
 };
 type AdminData = {
   users: ManagedUser[];
   roles: Role[];
-  branches: Branch[];
-  branchAccessMode: "asignacion" | "libre";
 };
 type UserDraft = {
   nombre: string;
@@ -49,7 +39,6 @@ type UserDraft = {
   telefono: string;
   password: string;
   roleId: string;
-  branchIds: number[];
   estado: "ACTIVO" | "INACTIVO";
 };
 type RoleDraft = { id: number | null; nombre: string; descripcion: string; estado: 0 | 1 };
@@ -64,26 +53,22 @@ const emptyUser: UserDraft = {
   telefono: "",
   password: "",
   roleId: "",
-  branchIds: [],
   estado: "ACTIVO",
 };
 const emptyRole: RoleDraft = { id: null, nombre: "", descripcion: "", estado: 1 };
 const fieldClass = "mt-1.5 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm";
 const dateTimeFormatter = new Intl.DateTimeFormat("es-BO", {
-  dateStyle: "short",
-  timeStyle: "short",
+  day: "2-digit",
+  month: "2-digit",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
   timeZone: "America/La_Paz",
 });
-const permissionActionLabels: Record<string, string> = {
-  VER: "Consultar",
-  CREAR: "Crear",
-  EDITAR: "Editar",
-  ELIMINAR: "Eliminar",
-  AUTORIZAR: "Autorizar",
-  CERRAR: "Cerrar",
-  EMITIR: "Emitir",
-  ANULAR: "Anular",
-};
+const formatCreated = (value: string) => dateTimeFormatter.format(new Date(value)).replace(",", "");
+const fullName = (user: ManagedUser) =>
+  `${[user.nombre, user.apellidos].filter(Boolean).join(" ")} (@${user.username})`;
 
 async function readApiResponse<T>(response: Response, fallbackError: string): Promise<T> {
   const text = await response.text();
@@ -112,24 +97,15 @@ async function readApiResponse<T>(response: Response, fallbackError: string): Pr
 }
 
 export default function UsersPage() {
-  const [data, setData] = useState<AdminData>({
-    users: [],
-    roles: [],
-    branches: [],
-    branchAccessMode: "asignacion",
-  });
+  const touchLayout = useTouchLayout();
+  const [data, setData] = useState<AdminData>({ users: [], roles: [] });
   const [tab, setTab] = useState<Tab>("usuarios");
   const [userDraft, setUserDraft] = useState<UserDraft>(emptyUser);
   const [roleDraft, setRoleDraft] = useState<RoleDraft>(emptyRole);
   const [userModalOpen, setUserModalOpen] = useState(false);
   const [roleModalOpen, setRoleModalOpen] = useState(false);
   const [editingUserId, setEditingUserId] = useState<number | null>(null);
-  const [permissionRoleId, setPermissionRoleId] = useState("");
-  const [permissionModules, setPermissionModules] = useState<ModulePermissions[]>([]);
-  const [permissionIds, setPermissionIds] = useState<number[]>([]);
-  const [permissionArea, setPermissionArea] = useState("Todas");
-  const [permissionSearch, setPermissionSearch] = useState("");
-  const [expandedPermissionModules, setExpandedPermissionModules] = useState<string[]>([]);
+  const [requestedRole, setRequestedRole] = useState<{ id: number; nonce: number } | null>(null);
   const [search, setSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
@@ -138,36 +114,25 @@ export default function UsersPage() {
   const [pageSize, setPageSize] = useState(10);
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
-  const [permissionsLoading, setPermissionsLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
+  const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
 
-  function selectPermissionRole(roleId: string) {
-    setPermissionRoleId(roleId);
-    setPermissionModules([]);
-    setPermissionIds([]);
-    setPermissionArea("Todas");
-    setPermissionSearch("");
-    setExpandedPermissionModules([]);
-    setPermissionsLoading(Boolean(roleId));
-    setError("");
+  function showToast(message: string, type: "success" | "error" = "success") {
+    setToast({ message, type });
   }
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 3500);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
 
   async function loadAdminData() {
     const response = await fetch("/api/usuarios", { cache: "no-store" });
     const result = await readApiResponse<AdminData>(response, "No se pudo cargar la administración.");
-    setData({
-      users: result.users,
-      roles: result.roles,
-      branches: result.branches,
-      branchAccessMode: result.branchAccessMode,
-    });
+    setData({ users: result.users, roles: result.roles });
     setLoadFailed(false);
-    setUserDraft((current) => ({
-      ...current,
-      roleId: current.roleId || String(result.roles.find((role) => !role.esAdmin && role.estado === 1)?.id ?? ""),
-    }));
   }
 
   async function retryAdminData() {
@@ -189,17 +154,8 @@ export default function UsersPage() {
       .then(async (response) => {
         const result = await readApiResponse<AdminData>(response, "No se pudo cargar la administración.");
         if (active) {
-          setData({
-            users: result.users,
-            roles: result.roles,
-            branches: result.branches,
-            branchAccessMode: result.branchAccessMode,
-          });
+          setData({ users: result.users, roles: result.roles });
           setLoadFailed(false);
-          setUserDraft((current) => ({
-            ...current,
-            roleId: String(result.roles.find((role) => !role.esAdmin && role.estado === 1)?.id ?? ""),
-          }));
         }
       })
       .catch((loadError: unknown) => {
@@ -215,35 +171,6 @@ export default function UsersPage() {
       active = false;
     };
   }, []);
-
-  useEffect(() => {
-    if (!permissionRoleId) return;
-
-    let active = true;
-    void fetch(`/api/roles?roleId=${encodeURIComponent(permissionRoleId)}`, { cache: "no-store" })
-      .then(async (response) => {
-        const result = await readApiResponse<{
-          modules?: ModulePermissions[];
-          permissionIds?: number[];
-        }>(response, "No se pudieron cargar los permisos.");
-        if (active) {
-          const modules = result.modules ?? [];
-          setPermissionModules(modules);
-          setPermissionIds(result.permissionIds ?? []);
-          setExpandedPermissionModules(modules.map(({ slug }) => slug));
-          setError("");
-        }
-      })
-      .catch((loadError: unknown) => {
-        if (active) setError(loadError instanceof Error ? loadError.message : "No se pudieron cargar los permisos.");
-      })
-      .finally(() => {
-        if (active) setPermissionsLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [permissionRoleId]);
 
   const visibleUsers = useMemo(() => {
     const term = search.trim().toLocaleLowerCase();
@@ -273,33 +200,10 @@ export default function UsersPage() {
 
   const pageCount = Math.max(1, Math.ceil(visibleUsers.length / pageSize));
   const pagedUsers = visibleUsers.slice((page - 1) * pageSize, page * pageSize);
-  const permissionAreas = useMemo(
-    () => Array.from(new Set(permissionModules.map(({ area }) => area))),
-    [permissionModules],
-  );
-  const visiblePermissionModules = useMemo(() => {
-    const term = permissionSearch.trim().toLocaleLowerCase();
-    return permissionModules.filter((module) =>
-      (permissionArea === "Todas" || module.area === permissionArea) &&
-      (!term || `${module.nombre} ${module.description}`.toLocaleLowerCase().includes(term)),
-    );
-  }, [permissionArea, permissionModules, permissionSearch]);
-  const visiblePermissionIds = visiblePermissionModules.flatMap(({ permissions }) =>
-    permissions.map(({ id }) => id),
-  );
-  const selectedVisiblePermissionCount = visiblePermissionIds.filter((id) =>
-    permissionIds.includes(id),
-  ).length;
-
   function openNewUser() {
     setEditingUserId(null);
-    setUserDraft({
-      ...emptyUser,
-      roleId: String(data.roles.find((role) => !role.esAdmin && role.estado === 1)?.id ?? ""),
-      branchIds: [],
-    });
+    setUserDraft(emptyUser);
     setError("");
-    setSuccess("");
     setUserModalOpen(true);
   }
 
@@ -314,31 +218,35 @@ export default function UsersPage() {
       telefono: user.telefono ?? "",
       password: "",
       roleId: String(user.rol.id),
-      branchIds: user.branches.map(({ id }) => id),
       estado: user.estado === "ACTIVO" ? "ACTIVO" : "INACTIVO",
     });
     setError("");
-    setSuccess("");
     setUserModalOpen(true);
   }
 
   async function saveUser(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!userDraft.nombre.trim() || !userDraft.email.trim() || !userDraft.roleId) {
+      showToast("Complete los campos obligatorios (*)", "error");
+      return;
+    }
+    if (!editingUserId && !userDraft.ci.trim()) {
+      showToast("El Carnet de Identidad (CI) es obligatorio para nuevos usuarios", "error");
+      return;
+    }
     setSaving(true);
-    setError("");
-    setSuccess("");
     try {
       const response = await fetch(editingUserId ? `/api/usuarios/${editingUserId}` : "/api/usuarios", {
         method: editingUserId ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...userDraft, roleId: Number(userDraft.roleId) }),
       });
-      await readApiResponse<Record<string, unknown>>(response, "No se pudo guardar el usuario.");
-      await loadAdminData();
+      const result = await readApiResponse<{ message: string }>(response, "Error al guardar");
+      showToast(result.message);
       setUserModalOpen(false);
-      setSuccess(editingUserId ? "Usuario actualizado." : "Usuario creado.");
+      await loadAdminData();
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : "No se pudo guardar el usuario.");
+      showToast(saveError instanceof Error ? saveError.message : "Error al guardar", "error");
     } finally {
       setSaving(false);
     }
@@ -347,92 +255,76 @@ export default function UsersPage() {
   async function toggleUserState(user: ManagedUser) {
     const estado = user.estado === "ACTIVO" ? "INACTIVO" : "ACTIVO";
     setSaving(true);
-    setError("");
-    setSuccess("");
     try {
       const response = await fetch(`/api/usuarios/${user.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "SET_STATE", estado }),
       });
-      await readApiResponse<Record<string, unknown>>(response, "No se pudo cambiar el estado del usuario.");
-      await loadAdminData();
-      setSuccess(estado === "ACTIVO" ? "Usuario activado." : "Usuario desactivado.");
+      const result = await readApiResponse<{ message: string }>(response, "No se pudo cambiar el estado");
+      showToast(result.message);
     } catch (stateError) {
-      setError(stateError instanceof Error ? stateError.message : "No se pudo cambiar el estado del usuario.");
+      showToast(stateError instanceof Error ? stateError.message : "No se pudo cambiar el estado", "error");
     } finally {
+      await loadAdminData().catch(() => setLoadFailed(true));
       setSaving(false);
     }
   }
 
   function openNewRole() {
     setRoleDraft(emptyRole);
-    setError("");
-    setSuccess("");
     setRoleModalOpen(true);
   }
 
   function openEditRole(role: Role) {
-    if (role.esAdmin) return;
     setRoleDraft({
       id: role.id,
       nombre: role.nombre,
       descripcion: role.descripcion ?? "",
       estado: role.estado === 1 ? 1 : 0,
     });
-    setError("");
-    setSuccess("");
     setRoleModalOpen(true);
   }
 
   async function saveRole(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!roleDraft.nombre.trim()) {
+      showToast("El nombre del rol es obligatorio", "error");
+      return;
+    }
     setSaving(true);
-    setError("");
-    setSuccess("");
     try {
+      const fields = { nombre: roleDraft.nombre, descripcion: roleDraft.descripcion, estado: roleDraft.estado };
       const response = await fetch("/api/roles", {
         method: roleDraft.id ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(roleDraft.id
-          ? { action: "UPDATE", roleId: roleDraft.id, nombre: roleDraft.nombre, descripcion: roleDraft.descripcion, estado: roleDraft.estado }
-          : { nombre: roleDraft.nombre, descripcion: roleDraft.descripcion, estado: roleDraft.estado }),
+        body: JSON.stringify(roleDraft.id ? { action: "UPDATE", roleId: roleDraft.id, ...fields } : fields),
       });
-      const result = await readApiResponse<{ role?: Role }>(response, "No se pudo guardar el rol.");
-      await loadAdminData();
-      if (result.role) selectPermissionRole(String(result.role.id));
+      const result = await readApiResponse<{ message: string }>(response, "No se pudo guardar el rol");
+      showToast(result.message);
       setRoleModalOpen(false);
-      setSuccess(roleDraft.id ? "Rol actualizado." : "Rol creado. Configura sus permisos antes de asignarlo.");
+      await loadAdminData();
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : "No se pudo guardar el rol.");
+      showToast(saveError instanceof Error ? saveError.message : "No se pudo guardar el rol", "error");
     } finally {
       setSaving(false);
     }
   }
 
   async function toggleRoleState(role: Role) {
-    if (role.esAdmin || !window.confirm("¿Cambiar el estado de este rol?")) return;
-    const estado = role.estado === 1 ? 0 : 1;
+    if (!window.confirm("¿Cambiar el estado de este rol?")) return;
     setSaving(true);
-    setError("");
-    setSuccess("");
     try {
       const response = await fetch("/api/roles", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "UPDATE",
-          roleId: role.id,
-          nombre: role.nombre,
-          descripcion: role.descripcion ?? "",
-          estado,
-        }),
+        body: JSON.stringify({ action: "SET_STATE", roleId: role.id }),
       });
-      await readApiResponse<Record<string, unknown>>(response, "No se pudo cambiar el estado del rol.");
+      const result = await readApiResponse<{ message: string }>(response, "No se pudo cambiar el estado del rol");
+      showToast(result.message);
       await loadAdminData();
-      setSuccess(estado === 1 ? "Rol activado." : "Rol desactivado.");
     } catch (stateError) {
-      setError(stateError instanceof Error ? stateError.message : "No se pudo cambiar el estado del rol.");
+      showToast(stateError instanceof Error ? stateError.message : "No se pudo cambiar el estado del rol", "error");
     } finally {
       setSaving(false);
     }
@@ -440,60 +332,14 @@ export default function UsersPage() {
 
   function openRolePermissions(role: Role) {
     setTab("permisos");
-    setError("");
-    setSuccess("");
-    selectPermissionRole(String(role.id));
+    setRequestedRole({ id: role.id, nonce: Date.now() });
   }
 
-  async function savePermissions() {
-    setSaving(true);
-    setError("");
-    setSuccess("");
-    try {
-      const response = await fetch("/api/roles", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ roleId: Number(permissionRoleId), permissionIds }),
-      });
-      await readApiResponse<Record<string, unknown>>(response, "No se pudieron guardar los permisos.");
-      setSuccess("Permisos del rol guardados.");
-    } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : "No se pudieron guardar los permisos.");
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  function togglePermission(id: number) {
-    setPermissionIds((current) =>
-      current.includes(id) ? current.filter((value) => value !== id) : [...current, id],
-    );
-  }
-
-  function togglePermissionModule(slug: string) {
-    setExpandedPermissionModules((current) =>
-      current.includes(slug) ? current.filter((value) => value !== slug) : [...current, slug],
-    );
-  }
-
-  function selectVisiblePermissions(selected: boolean) {
-    setPermissionIds((current) => {
-      if (!selected) {
-        const visibleIds = new Set(visiblePermissionIds);
-        return current.filter((id) => !visibleIds.has(id));
-      }
-      return Array.from(new Set([...current, ...visiblePermissionIds]));
-    });
-  }
+  const toggleIcon = (active: boolean) => (active ? <ToggleRight size={16} className="text-emerald-600" /> : <ToggleLeft size={16} />);
+  const actionClass = "grid size-8 place-items-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-50";
 
   return (
     <div className="space-y-5">
-      <header>
-        <p className="text-sm font-semibold uppercase tracking-[0.16em] text-[var(--orbix-brand)]">Principal</p>
-        <h1 className="mt-2 text-3xl font-semibold tracking-tight text-slate-950">Usuarios y roles</h1>
-      </header>
-
-      {error && !userModalOpen && !roleModalOpen && !loadFailed && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</p>}
       {loadFailed && (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
           <span>{error || "No se pudo cargar la administración."}</span>
@@ -502,14 +348,18 @@ export default function UsersPage() {
           </button>
         </div>
       )}
-      {success && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{success}</p>}
+      {toast && (
+        <p role="status" className={`fixed right-4 top-4 z-[60] max-w-sm rounded-xl px-4 py-3 text-sm font-semibold text-white shadow-lg ${toast.type === "error" ? "bg-rose-600" : "bg-emerald-600"}`}>
+          {toast.message}
+        </p>
+      )}
 
-      <div className="flex flex-wrap border-b border-slate-200" role="tablist" aria-label="Administración de usuarios">
+      <div className="gg-tabs flex flex-wrap border-b border-slate-200" role="tablist" aria-label="Administración de usuarios">
         {([
-          ["usuarios", `Usuarios · ${loading || loadFailed ? "—" : data.users.length}`, Users],
-          ["roles", `Roles · ${loading || loadFailed ? "—" : data.roles.length}`, ShieldCheck],
-          ["permisos", "Permisos por área", KeyRound],
-        ] as const).map(([id, label, Icon]) => (
+          ["usuarios", "Usuarios", Users, data.users.length],
+          ["roles", "Roles", ShieldCheck, data.roles.length],
+          ["permisos", "Permisos por área", KeyRound, null],
+        ] as const).map(([id, label, Icon, total]) => (
           <button
             key={id}
             id={`tab-${id}`}
@@ -517,12 +367,13 @@ export default function UsersPage() {
             role="tab"
             aria-selected={tab === id}
             aria-controls={`panel-${id}`}
-            onClick={() => { setTab(id); setError(""); setSuccess(""); }}
+            onClick={() => setTab(id)}
             className={`inline-flex items-center gap-2 border-b-2 px-4 py-3 text-sm font-semibold transition ${
               tab === id ? "border-[var(--orbix-brand)] text-[var(--orbix-brand)]" : "border-transparent text-slate-500 hover:text-slate-800"
             }`}
           >
             <Icon size={16} /> {label}
+            {total !== null && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">{loading || loadFailed ? "—" : total}</span>}
           </button>
         ))}
       </div>
@@ -555,14 +406,13 @@ export default function UsersPage() {
               <div className="users-table-scroll overflow-x-auto">
                 <table className="w-full min-w-[850px] table-fixed text-left text-sm">
                 <colgroup>
-                  <col className="w-[14%]" />
-                  <col className="w-[8%]" />
-                  <col className="w-[15%]" />
+                  <col className="w-[19%]" />
                   <col className="w-[10%]" />
-                  <col className="w-[14%]" />
-                  <col className="w-[11%]" />
-                  <col className="w-[8%]" />
+                  <col className="w-[17%]" />
                   <col className="w-[10%]" />
+                  <col className="w-[13%]" />
+                  <col className="w-[9%]" />
+                  <col className="w-[12%]" />
                   <col className="w-[10%]" />
                 </colgroup>
                 <thead className="text-xs uppercase tracking-wide">
@@ -572,7 +422,6 @@ export default function UsersPage() {
                     <th className="px-4 py-3">EMAIL</th>
                     <th className="px-4 py-3">TELÉFONO</th>
                     <th className="px-4 py-3">ROL</th>
-                    <th className="px-4 py-3">SUCURSALES</th>
                     <th className="px-4 py-3">ESTADO</th>
                     <th className="px-4 py-3">CREADO</th>
                     <th className="px-4 py-3">ACCIONES</th>
@@ -582,26 +431,24 @@ export default function UsersPage() {
                   {pagedUsers.map((user) => (
                     <tr key={user.id}>
                       <td className="px-4 py-3">
-                        <span className="block break-words font-medium text-slate-800">{[user.nombre, user.apellidos].filter(Boolean).join(" ")}</span>
-                        <span className="break-all text-xs text-slate-500">{user.username}</span>
+                        <span className="block break-words font-medium text-slate-800">{fullName(user)}</span>
                       </td>
                       <td className="break-words px-4 py-3 text-slate-600">{user.ci || "—"}</td>
                       <td className="break-all px-4 py-3 text-slate-600">{user.email}</td>
                       <td className="break-words px-4 py-3 text-slate-600">{user.telefono || "—"}</td>
                       <td className="break-words px-4 py-3 text-slate-600">{user.rol.nombre}</td>
-                      <td className="break-words px-4 py-3 text-slate-600">{user.branches.map((branch) => branch.nombre).join(", ") || "—"}</td>
                       <td className="px-4 py-3">
                         <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${user.estado === "ACTIVO" ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500"}`}>
                           {user.estado === "ACTIVO" ? "Activo" : "Inactivo"}
                         </span>
                       </td>
                       <td className="break-words px-4 py-3 text-xs text-slate-600">
-                        {dateTimeFormatter.format(new Date(user.createdAt))}
+                        {formatCreated(user.createdAt)}
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-1">
-                          <button type="button" onClick={() => openEditUser(user)} aria-label={`Editar ${user.nombre}`} className="grid size-8 place-items-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"><Pencil size={14} /></button>
-                          {!user.rol.esAdmin && <button type="button" disabled={saving} onClick={() => void toggleUserState(user)} aria-label={`${user.estado === "ACTIVO" ? "Desactivar" : "Activar"} ${user.nombre}`} title={user.estado === "ACTIVO" ? "Desactivar usuario" : "Activar usuario"} className="grid size-8 place-items-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-50"><Power size={14} /></button>}
+                          <button type="button" onClick={() => openEditUser(user)} aria-label={`Editar ${user.nombre}`} title="Editar" className={actionClass}><Pencil size={14} /></button>
+                          <button type="button" disabled={saving} onClick={() => void toggleUserState(user)} aria-label={`${user.estado === "ACTIVO" ? "Desactivar" : "Activar"} ${user.nombre}`} title={user.estado === "ACTIVO" ? "Desactivar" : "Activar"} className={actionClass}>{toggleIcon(user.estado === "ACTIVO")}</button>
                         </div>
                       </td>
                     </tr>
@@ -614,8 +461,7 @@ export default function UsersPage() {
                 <article key={user.id} className="users-mobile-card">
                   <div className="users-mobile-card-header">
                     <div className="min-w-0">
-                      <h2>{[user.nombre, user.apellidos].filter(Boolean).join(" ")}</h2>
-                      <p>{user.username}</p>
+                      <h2>{fullName(user)}</h2>
                     </div>
                     <button
                       type="button"
@@ -625,6 +471,7 @@ export default function UsersPage() {
                     >
                       <Pencil size={15} />
                     </button>
+                    <button type="button" disabled={saving} onClick={() => void toggleUserState(user)} aria-label={`${user.estado === "ACTIVO" ? "Desactivar" : "Activar"} ${user.nombre}`} className="grid size-9 shrink-0 place-items-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-50">{toggleIcon(user.estado === "ACTIVO")}</button>
                   </div>
                   <dl className="users-mobile-details">
                     <div>
@@ -644,10 +491,6 @@ export default function UsersPage() {
                       <dd>{user.rol.nombre}</dd>
                     </div>
                     <div>
-                      <dt>Sucursales</dt>
-                      <dd>{user.branches.map((branch) => branch.nombre).join(", ") || "—"}</dd>
-                    </div>
-                    <div>
                       <dt>Estado</dt>
                       <dd>
                         <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${user.estado === "ACTIVO" ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500"}`}>
@@ -657,7 +500,7 @@ export default function UsersPage() {
                     </div>
                     <div>
                       <dt>Creado</dt>
-                      <dd>{dateTimeFormatter.format(new Date(user.createdAt))}</dd>
+                      <dd>{formatCreated(user.createdAt)}</dd>
                     </div>
                   </dl>
                 </article>
@@ -666,8 +509,8 @@ export default function UsersPage() {
               </>
             </div>
           )}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-4 py-3 text-sm text-slate-500">
-            <span>{loading ? "Cargando usuarios…" : loadFailed ? "Datos no disponibles" : visibleUsers.length === 0 ? "0 usuarios" : `${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, visibleUsers.length)} de ${visibleUsers.length}`}</span>
+          <div className="flex flex-wrap items-center justify-between gap-3 gg-pager border-t border-slate-100 px-4 py-3 text-sm text-slate-500">
+            <span>{loading ? "Cargando usuarios…" : loadFailed ? "Datos no disponibles" : visibleUsers.length === 0 ? "Sin resultados" : `Mostrando ${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, visibleUsers.length)} de ${visibleUsers.length}`}</span>
             <div className="flex items-center gap-2">
               <label className="flex items-center gap-2">Por página
                 <select value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(1); }} className="h-8 rounded border border-slate-200 bg-white px-2">
@@ -675,7 +518,7 @@ export default function UsersPage() {
                 </select>
               </label>
               <button type="button" disabled={page <= 1} onClick={() => setPage((current) => current - 1)} className="h-8 rounded border border-slate-200 px-3 disabled:opacity-40">Anterior</button>
-              <span>{page} / {pageCount}</span>
+              <span>Página {page} de {pageCount}</span>
               <button type="button" disabled={page >= pageCount} onClick={() => setPage((current) => current + 1)} className="h-8 rounded border border-slate-200 px-3 disabled:opacity-40">Siguiente</button>
             </div>
           </div>
@@ -684,17 +527,17 @@ export default function UsersPage() {
 
       {tab === "roles" && (
         <section id="panel-roles" role="tabpanel" aria-labelledby="tab-roles" className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-          <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 p-4">
+          <div className="gg-actions flex flex-wrap items-center gap-3 border-b border-slate-100 p-4">
             <label className="relative min-w-56 flex-1">
               <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-              <input aria-label="Buscar rol" value={roleSearch} onChange={(event) => setRoleSearch(event.target.value)} placeholder="Buscar rol…" className="h-10 w-full rounded-lg border border-slate-200 pl-9 pr-3 text-sm" />
+              <input aria-label="Buscar rol" value={roleSearch} onChange={(event) => setRoleSearch(event.target.value)} placeholder="Buscar rol..." className="h-10 w-full rounded-lg border border-slate-200 pl-9 pr-3 text-sm" />
             </label>
-            <button type="button" disabled={loading || loadFailed} onClick={openNewRole} className="inline-flex h-10 items-center gap-2 rounded-lg bg-[var(--orbix-brand)] px-4 text-sm font-semibold text-white hover:bg-[var(--orbix-brand-dark)] disabled:opacity-50"><Plus size={16} /> Nuevo rol</button>
+            <button type="button" disabled={loading || loadFailed} onClick={openNewRole} className="inline-flex h-10 items-center gap-2 rounded-lg bg-[var(--orbix-brand)] px-4 text-sm font-semibold text-white hover:bg-[var(--orbix-brand-dark)] disabled:opacity-50"><Plus size={16} /> Nuevo Rol</button>
           </div>
           {loading ? <p className="px-5 py-10 text-sm text-slate-500">Cargando roles…</p> : loadFailed ? (
             <p className="px-5 py-10 text-center text-sm text-rose-700">No se pudieron cargar los roles. Revisa el error anterior e inténtalo de nuevo.</p>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="gg-roles-table overflow-x-auto">
               <table className="w-full min-w-[980px] table-fixed text-left text-sm">
                 <colgroup>
                   <col className="w-[6%]" />
@@ -712,15 +555,15 @@ export default function UsersPage() {
                       <td className="px-4 py-3 text-slate-600">{role.id}</td>
                       <td className="role-name-cell px-4 py-3 font-medium text-slate-800"><span className="role-name">{role.nombre}</span></td>
                       <td className="px-4 py-3 text-slate-600">{role.descripcion || "—"}</td>
-                      <td className="px-4 py-3 text-slate-600">{role.usersCount}</td>
-                      <td className="px-4 py-3 text-slate-600">{role.permissionCount}</td>
+                      <td className="px-4 py-3 text-slate-600">{role.usersCount} usuarios</td>
+                      <td className="px-4 py-3 text-slate-600">{role.permissionCount} permisos</td>
                       <td className="px-4 py-3"><span className={`rounded-full px-2.5 py-1 text-xs font-medium ${role.estado === 1 ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500"}`}>{role.estado === 1 ? "Activo" : "Inactivo"}</span></td>
                       <td className="px-4 py-3">
-                        {!role.esAdmin && <div className="flex items-center gap-1">
-                          <button type="button" onClick={() => openEditRole(role)} aria-label={`Editar ${role.nombre}`} title="Editar rol" className="grid size-7 place-items-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"><Pencil size={13} /></button>
-                          <button type="button" onClick={() => openRolePermissions(role)} aria-label={`Permisos de ${role.nombre}`} title="Permisos" className="grid size-7 place-items-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"><KeyRound size={13} /></button>
-                          <button type="button" disabled={saving} onClick={() => void toggleRoleState(role)} aria-label={`Cambiar estado de ${role.nombre}`} title="Cambiar estado" className="grid size-7 place-items-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-50"><Power size={13} /></button>
-                        </div>}
+                        <div className="flex items-center gap-1">
+                          <button type="button" onClick={() => openEditRole(role)} aria-label={`Editar ${role.nombre}`} title="Editar" className={actionClass}><Pencil size={13} /></button>
+                          <button type="button" onClick={() => openRolePermissions(role)} aria-label={`Permisos de ${role.nombre}`} title="Permisos" className={actionClass}><KeyRound size={13} /></button>
+                          <button type="button" disabled={saving} onClick={() => void toggleRoleState(role)} aria-label={`${role.estado === 1 ? "Desactivar" : "Activar"} ${role.nombre}`} title={role.estado === 1 ? "Desactivar" : "Activar"} className={actionClass}>{toggleIcon(role.estado === 1)}</button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -729,200 +572,79 @@ export default function UsersPage() {
               </table>
             </div>
           )}
-        </section>
-      )}
-
-      {tab === "permisos" && (
-        <section id="panel-permisos" role="tabpanel" aria-labelledby="tab-permisos" className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-            <div>
-              <h2 className="font-semibold text-slate-900">Permisos por área</h2>
-              <p className="mt-1 text-sm text-slate-500">Los permisos se validan también en cada operación de la API.</p>
-            </div>
-            <select aria-label="Rol para administrar permisos" value={permissionRoleId} onChange={(event) => selectPermissionRole(event.target.value)} className="h-10 min-w-56 rounded-lg border border-slate-200 bg-white px-3 text-sm">
-              <option value="">Seleccionar rol</option>
-              {data.roles.filter((role) => role.estado === 1).map((role) => <option key={role.id} value={role.id}>{role.nombre}</option>)}
-            </select>
-          </div>
-          {loadFailed ? <p className="text-sm text-rose-700">Los permisos no se pueden administrar hasta que se recupere la conexión.</p> : permissionsLoading ? <p className="text-sm text-slate-500">Cargando permisos…</p> : !permissionRoleId ? (
-            <p className="text-sm text-slate-500">Selecciona un rol para configurar sus accesos.</p>
-          ) : permissionModules.length === 0 ? (
-            <p className="text-sm text-amber-800">El catálogo de permisos no está disponible. Ejecuta el seed de permisos después de configurar la base de datos.</p>
-          ) : (
-            <>
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <label className="relative min-w-56 flex-1">
-                  <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                  <input
-                    aria-label="Buscar módulo o acción"
-                    value={permissionSearch}
-                    onChange={(event) => setPermissionSearch(event.target.value)}
-                    placeholder="Buscar módulo…"
-                    className="h-10 w-full rounded-lg border border-slate-200 pl-9 pr-3 text-sm"
-                  />
-                </label>
-                <div className="flex flex-wrap gap-2">
-                  <button type="button" onClick={() => setExpandedPermissionModules(visiblePermissionModules.map(({ slug }) => slug))} className="h-9 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50">Expandir visibles</button>
-                  <button type="button" onClick={() => setExpandedPermissionModules((current) => current.filter((slug) => !visiblePermissionModules.some((module) => module.slug === slug)))} className="h-9 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50">Contraer visibles</button>
-                  <button type="button" onClick={() => selectVisiblePermissions(true)} disabled={visiblePermissionIds.length === 0} className="h-9 rounded-lg border border-[var(--orbix-brand)] px-3 text-xs font-semibold text-[var(--orbix-brand)] disabled:opacity-50">Seleccionar visibles</button>
-                  <button type="button" onClick={() => selectVisiblePermissions(false)} disabled={selectedVisiblePermissionCount === 0} className="h-9 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 disabled:opacity-50">Deseleccionar visibles</button>
-                </div>
-              </div>
-              <div className="grid gap-4 lg:grid-cols-[230px_minmax(0,1fr)]">
-                <nav aria-label="Áreas de permisos" className="flex gap-2 overflow-x-auto lg:block lg:space-y-1">
-                  <button
-                    type="button"
-                    aria-pressed={permissionArea === "Todas"}
-                    onClick={() => setPermissionArea("Todas")}
-                    className={`flex w-full shrink-0 items-center justify-between rounded-lg px-3 py-2 text-left text-sm ${permissionArea === "Todas" ? "bg-[var(--orbix-brand)] text-white" : "text-slate-600 hover:bg-slate-50"}`}
-                  >
-                    <span>Todas las áreas</span>
-                    <span>{permissionModules.length}</span>
-                  </button>
-                  {permissionAreas.map((area) => {
-                    const areaModules = permissionModules.filter((module) => module.area === area);
-                    const areaPermissionIds = areaModules.flatMap((module) => module.permissions.map(({ id }) => id));
-                    const selectedCount = areaPermissionIds.filter((id) => permissionIds.includes(id)).length;
-                    return (
-                      <button
-                        key={area}
-                        type="button"
-                        aria-pressed={permissionArea === area}
-                        onClick={() => setPermissionArea(area)}
-                        className={`flex w-full shrink-0 items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-sm ${permissionArea === area ? "bg-[var(--orbix-brand)] text-white" : "text-slate-600 hover:bg-slate-50"}`}
-                      >
-                        <span>{area}</span>
-                        <span className="text-xs opacity-80">{selectedCount}/{areaPermissionIds.length}</span>
-                      </button>
-                    );
-                  })}
-                </nav>
-                <div className="space-y-4">
-                  {visiblePermissionModules.length === 0 ? (
-                    <p className="rounded-xl border border-dashed border-slate-300 px-4 py-8 text-center text-sm text-slate-500">No hay módulos que coincidan con la búsqueda.</p>
-                  ) : (
-                    permissionAreas
-                      .filter((area) => visiblePermissionModules.some((module) => module.area === area))
-                      .filter((area) => permissionArea === "Todas" || permissionArea === area)
-                      .map((area) => (
-                        <section key={area} aria-label={area} className="space-y-3">
-                          <h3 className="border-b border-slate-200 pb-2 text-xs font-bold uppercase tracking-wide text-slate-500">{area}</h3>
-                          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-                            {visiblePermissionModules.filter((module) => module.area === area).map((module) => {
-                              const selectedCount = module.permissions.filter(({ id }) => permissionIds.includes(id)).length;
-                              const expanded = expandedPermissionModules.includes(module.slug);
-                              return (
-                                <article key={module.id} className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-                                  <button
-                                    type="button"
-                                    aria-expanded={expanded}
-                                    onClick={() => togglePermissionModule(module.slug)}
-                                    className="flex min-h-16 w-full items-center justify-between gap-3 px-3 py-3 text-left hover:bg-slate-50"
-                                  >
-                                    <span>
-                                      <span className="block text-sm font-semibold text-slate-800">{module.nombre}</span>
-                                      <span className="mt-1 block text-xs text-slate-500">{module.description}</span>
-                                    </span>
-                                    <span className="shrink-0 rounded-full bg-slate-100 px-2 py-1 text-[11px] font-semibold text-slate-600">{selectedCount}/{module.permissions.length}</span>
-                                  </button>
-                                  {expanded && (
-                                    <div className="grid grid-cols-2 gap-x-3 gap-y-2 border-t border-slate-100 px-3 py-3">
-                                      {module.permissions.map((permission) => {
-                                        const label = permission.label ??
-                                          permissionActionLabels[permission.accion] ??
-                                          permission.accion;
-                                        return (
-                                          <label key={permission.id} className="flex items-center gap-2 text-xs text-slate-600">
-                                            <input
-                                              type="checkbox"
-                                              aria-label={`${label} — ${module.nombre}`}
-                                              checked={permissionIds.includes(permission.id)}
-                                              onChange={() => togglePermission(permission.id)}
-                                              className="size-4 accent-[var(--orbix-brand)]"
-                                            />
-                                            {label}
-                                          </label>
-                                        );
-                                      })}
-                                    </div>
-                                  )}
-                                </article>
-                              );
-                            })}
-                          </div>
-                        </section>
-                      ))
-                  )}
-                  <p className="text-xs text-slate-500">{selectedVisiblePermissionCount} de {visiblePermissionIds.length} permisos visibles seleccionados.</p>
-                  <div className="flex justify-end">
-                    <button type="button" disabled={saving || permissionsLoading} onClick={() => void savePermissions()} className="h-10 rounded-lg bg-[var(--orbix-brand)] px-5 text-sm font-semibold text-white disabled:opacity-50">
-                      {saving ? "Guardando…" : "Guardar permisos"}
-                    </button>
+          {touchLayout === "mobile" && !loading && !loadFailed && (
+            <div className="gg-card-list">
+              {visibleRoles.map((role) => (
+                <article key={role.id} className="gg-card">
+                  <div className="gg-card-head">
+                    <h2>{role.nombre}</h2>
+                    <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${role.estado === 1 ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500"}`}>{role.estado === 1 ? "Activo" : "Inactivo"}</span>
                   </div>
-                </div>
-              </div>
-            </>
+                  <p className="gg-card-note">{role.descripcion || "Sin descripción"}</p>
+                  <dl className="gg-card-details">
+                    <div><dt>Usuarios</dt><dd>{role.usersCount}</dd></div>
+                    <div><dt>Permisos</dt><dd>{role.permissionCount}</dd></div>
+                  </dl>
+                  <div className="gg-card-actions">
+                    <button type="button" onClick={() => openEditRole(role)}><Pencil size={15} /> Editar</button>
+                    <button type="button" onClick={() => openRolePermissions(role)}><KeyRound size={15} /> Permisos</button>
+                    <button type="button" disabled={saving} onClick={() => void toggleRoleState(role)}>{toggleIcon(role.estado === 1)} {role.estado === 1 ? "Desactivar" : "Activar"}</button>
+                  </div>
+                </article>
+              ))}
+              {visibleRoles.length === 0 && <p className="gg-empty">No hay roles que coincidan.</p>}
+            </div>
           )}
         </section>
       )}
 
+      <section id="panel-permisos" role="tabpanel" aria-labelledby="tab-permisos" hidden={tab !== "permisos"}>
+        <PermissionsMatrix roles={data.roles} requestedRole={requestedRole} onToast={showToast} onSaved={() => void loadAdminData()} />
+      </section>
+
       {userModalOpen && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/45 p-4">
-          <section role="dialog" aria-modal="true" aria-labelledby="user-modal-title" className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-5 shadow-xl">
-            <h2 id="user-modal-title" className="mb-5 text-lg font-semibold text-slate-900">{editingUserId ? "Editar usuario" : "Nuevo usuario"}</h2>
-            {error && <p role="alert" className="mb-4 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</p>}
-            <form onSubmit={saveUser} className="grid gap-4 sm:grid-cols-2">
+        <div className="orbix-modal-overlay fixed inset-0 z-50 grid place-items-center bg-slate-950/45 p-4">
+          <section role="dialog" aria-modal="true" aria-labelledby="user-modal-title" className="orbix-modal orbix-modal-scroll max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white shadow-xl">
+            <header className="flex items-center justify-between bg-[var(--orbix-brand)] px-5 py-3 text-white">
+              <h2 id="user-modal-title" className="text-base font-semibold">{editingUserId ? "Editar Usuario" : "Nuevo Usuario"}</h2>
+              <button type="button" aria-label="Cerrar" onClick={() => setUserModalOpen(false)} className="grid size-8 place-items-center rounded-lg hover:bg-white/15"><X size={18} /></button>
+            </header>
+            <form noValidate onSubmit={saveUser} className="grid gap-4 p-5 sm:grid-cols-2">
               <label className="text-sm font-medium text-slate-700">Nombre *
-                <input required minLength={2} maxLength={150} value={userDraft.nombre} onChange={(event) => setUserDraft((current) => ({ ...current, nombre: event.target.value }))} className={fieldClass} />
+                <input maxLength={150} placeholder="Nombre" value={userDraft.nombre} onChange={(event) => setUserDraft((current) => ({ ...current, nombre: event.target.value }))} className={fieldClass} />
               </label>
               <label className="text-sm font-medium text-slate-700">Apellidos
-                <input maxLength={150} value={userDraft.apellidos} onChange={(event) => setUserDraft((current) => ({ ...current, apellidos: event.target.value }))} className={fieldClass} />
+                <input maxLength={150} placeholder="Apellidos" value={userDraft.apellidos} onChange={(event) => setUserDraft((current) => ({ ...current, apellidos: event.target.value }))} className={fieldClass} />
               </label>
               <label className="text-sm font-medium text-slate-700">Carnet de Identidad (CI) *
-                <input required maxLength={40} placeholder="Ej: 12345678" value={userDraft.ci} onChange={(event) => setUserDraft((current) => ({ ...current, ci: event.target.value }))} className={fieldClass} />
+                <input maxLength={40} placeholder="Ej: 12345678" value={userDraft.ci} onChange={(event) => setUserDraft((current) => ({ ...current, ci: event.target.value }))} className={fieldClass} />
               </label>
               <label className="text-sm font-medium text-slate-700">Username
                 <input maxLength={50} placeholder="Nombre de usuario" value={userDraft.username} onChange={(event) => setUserDraft((current) => ({ ...current, username: event.target.value }))} className={fieldClass} />
               </label>
-              <label className="text-sm font-medium text-slate-700">Email *
-                <input required type="email" maxLength={254} placeholder="correo@ejemplo.com" value={userDraft.email} onChange={(event) => setUserDraft((current) => ({ ...current, email: event.target.value }))} className={fieldClass} />
+              <label className="text-sm font-medium text-slate-700 sm:col-span-2">Email *
+                <input type="email" maxLength={254} placeholder="correo@ejemplo.com" value={userDraft.email} onChange={(event) => setUserDraft((current) => ({ ...current, email: event.target.value }))} className={fieldClass} />
               </label>
               <label className="text-sm font-medium text-slate-700">Teléfono
-                <input maxLength={40} value={userDraft.telefono} onChange={(event) => setUserDraft((current) => ({ ...current, telefono: event.target.value }))} className={fieldClass} />
+                <input maxLength={40} placeholder="Teléfono" value={userDraft.telefono} onChange={(event) => setUserDraft((current) => ({ ...current, telefono: event.target.value }))} className={fieldClass} />
               </label>
-              <label className="text-sm font-medium text-slate-700">Contraseña <span className="font-normal text-slate-500">(si no indica, se usa el CI)</span>
-                <input type="password" minLength={8} maxLength={72} autoComplete="new-password" placeholder="Dejar vacío para usar CI" value={userDraft.password} onChange={(event) => setUserDraft((current) => ({ ...current, password: event.target.value }))} className={fieldClass} />
+              <label className="text-sm font-medium text-slate-700">Contraseña <span className="font-normal text-slate-500">{editingUserId ? "(dejar vacío para no cambiar)" : "(si no indica, se usa el CI)"}</span>
+                <input type="password" maxLength={72} autoComplete="new-password" placeholder={editingUserId ? undefined : "Dejar vacío para usar CI"} value={userDraft.password} onChange={(event) => setUserDraft((current) => ({ ...current, password: event.target.value }))} className={fieldClass} />
               </label>
-              <label className="text-sm font-medium text-slate-700">Rol *
-                <select required value={userDraft.roleId} onChange={(event) => setUserDraft((current) => ({ ...current, roleId: event.target.value }))} className={`${fieldClass} bg-white`}>
-                  <option value="">Seleccionar rol</option>
-                  {data.roles.filter((role) => !role.esAdmin && role.estado === 1).map((role) => <option key={role.id} value={role.id}>{role.nombre}</option>)}
+              <label className="text-sm font-medium text-slate-700 sm:col-span-2">Rol *
+                <select value={userDraft.roleId} onChange={(event) => setUserDraft((current) => ({ ...current, roleId: event.target.value }))} className={`${fieldClass} bg-white`}>
+                  <option value="">— Seleccione —</option>
+                  {data.roles.filter((role) => role.estado === 1 || String(role.id) === userDraft.roleId).map((role) => <option key={role.id} value={role.id}>{role.nombre}</option>)}
                 </select>
               </label>
-              {data.branchAccessMode === "asignacion" && <fieldset className="space-y-2 rounded-xl border border-slate-200 p-3 sm:col-span-2">
-                <legend className="px-1 text-sm font-semibold text-slate-700">Sucursales autorizadas *</legend>
-                {data.branches.map((branch) => (
-                  <label key={branch.id} className="flex items-center gap-2 text-sm text-slate-700">
-                    <input type="checkbox" checked={userDraft.branchIds.includes(branch.id)} onChange={() => setUserDraft((current) => ({
-                      ...current,
-                      branchIds: current.branchIds.includes(branch.id)
-                        ? current.branchIds.filter((id) => id !== branch.id)
-                        : [...current.branchIds, branch.id],
-                    }))} className="size-4 accent-[var(--orbix-brand)]" />
-                    {branch.nombre}
-                  </label>
-                ))}
-                {data.branches.length === 0 && <p className="text-xs text-amber-700">Crea una sucursal antes de asignar usuarios.</p>}
-              </fieldset>}
               <label className="text-sm font-medium text-slate-700 sm:col-span-2">Estado
                 <select value={userDraft.estado} onChange={(event) => setUserDraft((current) => ({ ...current, estado: event.target.value as UserDraft["estado"] }))} className={`${fieldClass} bg-white`}>
                   <option value="ACTIVO">Activo</option><option value="INACTIVO">Inactivo</option>
                 </select>
               </label>
-              {data.branchAccessMode === "asignacion" && userDraft.branchIds.length === 0 && <p className="text-xs text-amber-700 sm:col-span-2">Selecciona al menos una sucursal para continuar.</p>}
-              <div className="flex justify-end gap-2 sm:col-span-2">
+              <div className="orbix-modal-actions flex justify-end gap-2 sm:col-span-2">
                 <button type="button" onClick={() => setUserModalOpen(false)} className="h-10 rounded-lg border border-slate-200 px-4 text-sm font-semibold text-slate-700">Cancelar</button>
-                <button type="submit" disabled={saving || (data.branchAccessMode === "asignacion" && userDraft.branchIds.length === 0)} className="h-10 rounded-lg bg-[var(--orbix-brand)] px-4 text-sm font-semibold text-white disabled:opacity-50">{saving ? "Guardando…" : "Guardar"}</button>
+                <button type="submit" disabled={saving} className="inline-flex h-10 items-center gap-2 rounded-lg bg-[var(--orbix-brand)] px-4 text-sm font-semibold text-white disabled:opacity-50"><Save size={15} /> {saving ? "Guardando…" : "Guardar"}</button>
               </div>
             </form>
           </section>
@@ -930,34 +652,27 @@ export default function UsersPage() {
       )}
 
       {roleModalOpen && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/45 p-4">
-          <section role="dialog" aria-modal="true" aria-labelledby="role-modal-title" className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-xl">
-            <h2 id="role-modal-title" className="mb-5 text-lg font-semibold text-slate-900">{roleDraft.id ? "Editar rol" : "Nuevo rol"}</h2>
-            {error && <p role="alert" className="mb-4 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</p>}
-            <form onSubmit={saveRole} className="space-y-4">
-              <label className="block text-sm font-medium text-slate-700">Nombre del rol *
-                <input required minLength={2} maxLength={80} value={roleDraft.nombre} onChange={(event) => setRoleDraft((current) => ({ ...current, nombre: event.target.value }))} className={fieldClass} />
+        <div className="orbix-modal-overlay fixed inset-0 z-50 grid place-items-center bg-slate-950/45 p-4">
+          <section role="dialog" aria-modal="true" aria-labelledby="role-modal-title" className="orbix-modal orbix-modal-scroll w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-xl">
+            <header className="flex items-center justify-between bg-[var(--orbix-brand)] px-5 py-3 text-white">
+              <h2 id="role-modal-title" className="text-base font-semibold">{roleDraft.id ? "Editar Rol" : "Nuevo Rol"}</h2>
+              <button type="button" aria-label="Cerrar" onClick={() => setRoleModalOpen(false)} className="grid size-8 place-items-center rounded-lg hover:bg-white/15"><X size={18} /></button>
+            </header>
+            <form noValidate onSubmit={saveRole} className="space-y-4 p-5">
+              <label className="block text-sm font-medium text-slate-700">Nombre del Rol *
+                <input maxLength={50} placeholder="Ej: Cajero, Vendedor, Gerente" value={roleDraft.nombre} onChange={(event) => setRoleDraft((current) => ({ ...current, nombre: event.target.value }))} className={fieldClass} />
               </label>
               <label className="block text-sm font-medium text-slate-700">Descripción
-                <textarea maxLength={250} rows={3} value={roleDraft.descripcion} onChange={(event) => setRoleDraft((current) => ({ ...current, descripcion: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+                <textarea maxLength={250} rows={3} placeholder="Descripción del rol y sus responsabilidades" value={roleDraft.descripcion} onChange={(event) => setRoleDraft((current) => ({ ...current, descripcion: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
               </label>
-              {roleDraft.id && (
-                <label className="block text-sm font-medium text-slate-700">Estado
-                  <select value={roleDraft.estado} onChange={(event) => setRoleDraft((current) => ({ ...current, estado: Number(event.target.value) as 0 | 1 }))} className={`${fieldClass} bg-white`}>
-                    <option value={1}>Activo</option><option value={0}>Inactivo</option>
-                  </select>
-                </label>
-              )}
-              {!roleDraft.id && (
-                <label className="block text-sm font-medium text-slate-700">Estado
-                  <select value={roleDraft.estado} onChange={(event) => setRoleDraft((current) => ({ ...current, estado: Number(event.target.value) as 0 | 1 }))} className={`${fieldClass} bg-white`}>
-                    <option value={1}>Activo</option><option value={0}>Inactivo</option>
-                  </select>
-                </label>
-              )}
-              <div className="flex justify-end gap-2">
+              <label className="block text-sm font-medium text-slate-700">Estado
+                <select value={roleDraft.estado} onChange={(event) => setRoleDraft((current) => ({ ...current, estado: Number(event.target.value) as 0 | 1 }))} className={`${fieldClass} bg-white`}>
+                  <option value={1}>Activo</option><option value={0}>Inactivo</option>
+                </select>
+              </label>
+              <div className="orbix-modal-actions flex justify-end gap-2 sm:col-span-2">
                 <button type="button" onClick={() => setRoleModalOpen(false)} className="h-10 rounded-lg border border-slate-200 px-4 text-sm font-semibold text-slate-700">Cancelar</button>
-                <button type="submit" disabled={saving} className="h-10 rounded-lg bg-[var(--orbix-brand)] px-4 text-sm font-semibold text-white disabled:opacity-50">{saving ? "Guardando…" : "Guardar"}</button>
+                <button type="submit" disabled={saving} className="inline-flex h-10 items-center gap-2 rounded-lg bg-[var(--orbix-brand)] px-4 text-sm font-semibold text-white disabled:opacity-50"><Save size={15} /> {saving ? "Guardando…" : "Guardar"}</button>
               </div>
             </form>
           </section>

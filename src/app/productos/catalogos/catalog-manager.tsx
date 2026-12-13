@@ -3,19 +3,13 @@
 import { useMemo, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import ExcelJS from "exceljs";
-import {
-  Check,
-  CirclePlus,
-  FileSpreadsheet,
-  FileUp,
-  Menu,
-  Pencil,
-  RefreshCw,
-  ToggleLeft,
-} from "lucide-react";
+import { CirclePlus, FileSpreadsheet, FileUp, Pencil, RefreshCw, Search } from "lucide-react";
+import { ActionsMenu } from "@/components/actions-menu";
 import { ModalDialog } from "@/components/modal-dialog";
+import { confirmDialog, toast } from "@/lib/notify";
+import { useTouchLayout } from "@/lib/use-touch-layout";
 
-type CatalogEntity = "categoria" | "subcategoria" | "marca" | "unidad";
+type CatalogEntity = "categoria" | "subcategoria" | "marca";
 type CatalogImportValue = string | number | boolean;
 type CatalogImportIssue = { row: number; reason: string };
 type CatalogImportReport = {
@@ -44,15 +38,28 @@ type CatalogItem = {
   estado: string;
   categoriaId?: number;
   categoriaNombre?: string;
-  abreviatura?: string | null;
-  codigoSiat?: number | null;
 };
 
 const entityNames: Record<CatalogEntity, string> = {
   categoria: "categoría",
   subcategoria: "subcategoría",
   marca: "marca",
-  unidad: "unidad de medida",
+};
+const pluralNames: Record<CatalogEntity, string> = {
+  categoria: "categorías",
+  subcategoria: "subcategorías",
+  marca: "marcas",
+};
+// Textos de CHAVIX para el título del formulario y los avisos.
+const formTitles: Record<CatalogEntity, [string, string]> = {
+  categoria: ["Nueva Categoría", "Editar Categoría"],
+  subcategoria: ["Nueva Subcategoría", "Editar Subcategoría"],
+  marca: ["Nueva Marca", "Editar Marca"],
+};
+const feminineNames: Record<CatalogEntity, string> = {
+  categoria: "Categoría",
+  subcategoria: "Subcategoría",
+  marca: "Marca",
 };
 
 const catalogImportHeaders: Record<string, string> = {
@@ -62,8 +69,6 @@ const catalogImportHeaders: Record<string, string> = {
   descripcion: "descripcion",
   mostrarentienda: "mostrarEnTienda",
   estado: "estado",
-  abreviatura: "abreviatura",
-  codigosiat: "codigoSiat",
 };
 
 function normalizeHeader(value: string): string {
@@ -165,12 +170,6 @@ function buildCatalogImportRows(
         if (!key || !normalized) return;
         if (key === "mostrarEnTienda") {
           row[key] = parseCatalogBoolean(normalized);
-        } else if (key === "codigoSiat") {
-          const parsed = Number(normalized);
-          if (!Number.isSafeInteger(parsed) || parsed <= 0) {
-            throw new Error("El código SIAT debe ser un número entero positivo.");
-          }
-          row[key] = parsed;
         } else {
           row[key] = normalized;
         }
@@ -195,7 +194,6 @@ export function CatalogManager({
   categories,
   subcategories,
   brands,
-  units,
   canCreate,
   canEdit,
   canDeactivate,
@@ -218,18 +216,10 @@ export function CatalogManager({
     mostrarEnTienda: boolean;
     estado: string;
   }>;
-  units: Array<{
-    id: number;
-    nombre: string;
-    abreviatura: string | null;
-    codigoSiat: number | null;
-    estado: string;
-  }>;
   canCreate: boolean;
   canEdit: boolean;
   canDeactivate: boolean;
 }) {
-  const activeCategories = categories.filter((category) => category.estado === "ACTIVO");
   const entries: Record<CatalogEntity, CatalogItem[]> = {
     categoria: categories.map((item) => ({ ...item, entity: "categoria" })),
     subcategoria: subcategories.map((item) => ({
@@ -239,15 +229,14 @@ export function CatalogManager({
       categoriaNombre: item.categoria.nombre,
     })),
     marca: brands.map((item) => ({ ...item, entity: "marca" })),
-    unidad: units.map((item) => ({ ...item, descripcion: null, entity: "unidad" })),
   };
 
   return (
-    <div className="flex min-h-[min(70vh,720px)] flex-1 flex-col">
+    <div className="flex min-h-0 flex-1 flex-col">
       <CatalogGroup
         entity={initialEntity}
         items={entries[initialEntity]}
-        categories={activeCategories}
+        categories={categories}
         canCreate={canCreate}
         canEdit={canEdit}
         canDeactivate={canDeactivate}
@@ -272,85 +261,81 @@ function CatalogGroup({
   canDeactivate: boolean;
 }) {
   const router = useRouter();
+  const touchLayout = useTouchLayout();
   const [creating, setCreating] = useState(false);
-  const [creatingSaving, setCreatingSaving] = useState(false);
-  const [editingSaving, setEditingSaving] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [query, setQuery] = useState("");
+  const [categoryChoice, setCategoryChoice] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("");
   const [importing, setImporting] = useState(false);
   const [importReport, setImportReport] = useState<CatalogImportReport | null>(null);
   const [importError, setImportError] = useState("");
   const importInputRef = useRef<HTMLInputElement>(null);
-  const actionsMenuRef = useRef<HTMLDetailsElement>(null);
   const [selectedItemId, setSelectedItemId] = useState<number | null>(null);
   const [editingItem, setEditingItem] = useState<CatalogItem | null>(null);
-  const [savingStatus, setSavingStatus] = useState(false);
-  const [actionError, setActionError] = useState("");
-  const [confirmingStatus, setConfirmingStatus] = useState(false);
   const normalizedQuery = query.trim().toLocaleLowerCase("es");
   const visibleItems = useMemo(
     () =>
       items.filter((item) =>
-        [
-          item.nombre,
-          item.descripcion,
-          item.categoriaNombre,
-          item.abreviatura,
-          item.codigoSiat ? String(item.codigoSiat) : "",
-          item.estado,
-          item.mostrarEnTienda ? "si tienda" : "no tienda",
-        ]
-          .filter(Boolean)
-          .some((value) => String(value).toLocaleLowerCase("es").includes(normalizedQuery)),
+        (!categoryFilter || String(item.categoriaId) === categoryFilter) &&
+        (!normalizedQuery ||
+          [item.nombre, item.descripcion, item.categoriaNombre, item.estado, item.mostrarEnTienda ? "si" : "no"]
+            .filter(Boolean)
+            .some((value) => String(value).toLocaleLowerCase("es").includes(normalizedQuery))),
       ),
-    [items, normalizedQuery],
+    [items, normalizedQuery, categoryFilter],
   );
   const selectedItem = visibleItems.find((item) => item.id === selectedItemId) ?? null;
 
+  function editSelected() {
+    if (!selectedItem) {
+      toast(`Selecciona una ${entityNames[entity]} primero.`, "warning");
+      return;
+    }
+    setEditingItem(selectedItem);
+  }
+
   async function changeSelectedStatus() {
-    if (!selectedItem) return;
-    const nextStatus = selectedItem.estado === "ACTIVO" ? "INACTIVO" : "ACTIVO";
-    setActionError("");
-    setSavingStatus(true);
+    if (!selectedItem) {
+      toast(`Selecciona una ${entityNames[entity]} primero.`, "warning");
+      return;
+    }
+    const activate = selectedItem.estado !== "ACTIVO";
+    if (!(activate ? canEdit : canDeactivate)) {
+      toast("No tienes permisos para realizar esta acción.", "error");
+      return;
+    }
+    if (!(await confirmDialog(`¿${activate ? "Activar" : "Desactivar"} la ${entityNames[entity]} "${selectedItem.nombre}"?`))) return;
+    setSaving(true);
     try {
       const response = await fetch("/api/catalogos", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          entity,
-          id: selectedItem.id,
-          operation: "estado",
-          estado: nextStatus,
-        }),
+        body: JSON.stringify({ entity, id: selectedItem.id, operation: "estado", estado: activate ? "ACTIVO" : "INACTIVO" }),
       });
       const result = (await response.json()) as { error?: string };
       if (!response.ok) throw new Error(result.error || "No se pudo cambiar el estado.");
+      toast(`${feminineNames[entity]} ${activate ? "activada" : "desactivada"} correctamente`, "success");
       router.refresh();
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : "No se pudo cambiar el estado.");
+      toast(error instanceof Error ? error.message : "No se pudo cambiar el estado.", "error");
     } finally {
-      setSavingStatus(false);
+      setSaving(false);
     }
   }
 
   async function exportCatalog() {
     try {
       const workbook = new ExcelJS.Workbook();
-      const worksheet = workbook.addWorksheet(entity === "unidad" ? "Unidades" : entityNames[entity]);
+      const worksheet = workbook.addWorksheet(entityNames[entity]);
       const columns =
         entity === "subcategoria"
           ? ["Categoría", "Nombre", "Descripción", "Mostrar en tienda", "Estado"]
-          : entity === "unidad"
-            ? ["Nombre", "Abreviatura", "Código SIAT", "Estado"]
-            : ["Nombre", "Descripción", "Mostrar en tienda", "Estado"];
+          : ["Nombre", "Descripción", "Mostrar en tienda", "Estado"];
       worksheet.addRow(columns);
       for (const item of visibleItems) {
-        worksheet.addRow(
-          entity === "subcategoria"
-            ? [item.categoriaNombre ?? "", item.nombre, item.descripcion ?? "", item.mostrarEnTienda ? "Sí" : "No", item.estado]
-            : entity === "unidad"
-              ? [item.nombre, item.abreviatura ?? "", item.codigoSiat ?? "", item.estado]
-              : [item.nombre, item.descripcion ?? "", item.mostrarEnTienda ? "Sí" : "No", item.estado],
-        );
+        const values = [item.nombre, item.descripcion ?? "", item.mostrarEnTienda ? "Sí" : "No", item.estado];
+        worksheet.addRow(entity === "subcategoria" ? [item.categoriaNombre ?? "", ...values] : values);
       }
       worksheet.getRow(1).font = { bold: true, color: { argb: "FFFFFFFF" } };
       const themeColor = getComputedStyle(document.documentElement)
@@ -376,11 +361,11 @@ function CatalogGroup({
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `${entity === "unidad" ? "unidades-medida" : `${entity}s`}-${new Date().toISOString().slice(0, 10)}.xlsx`;
+      link.download = `${entity}s-${new Date().toISOString().slice(0, 10)}.xlsx`;
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : "No se pudo exportar el archivo XLSX.");
+      toast(error instanceof Error ? error.message : "No se pudo exportar el archivo XLSX.", "error");
     }
   }
 
@@ -463,52 +448,49 @@ function CatalogGroup({
 
   return (
     <section className="flex min-h-0 flex-1 flex-col overflow-hidden border border-slate-200 bg-white">
+      {entity === "subcategoria" && (
+        <div className="shrink-0 px-3.5 pt-2.5">
+          <label className="mb-1 block text-xs text-slate-600" htmlFor="catalog-category-filter">Categoría:</label>
+          <div className="flex items-center gap-2">
+            <select id="catalog-category-filter" value={categoryChoice} onChange={(event) => setCategoryChoice(event.target.value)} className="h-9 min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-3 text-sm">
+              <option value="">Todos</option>
+              {categories.map((category) => <option key={category.id} value={category.id}>{category.nombre}</option>)}
+            </select>
+            <button type="button" onClick={() => setCategoryFilter(categoryChoice)} className="inline-flex h-9 items-center gap-2 rounded-md bg-[var(--orbix-brand)] px-4 text-sm font-semibold text-white">
+              <Search size={14} /> Buscar
+            </button>
+          </div>
+        </div>
+      )}
       <div className="shrink-0 px-3.5 py-2.5">
-        <label className="block">
-          <span className="mb-1 block text-xs text-slate-600">Buscar en la tabla</span>
-          <span className="flex items-center gap-2">
-            <input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Buscar..."
-              aria-label={`Buscar ${entity === "unidad" ? "unidades" : `${entityNames[entity]}s`}`}
-              className="h-9 min-w-0 flex-1 rounded-md border border-slate-300 px-3 text-sm outline-none focus:border-[var(--orbix-brand)]"
-            />
-            <details ref={actionsMenuRef} className="relative">
-              <summary aria-label="Opciones del catálogo" className="flex h-9 w-10 cursor-pointer list-none items-center justify-center rounded-md bg-[var(--orbix-brand)] text-white hover:opacity-90">
-                <Menu size={19} />
-              </summary>
-              <div className="absolute right-0 z-30 mt-1 min-w-48 rounded-lg border border-slate-200 bg-white py-1 shadow-xl">
-                <button type="button" onClick={() => void exportCatalog()} className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm text-slate-700 hover:bg-slate-50">
-                  <FileSpreadsheet size={15} /> Exportar Excel
-                </button>
-                {canCreate && (
-                  <button
-                    type="button"
-                    disabled={importing}
-                    onClick={() => {
-                      if (actionsMenuRef.current) actionsMenuRef.current.open = false;
-                      importInputRef.current?.click();
-                    }}
-                    className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                  >
-                    <FileUp size={15} /> {importing ? "Importando…" : "Importar"}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    router.refresh();
-                    if (actionsMenuRef.current) actionsMenuRef.current.open = false;
-                  }}
-                  className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm text-slate-700 hover:bg-slate-50"
-                >
-                  <RefreshCw size={15} /> Actualizar
-                </button>
-              </div>
-            </details>
-          </span>
-        </label>
+        <label className="mb-1 block text-xs text-slate-600" htmlFor="catalog-search">Buscar en la tabla</label>
+        <div className="flex items-center gap-2">
+          <input
+            id="catalog-search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Buscar..."
+            className="h-9 min-w-0 flex-1 rounded-md border border-slate-300 px-3 text-sm outline-none focus:border-[var(--orbix-brand)]"
+          />
+          <ActionsMenu
+            label="Opciones"
+            items={[
+              ...(canCreate
+                ? [{
+                    label: "Importar",
+                    icon: <FileUp size={15} />,
+                    children: [{ label: importing ? "Importando…" : "Excel", icon: <FileSpreadsheet size={15} />, onSelect: () => importInputRef.current?.click() }],
+                  }]
+                : []),
+              {
+                label: "Exportar",
+                icon: <FileSpreadsheet size={15} />,
+                children: [{ label: "Excel", icon: <FileSpreadsheet size={15} />, onSelect: () => void exportCatalog() }],
+              },
+              { label: "Actualizar", hint: "F5", icon: <RefreshCw size={15} />, onSelect: () => router.refresh() },
+            ]}
+          />
+        </div>
       </div>
 
       {canCreate && (
@@ -517,7 +499,7 @@ function CatalogGroup({
           type="file"
           accept=".csv,.xlsx"
           className="hidden"
-          aria-label={`Importar ${entity === "unidad" ? "unidades" : `${entityNames[entity]}s`} desde CSV o XLSX`}
+          aria-label={`Importar ${pluralNames[entity]} desde CSV o XLSX`}
           onChange={(event) => {
             const file = event.target.files?.[0];
             event.target.value = "";
@@ -550,9 +532,32 @@ function CatalogGroup({
         </div>
       )}
 
-      {actionError && <p role="alert" className="mx-3 mb-2 text-xs text-rose-700">{actionError}</p>}
-
-      <div className="min-h-0 flex-1 overflow-auto">
+      {touchLayout === "mobile" ? (
+        <ul className="gb-cat-list" aria-label={`Lista de ${pluralNames[entity]}`}>
+          {visibleItems.map((item) => (
+            <li key={`${item.entity}-${item.id}`} className="gb-cat-row" data-selected={selectedItemId === item.id}>
+              <button type="button" className="gb-cat-main" aria-pressed={selectedItemId === item.id} onClick={() => setSelectedItemId(item.id)}>
+                <span className="gb-cat-top">
+                  <strong>{item.nombre}</strong>
+                  <em data-status={item.estado}>{item.estado}</em>
+                </span>
+                <span className="gb-cat-sub">
+                  {[item.categoriaNombre, item.descripcion, `Tienda: ${item.mostrarEnTienda ? "Sí" : "No"}`].filter(Boolean).join(" · ")}
+                </span>
+              </button>
+              {canEdit && (
+                <button type="button" className="gb-cat-edit" aria-label={`Editar ${item.nombre}`} onClick={() => { setSelectedItemId(item.id); setEditingItem(item); }}>
+                  <Pencil size={18} aria-hidden="true" />
+                </button>
+              )}
+            </li>
+          ))}
+          {!visibleItems.length && (
+            <li className="gb-empty">{items.length ? "No hay registros que coincidan con la búsqueda." : `No hay ${pluralNames[entity]} registradas.`}</li>
+          )}
+        </ul>
+      ) : (
+      <div className="min-h-0 flex-1 overflow-auto gb-cat-scroll">
         <div className="min-w-[760px]">
           <div
             className="grid items-center gap-3 border-b border-slate-200 bg-[var(--orbix-brand)] px-3 py-2.5 text-center text-xs font-bold uppercase tracking-wide text-white"
@@ -574,96 +579,48 @@ function CatalogGroup({
             </div>
           ) : (
             <p className="px-4 py-10 text-center text-sm text-slate-500">
-              {items.length
-                ? "No hay registros que coincidan con la búsqueda."
-                : `No hay ${entity === "unidad" ? "unidades" : `${entityNames[entity]}s`} registradas.`}
+              {items.length ? "No hay registros que coincidan con la búsqueda." : `No hay ${pluralNames[entity]} registradas.`}
             </p>
           )}
         </div>
       </div>
+      )}
 
-      <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t border-slate-200 bg-white px-3.5 py-2.5">
+      <footer className="gb-cat-footer flex shrink-0 flex-wrap items-center gap-2 border-t border-slate-200 bg-white px-3.5 py-2.5">
         {canCreate && (
           <button type="button" onClick={() => setCreating(true)} className="inline-flex h-9 items-center gap-2 rounded-md bg-emerald-700 px-4 text-xs font-semibold text-white hover:bg-emerald-800">
             <CirclePlus size={15} /> Agregar nuevo
           </button>
         )}
         {canEdit && (
-          <button
-            type="button"
-            disabled={!selectedItem}
-            onClick={() => selectedItem && setEditingItem(selectedItem)}
-            className="inline-flex h-9 items-center gap-2 rounded-md bg-slate-600 px-4 text-xs font-semibold text-white hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-45"
-          >
+          <button type="button" onClick={editSelected} className="inline-flex h-9 items-center gap-2 rounded-md bg-slate-600 px-4 text-xs font-semibold text-white hover:bg-slate-700">
             <Pencil size={14} /> Editar
           </button>
         )}
-        {(selectedItem?.estado === "ACTIVO" ? canDeactivate : canEdit) && selectedItem && (
-          <button
-            type="button"
-            disabled={savingStatus}
-            onClick={() => setConfirmingStatus(true)}
-            className="inline-flex h-9 items-center gap-2 rounded-md bg-orange-600 px-4 text-xs font-semibold text-white hover:bg-orange-700 disabled:opacity-45"
-          >
-            <ToggleLeft size={15} /> Activar/Desactivar
+        {(canEdit || canDeactivate) && (
+          <button type="button" disabled={saving} onClick={() => void changeSelectedStatus()} className="inline-flex h-9 items-center gap-2 rounded-md bg-orange-600 px-4 text-xs font-semibold text-white hover:bg-orange-700 disabled:opacity-45">
+            <RefreshCw size={15} /> Activar/Desactivar
           </button>
         )}
-        <span className="ml-auto text-xs text-slate-500">
-          {visibleItems.length} de {items.length} registros
-        </span>
       </footer>
 
-      {creating && (
+      {(creating || editingItem) && (
         <ModalDialog
-          title={`Agregar ${entityNames[entity]}`}
-          description="Completa los datos del registro."
-          size="lg"
+          title={formTitles[entity][editingItem ? 1 : 0]}
+          description=""
+          busy={saving}
           scrollable
-          busy={creatingSaving}
-          onClose={() => setCreating(false)}
+          onClose={() => { setCreating(false); setEditingItem(null); }}
         >
           <CatalogForm
-            key={`${entity}-new-${items.length}`}
+            key={editingItem?.id ?? "new"}
             entity={entity}
+            item={editingItem ?? undefined}
             categories={categories}
-            onSavingChange={setCreatingSaving}
-            onCancel={() => setCreating(false)}
+            onSavingChange={setSaving}
+            onCancel={() => { setCreating(false); setEditingItem(null); }}
           />
         </ModalDialog>
-      )}
-
-      {editingItem && (
-        <ModalDialog
-          title={`Editar ${entityNames[entity]}`}
-          description="Actualiza los datos del registro."
-          size="lg"
-          scrollable
-          busy={editingSaving}
-          onClose={() => setEditingItem(null)}
-        >
-          <CatalogForm
-            entity={entity}
-            item={editingItem}
-            categories={categories}
-            onSavingChange={setEditingSaving}
-            onCancel={() => setEditingItem(null)}
-          />
-        </ModalDialog>
-      )}
-
-      {confirmingStatus && selectedItem && (
-        <ModalDialog
-          title={selectedItem.estado === "ACTIVO" ? "Desactivar registro" : "Activar registro"}
-          description={`¿${selectedItem.estado === "ACTIVO" ? "Desactivar" : "Activar"} "${selectedItem.nombre}"?`}
-          confirmLabel={selectedItem.estado === "ACTIVO" ? "Desactivar" : "Activar"}
-          destructive={selectedItem.estado === "ACTIVO"}
-          busy={savingStatus}
-          onClose={() => setConfirmingStatus(false)}
-          onConfirm={() => {
-            setConfirmingStatus(false);
-            void changeSelectedStatus();
-          }}
-        />
       )}
     </section>
   );
@@ -671,13 +628,11 @@ function CatalogGroup({
 
 function getCatalogColumns(entity: CatalogEntity): string {
   if (entity === "subcategoria") return "minmax(150px,1fr) minmax(150px,1fr) minmax(180px,1.3fr) 130px 100px";
-  if (entity === "unidad") return "minmax(180px,1fr) minmax(110px,0.7fr) minmax(120px,0.7fr) 100px";
   return "minmax(180px,1fr) minmax(220px,1.4fr) 150px 100px";
 }
 
 function getCatalogHeaders(entity: CatalogEntity): string[] {
   if (entity === "subcategoria") return ["Categoría", "Nombre", "Descripción", "Mostrar en tienda", "Estado"];
-  if (entity === "unidad") return ["Nombre", "Abreviatura", "Código SIAT", "Estado"];
   return ["Nombre", "Descripción", "Mostrar en tienda", "Estado"];
 }
 
@@ -698,34 +653,18 @@ function CatalogRow({
       aria-pressed={selected}
       onClick={onSelect}
       onDoubleClick={onOpenEdit}
-      className={`grid w-full items-center gap-3 px-3 py-2.5 text-left text-sm hover:bg-slate-50 ${
+      className={`grid w-full items-center gap-3 px-3 py-2.5 text-left text-sm uppercase hover:bg-slate-50 ${
         selected ? "bg-[var(--orbix-brand-soft)] ring-1 ring-inset ring-[var(--orbix-brand)]" : "bg-white"
       }`}
       style={{ gridTemplateColumns: getCatalogColumns(item.entity) }}
-      title={onOpenEdit ? "Selecciona la fila; haz doble clic para editar" : undefined}
     >
       {item.entity === "subcategoria" && (
-        <span className="truncate text-slate-700" title={item.categoriaNombre}>
-          {item.categoriaNombre || "—"}
-        </span>
+        <span className="truncate text-slate-700" title={item.categoriaNombre}>{item.categoriaNombre || ""}</span>
       )}
       <span className="truncate font-medium text-slate-800" title={item.nombre}>{item.nombre}</span>
-      {item.entity === "unidad" ? (
-        <>
-          <span className="truncate text-slate-600">{item.abreviatura || "—"}</span>
-          <span className="truncate text-slate-600">{item.codigoSiat ?? "—"}</span>
-        </>
-      ) : (
-        <>
-          <span className="truncate text-slate-600" title={item.descripcion ?? undefined}>
-            {item.descripcion || ""}
-          </span>
-          <span className="text-slate-700">{item.mostrarEnTienda ? "Sí" : "No"}</span>
-        </>
-      )}
-      <span className={`w-fit text-xs ${item.estado === "ACTIVO" ? "text-emerald-700" : "text-slate-500"}`}>
-        {item.estado}
-      </span>
+      <span className="truncate text-slate-600" title={item.descripcion ?? undefined}>{item.descripcion || ""}</span>
+      <span className="text-center text-slate-700">{item.mostrarEnTienda ? "Sí" : "No"}</span>
+      <span className={`text-center text-xs ${item.estado === "ACTIVO" ? "text-emerald-700" : "text-slate-500"}`}>{item.estado}</span>
     </button>
   );
 }
@@ -740,115 +679,99 @@ function CatalogForm({
   entity: CatalogEntity;
   item?: CatalogItem;
   categories: CatalogCategory[];
-  onCancel?: () => void;
-  onSavingChange?: (saving: boolean) => void;
+  onCancel: () => void;
+  onSavingChange: (saving: boolean) => void;
 }) {
   const router = useRouter();
   const [name, setName] = useState(item?.nombre ?? "");
   const [description, setDescription] = useState(item?.descripcion ?? "");
   const [categoryId, setCategoryId] = useState(String(item?.categoriaId ?? ""));
-  const [abbreviation, setAbbreviation] = useState(item?.abreviatura ?? "");
-  const [siatCode, setSiatCode] = useState(item?.codigoSiat ? String(item.codigoSiat) : "");
-  const [showInStore, setShowInStore] = useState(item?.mostrarEnTienda ?? true);
+  // En CHAVIX la marca obliga a elegir; categoría y subcategoría empiezan en «No».
+  const [showInStore, setShowInStore] = useState(item ? (item.mostrarEnTienda ? "1" : "0") : entity === "marca" ? "" : "0");
+  const [status, setStatus] = useState(item?.estado === "INACTIVO" ? "INACTIVO" : "ACTIVO");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const isEditing = Boolean(item);
+  // Solo categorías activas, más la que ya tiene la subcategoría que se edita.
+  const selectableCategories = categories.filter(
+    (category) => category.estado === "ACTIVO" || category.id === item?.categoriaId,
+  );
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSaving(true);
-    onSavingChange?.(true);
+    onSavingChange(true);
     setError("");
-    const payload: Record<string, unknown> = {
-      entity,
-      nombre: name,
-      descripcion: description,
-      ...(entity !== "unidad" ? { mostrarEnTienda: showInStore } : {}),
-    };
-    if (entity === "subcategoria") payload.categoriaId = Number(categoryId);
-    if (entity === "unidad") {
-      payload.abreviatura = abbreviation;
-      payload.codigoSiat = siatCode ? Number(siatCode) : null;
-    }
-    if (item) payload.id = item.id;
-
     try {
       const response = await fetch("/api/catalogos", {
-        method: isEditing ? "PATCH" : "POST",
+        method: item ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          entity,
+          nombre: name,
+          descripcion: description,
+          mostrarEnTienda: showInStore === "1",
+          estado: status,
+          ...(entity === "subcategoria" ? { categoriaId: Number(categoryId) } : {}),
+          ...(item ? { id: item.id } : {}),
+        }),
       });
       const result = (await response.json()) as { error?: string };
       if (!response.ok) throw new Error(result.error || "No se pudo guardar el registro.");
-      if (!item) {
-        setName("");
-        setDescription("");
-        setCategoryId("");
-        setAbbreviation("");
-        setSiatCode("");
-        setShowInStore(true);
-      }
-      onCancel?.();
+      toast(`${feminineNames[entity]} ${item ? "actualizada" : "creada"} correctamente`, "success");
+      onCancel();
       router.refresh();
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "No se pudo guardar el registro.");
     } finally {
       setSaving(false);
-      onSavingChange?.(false);
+      onSavingChange(false);
     }
   }
 
+  const control = "h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm";
+  const label = "block space-y-1 text-sm font-semibold text-slate-700";
+  const required = <span className="text-rose-600"> *</span>;
+
   return (
-    <form onSubmit={submit} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-      {error && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800 sm:col-span-2 lg:col-span-4">{error}</p>}
-      <label className="space-y-1 text-xs font-medium text-slate-600">
-        Nombre
-        <input required minLength={2} maxLength={120} value={name} onChange={(event) => setName(event.target.value)} className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm" />
-      </label>
+    <form onSubmit={submit} className="space-y-3">
+      {error && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</p>}
       {entity === "subcategoria" && (
-        <label className="space-y-1 text-xs font-medium text-slate-600">
-          Categoría
-          <select required value={categoryId} onChange={(event) => setCategoryId(event.target.value)} className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm">
-            <option value="">Selecciona categoría</option>
-            {categories.map((category) => (
-              <option key={category.id} value={category.id}>{category.nombre}</option>
-            ))}
+        <label className={label}>
+          <span>Categoría{required}</span>
+          <select required value={categoryId} onChange={(event) => setCategoryId(event.target.value)} className={control}>
+            <option value="">Seleccione...</option>
+            {selectableCategories.map((category) => <option key={category.id} value={category.id}>{category.nombre}</option>)}
           </select>
         </label>
       )}
-      {entity === "unidad" ? (
-        <>
-          <label className="space-y-1 text-xs font-medium text-slate-600">
-            Abreviatura
-            <input maxLength={12} value={abbreviation} onChange={(event) => setAbbreviation(event.target.value)} className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm" placeholder="kg, L, un." />
-          </label>
-          <label className="space-y-1 text-xs font-medium text-slate-600">
-            Código SIAT (opcional)
-            <input type="number" min="1" step="1" value={siatCode} onChange={(event) => setSiatCode(event.target.value)} className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm" />
-          </label>
-        </>
-      ) : (
-        <>
-          <label className="space-y-1 text-xs font-medium text-slate-600 sm:col-span-2">
-            Descripción
-            <input maxLength={500} value={description} onChange={(event) => setDescription(event.target.value)} className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm" />
-          </label>
-          <label className="flex items-center gap-2 self-end pb-2 text-sm text-slate-700">
-            <input
-              type="checkbox"
-              checked={showInStore}
-              onChange={(event) => setShowInStore(event.target.checked)}
-              className="size-4 accent-emerald-700"
-            />
-            Mostrar en tienda
-          </label>
-        </>
-      )}
-      <div className="flex items-end gap-2">
-        <button type="submit" disabled={saving} className="inline-flex h-10 items-center gap-2 rounded-lg bg-emerald-700 px-3 text-sm font-semibold text-white disabled:opacity-50">
-          <Check size={15} />{saving ? "Guardando…" : isEditing ? "Guardar" : "Crear"}
+      <label className={label}>
+        <span>Nombre{required}</span>
+        <input required maxLength={100} value={name} onChange={(event) => setName(event.target.value)} className={control} />
+      </label>
+      <label className={label}>
+        <span>Descripción</span>
+        <input maxLength={255} value={description} onChange={(event) => setDescription(event.target.value)} className={control} />
+      </label>
+      <label className={label}>
+        <span>Mostrar en tienda{entity === "marca" && required}</span>
+        <select required={entity === "marca"} value={showInStore} onChange={(event) => setShowInStore(event.target.value)} className={control}>
+          {entity === "marca" && <option value="">-- Seleccionar --</option>}
+          <option value="0">No</option>
+          <option value="1">Si</option>
+        </select>
+      </label>
+      <label className={label}>
+        <span>Estado</span>
+        <select value={status} onChange={(event) => setStatus(event.target.value)} className={control}>
+          <option value="ACTIVO">Activo</option>
+          <option value="INACTIVO">Inactivo</option>
+        </select>
+      </label>
+      <div className="orbix-modal-actions flex justify-end gap-2 pt-2">
+        <button type="button" onClick={onCancel} disabled={saving} className="h-10 rounded-lg border border-slate-300 px-5 text-sm font-medium text-slate-700">Cancelar</button>
+        <button type="submit" disabled={saving} className="h-10 rounded-lg bg-[var(--orbix-brand)] px-6 text-sm font-semibold text-white disabled:opacity-50">
+          {saving ? "Guardando…" : "Guardar"}
         </button>
-        {onCancel && <button type="button" onClick={onCancel} disabled={saving} className="h-10 rounded-lg border border-slate-200 px-3 text-sm font-medium text-slate-700">Cancelar</button>}
       </div>
     </form>
   );

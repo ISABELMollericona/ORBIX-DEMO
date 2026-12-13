@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { ReceiptText } from "lucide-react";
+import { stackLabels } from "@/app/reportes/stack-labels";
 
 type Invoice = {
   id: number;
@@ -54,7 +55,7 @@ export default function InvoicesPage() {
   }, []);
 
   return (
-    <div className="space-y-7">
+    <div className="space-y-7 ga-root">
       <header>
         <p className="text-sm font-semibold uppercase tracking-[0.16em] text-emerald-700">Ventas</p>
         <h1 className="mt-2 text-3xl font-semibold tracking-tight text-slate-950">Comprobantes</h1>
@@ -74,7 +75,7 @@ export default function InvoicesPage() {
       ) : (
         <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[760px] text-left text-sm">
+            <table className="w-full min-w-[760px] text-left text-sm ga-stack" style={stackLabels(["Comprobante", "Cliente", "Sucursal / fecha", "Pago", "Tipo", "Total"])}>
               <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                 <tr>
                   <th className="px-5 py-3 font-medium">Comprobante</th>

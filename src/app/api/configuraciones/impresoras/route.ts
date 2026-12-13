@@ -19,6 +19,8 @@ type PrinterProfile = {
   port: number | null;
   widthMm: 58 | 80;
   horizontalOffsetMm: number;
+  cutPaper: boolean;
+  openCashDrawer: boolean;
   isDefault: boolean;
 };
 
@@ -68,6 +70,9 @@ function parseStoredProfile(value: string, id: string, defaultId: string | null)
     port: typeof parsed.port === "number" ? parsed.port : null,
     widthMm: parsed.widthMm,
     horizontalOffsetMm: typeof parsed.horizontalOffsetMm === "number" ? parsed.horizontalOffsetMm : 0,
+    // Valores por defecto de CHAVIX: cortar papel sí, abrir cajón no.
+    cutPaper: parsed.cutPaper !== false,
+    openCashDrawer: parsed.openCashDrawer === true,
     isDefault: id === defaultId,
   };
 }
@@ -209,6 +214,8 @@ export async function POST(request: Request) {
   const widthMm = body.widthMm === 80 ? 80 : body.widthMm === 58 ? 58 : null;
   const horizontalOffsetMm = body.horizontalOffsetMm === undefined ? 0 : body.horizontalOffsetMm;
   const isDefault = body.isDefault === true;
+  const cutPaper = body.cutPaper !== false;
+  const openCashDrawer = body.openCashDrawer === true;
   const requestedId = body.id === undefined ? randomUUID() : body.id;
 
   if (
@@ -240,6 +247,8 @@ export async function POST(request: Request) {
     port: type === "network" ? port : null,
     widthMm,
     horizontalOffsetMm,
+    cutPaper,
+    openCashDrawer,
   };
 
   try {

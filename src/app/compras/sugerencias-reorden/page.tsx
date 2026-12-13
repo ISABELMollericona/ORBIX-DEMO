@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, RefreshCw } from "lucide-react";
+import { useTouchLayout } from "@/lib/use-touch-layout";
 
 type Branch = { id: number; nombre: string };
 type Product = {
@@ -23,6 +24,7 @@ type InventoryData = {
 };
 
 export default function ReorderSuggestionsPage() {
+  const touchLayout = useTouchLayout();
   const [branches, setBranches] = useState<Branch[]>([]);
   const [branchId, setBranchId] = useState("");
   const [products, setProducts] = useState<Product[]>([]);
@@ -61,7 +63,7 @@ export default function ReorderSuggestionsPage() {
   const estimatedTotal = suggested.reduce((total, product) => total + product.costoEstimado, 0);
 
   return (
-    <div className="space-y-7">
+    <div className="gc-sug space-y-7">
       <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
           <p className="text-sm font-semibold uppercase tracking-[0.16em] text-emerald-700">Abastecimiento</p>
@@ -73,6 +75,7 @@ export default function ReorderSuggestionsPage() {
             <span className="mb-1.5 block text-xs font-medium text-slate-600">Sucursal</span>
             <select value={branchId} onChange={(event) => setBranchId(event.target.value)} className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800">
               {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.nombre}</option>)}
+              {branchId === "todas" && <option value="todas">Todas (consolidado)</option>}
             </select>
           </label>
         )}
@@ -88,7 +91,7 @@ export default function ReorderSuggestionsPage() {
         {loading ? <p className="px-5 py-10 text-center text-sm text-slate-500">Consultando existencias…</p> : branches.length === 0 ? (
           <p className="px-5 py-10 text-center text-sm text-slate-500">No tienes sucursales asignadas.</p>
         ) : suggested.length ? (
-          <div className="overflow-x-auto">
+          <div className="gc-sug-table overflow-x-auto">
             <table className="w-full min-w-[680px] text-left text-sm">
               <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                 <tr><th className="px-5 py-3 font-medium">Producto</th><th className="px-5 py-3 text-right font-medium">Disponible</th><th className="px-5 py-3 text-right font-medium">Mínimo</th><th className="px-5 py-3 text-right font-medium">Reponer al mínimo</th></tr>
@@ -104,6 +107,25 @@ export default function ReorderSuggestionsPage() {
                 ))}
               </tbody>
             </table>
+            {touchLayout === "mobile" && (
+              <div className="gc-cards">
+                {suggested.map((product) => (
+                  <article key={product.id} className="gc-card">
+                    <header className="gc-card-head">
+                      <div>
+                        <strong>{product.nombre}</strong>
+                        <span>{product.codigoBarras || product.codigo || "Sin código"}</span>
+                      </div>
+                    </header>
+                    <div className="gc-sug-nums">
+                      <div><span>Disponible</span><strong>{product.disponible.toLocaleString("es-BO")}</strong></div>
+                      <div><span>Mínimo</span><strong>{product.minimo.toLocaleString("es-BO")}</strong></div>
+                      <div className="gc-sug-key"><span>Reponer</span><strong>{product.sugerido.toLocaleString("es-BO")}</strong></div>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
           </div>
         ) : <p className="px-5 py-10 text-center text-sm text-slate-500">No hay productos por debajo de su mínimo en esta sucursal.</p>}
       </section>

@@ -3,6 +3,14 @@ import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
 import { CatalogManager } from "./catalog-manager";
+import { UnitsView } from "./units-view";
+
+const catalogModules = {
+  categoria: "catalogo_categorias",
+  subcategoria: "catalogo_subcategorias",
+  marca: "catalogo_marcas",
+  unidad: "sistema_unidades_medida",
+} as const;
 
 export const dynamic = "force-dynamic";
 
@@ -30,7 +38,7 @@ export default async function CatalogsPage({
 }) {
   const { tab } = await searchParams;
   const initialEntity = isCatalogEntity(tab) ? tab : "categoria";
-  const access = await requirePermission("productos", "VER");
+  const access = await requirePermission(catalogModules[initialEntity], "VER");
   if ("error" in access) {
     if (access.status === 401) redirect("/login");
     return (
@@ -66,20 +74,23 @@ export default async function CatalogsPage({
         orderBy: { nombre: "asc" },
         select: { id: true, nombre: true, abreviatura: true, codigoSiat: true, estado: true },
       }),
-      requirePermission("productos", "CREAR"),
-      requirePermission("productos", "EDITAR"),
-      requirePermission("productos", "ELIMINAR"),
+      requirePermission(catalogModules[initialEntity], "CREAR"),
+      requirePermission(catalogModules[initialEntity], "EDITAR"),
+      requirePermission(catalogModules[initialEntity], initialEntity === "marca" || initialEntity === "categoria" ? "ELIMINAR" : "ESTADO"),
     ]);
 
-  return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <header className="mb-3 shrink-0">
-        <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--orbix-brand)]">Catálogo</p>
-        <h1 className="mt-1 text-xl font-semibold tracking-tight text-slate-950">
-          {catalogTitles[initialEntity]}
-        </h1>
-      </header>
+  if (initialEntity === "unidad") {
+    return (
+      <UnitsView
+        units={units
+          .map((unit) => ({ ...unit, estado: normalizeCatalogStatus(unit.estado) }))
+          .sort((left, right) => (left.codigoSiat ?? 0) - (right.codigoSiat ?? 0))}
+      />
+    );
+  }
 
+  return (
+    <div className="products-screen flex min-h-0 flex-1 flex-col overflow-hidden">
       <CatalogManager
         key={initialEntity}
         initialEntity={initialEntity}
@@ -94,10 +105,6 @@ export default async function CatalogsPage({
         brands={brands.map((brand) => ({
           ...brand,
           estado: normalizeCatalogStatus(brand.estado),
-        }))}
-        units={units.map((unit) => ({
-          ...unit,
-          estado: normalizeCatalogStatus(unit.estado),
         }))}
         canCreate={!("error" in createAccess)}
         canEdit={!("error" in editAccess)}

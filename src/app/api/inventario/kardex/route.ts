@@ -7,7 +7,7 @@ const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 const searchFields = ["todo", "producto", "codigo", "documento", "lote", "usuario"] as const;
 
 export async function GET(request: Request) {
-  const access = await requirePermission("inventario", "VER");
+  const access = await requirePermission("reportes_inventario", "VER");
   if ("error" in access) {
     return NextResponse.json({ error: access.error }, { status: access.status });
   }
@@ -33,15 +33,18 @@ export async function GET(request: Request) {
       where: { estado: "ACTIVO", controlInventario: true },
       orderBy: { nombre: "asc" },
       take: 2_000,
-      select: { id: true, nombre: true, codigo: true, codigoBarras: true },
+      select: { id: true, nombre: true, codigo: true, codigoBarras: true, precioVenta: true, marca: { select: { nombre: true } } },
     }),
   ]);
   if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
   const branches = branchAccess.branches.map(({ id, nombre }) => ({ id, nombre }));
-  const requestedBranchId = rawBranchId ? Number(rawBranchId) : branches[0]?.id;
+  const all = rawBranchId === "todas" || (!rawBranchId && branchAccess.consolidated);
+  const requestedBranchId = rawBranchId && !all ? Number(rawBranchId) : branches[0]?.id;
   if (!Number.isSafeInteger(requestedBranchId) || !branches.some(({ id }) => id === requestedBranchId)) {
     return NextResponse.json({ error: "No tienes acceso a esta sucursal." }, { status: 403 });
   }
+
+  const branchScope = all ? { in: branchAccess.branchIds } : requestedBranchId;
 
   const productId = rawProductId ? Number(rawProductId) : undefined;
   if (rawProductId && (!Number.isSafeInteger(productId) || !products.some(({ id }) => id === productId))) {
@@ -59,7 +62,7 @@ export async function GET(request: Request) {
       where: {
         ...(productId ? { idProducto: productId } : {}),
         compra: {
-          sucursalId: requestedBranchId,
+          sucursalId: branchScope,
           estado: { not: "ANULADA" },
           createdAt: { gte: fromDate, lte: toDate },
         },
@@ -88,7 +91,7 @@ export async function GET(request: Request) {
       where: {
         ...(productId ? { idProducto: productId } : {}),
         factura: {
-          sucursalId: requestedBranchId,
+          sucursalId: branchScope,
           estado: { not: "ANULADA" },
           fecha: { gte: fromDate, lte: toDate },
         },
@@ -114,7 +117,7 @@ export async function GET(request: Request) {
     }),
     prisma.movimientoInventario.findMany({
       where: {
-        sucursalId: requestedBranchId,
+        sucursalId: branchScope,
         createdAt: { gte: fromDate, lte: toDate },
         ...(productId ? { idProducto: productId } : {}),
       },
@@ -306,7 +309,7 @@ export async function GET(request: Request) {
 
   return NextResponse.json({
     branches,
-    products,
+    products: products.map(({ marca, precioVenta, ...product }) => ({ ...product, marca: marca?.nombre ?? "", precioVenta: Number(precioVenta) })),
     selectedBranchId: requestedBranchId,
     total: filteredRows.length,
     truncated,

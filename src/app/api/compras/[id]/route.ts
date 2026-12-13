@@ -3,7 +3,9 @@ import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
 import { Prisma } from "@prisma/client";
-import { createMappedJournalEntry } from "@/lib/accounting";
+import { createAutomaticJournalEntry, splitVat } from "@/lib/accounting";
+import { resolvePurchaseSupplier } from "@/lib/purchase-supplier";
+import { findLotsByNumber, getBoliviaDateStartUtc } from "@/lib/inventory-lots";
 import crypto from "node:crypto";
 import {
   confirmationCodeHash,
@@ -15,6 +17,9 @@ import {
   isPurchaseCurrency,
   isValidPurchaseExchangeRate,
 } from "@/lib/purchase-currency";
+
+// Como CHAVIX: si el estado de envío al SIAT ya cambió, la compra no se modifica localmente.
+const shippingPending = (value: string | null) => ["", "pendiente"].includes((value ?? "").trim().toLowerCase());
 
 class PurchaseMutationError extends Error {
   constructor(message: string, readonly status: number) {
@@ -47,7 +52,7 @@ export async function GET(
       detalles: {
         orderBy: { id: "asc" },
         include: {
-          producto: { select: { id: true, codigo: true, nombre: true } },
+          producto: { select: { id: true, codigo: true, codigoBarras: true, nombre: true, marca: { select: { nombre: true } } } },
           lote: { select: { id: true, numeroLote: true, fechaVencimiento: true } },
         },
       },
@@ -57,6 +62,7 @@ export async function GET(
 
   const canEdit =
     purchase.estado.toUpperCase() === "ACTIVA" &&
+    shippingPending(purchase.estadoEnvio) &&
     (purchase.createdAt.getTime() >= Date.now() - 24 * 60 * 60 * 1000);
 
   return NextResponse.json({
@@ -76,7 +82,8 @@ export async function GET(
         id: detail.id,
         quantity: detail.cantidad,
         unitCost: Number(detail.precioUnitario),
-        product: detail.producto,
+        salePrice: Number(detail.precioVenta ?? 0),
+        product: { ...detail.producto, marca: detail.producto.marca?.nombre ?? null },
         lote: detail.lote
           ? {
               id: detail.lote.id,
@@ -124,7 +131,7 @@ export async function PUT(
   const currency = rawCurrency;
   const exchangeRate = rawExchangeRate;
 
-  type EditLine = { productId: number; quantity: number; unitCostCents: number; lots: Array<{ number: string; expiryDate: string; quantity: number }> };
+  type EditLine = { productId: number; quantity: number; unitCostCents: number; salePrice: number; lots: Array<{ number: string; expiryDate: string; quantity: number }> };
   const lines: EditLine[] = [];
   for (const item of body.items) {
     if (!item || typeof item !== "object" || !("productId" in item) || !("quantity" in item) || !("unitCost" in item)) {
@@ -134,13 +141,13 @@ export async function PUT(
       typeof item.productId !== "number" || !Number.isSafeInteger(item.productId) || item.productId <= 0 ||
       typeof item.quantity !== "number" || !Number.isSafeInteger(item.quantity) || item.quantity <= 0 ||
       typeof item.unitCost !== "number" || !Number.isFinite(item.unitCost) ||
-      item.unitCost <= 0 || item.unitCost > 1_000_000 ||
+      item.unitCost < 0 || item.unitCost > 1_000_000 ||
       Math.round(item.unitCost * 100) / 100 !== item.unitCost
     ) {
       return NextResponse.json({ error: "Hay una cantidad o costo inválido." }, { status: 400 });
     }
     const unitCostCents = amountToBobCents(item.unitCost, currency, exchangeRate);
-    if (unitCostCents <= 0 || unitCostCents > 100_000_000) {
+    if (unitCostCents < 0 || unitCostCents > 100_000_000) {
       return NextResponse.json({ error: "El costo convertido a bolivianos excede el límite permitido." }, { status: 400 });
     }
     const lots = "lots" in item ? item.lots : [];
@@ -156,13 +163,24 @@ export async function PUT(
           !Number.isSafeInteger(lot.quantity) || lot.quantity <= 0) {
         return NextResponse.json({ error: "Hay un lote inválido." }, { status: 400 });
       }
+      const expiryValue = new Date(`${lot.expiryDate}T00:00:00.000Z`);
+      if (
+        Number.isNaN(expiryValue.getTime()) ||
+        expiryValue.toISOString().slice(0, 10) !== lot.expiryDate ||
+        expiryValue < getBoliviaDateStartUtc()
+      ) {
+        return NextResponse.json({ error: "No se puede registrar un lote vencido o con fecha inválida." }, { status: 400 });
+      }
       lotQuantity += lot.quantity;
       normalizedLots.push({ number: lot.number.trim().slice(0, 100), expiryDate: lot.expiryDate, quantity: lot.quantity });
     }
     if (lotQuantity !== item.quantity) {
       return NextResponse.json({ error: "Las cantidades por lote deben coincidir con las unidades." }, { status: 400 });
     }
-    lines.push({ productId: item.productId, quantity: item.quantity, unitCostCents, lots: normalizedLots });
+    const salePrice = "salePrice" in item && typeof item.salePrice === "number" && item.salePrice >= 0 && item.salePrice <= 1_000_000
+      ? item.salePrice
+      : 0;
+    lines.push({ productId: item.productId, quantity: item.quantity, unitCostCents, salePrice, lots: normalizedLots });
   }
 
   const rawDiscount = "discount" in body ? body.discount : 0;
@@ -195,8 +213,14 @@ export async function PUT(
       });
       if (!purchase) throw new PurchaseMutationError("Compra no encontrada.", 404);
       if (purchase.estado.toUpperCase() !== "ACTIVA") throw new PurchaseMutationError("La compra ya está anulada.", 409);
+      if (!shippingPending(purchase.estadoEnvio)) {
+        throw new PurchaseMutationError("No se puede editar una compra cuyo estado de envío al SIAT ya cambió.", 422);
+      }
       if (purchase.createdAt.getTime() < Date.now() - 24 * 60 * 60 * 1000) {
         throw new PurchaseMutationError("Solo se pueden editar compras dentro de las primeras 24 horas.", 403);
+      }
+      if (await transaction.cuentasPorPagar.count({ where: { idCompra: id, montoPagado: { gt: 0 } } })) {
+        throw new PurchaseMutationError("La compra ya tiene pagos registrados y no se puede editar.", 409);
       }
 
       for (const detail of purchase.detalles) {
@@ -254,12 +278,13 @@ export async function PUT(
         const product = await transaction.producto.findFirst({ where: { id: line.productId, estado: "ACTIVO" } });
         if (!product) throw new PurchaseMutationError("Uno o más productos ya no están disponibles.", 409);
         for (const lot of line.lots) {
-          let purchaseLot = await transaction.lote.findFirst({
-            where: { idProducto: line.productId, sucursalId: purchase.sucursalId, numeroLote: lot.number },
-          });
-          const expiry = new Date(`${lot.expiryDate}T12:00:00.000Z`);
+          let [purchaseLot = null] = await findLotsByNumber(transaction, line.productId, purchase.sucursalId, lot.number);
+          const expiry = new Date(`${lot.expiryDate}T00:00:00.000Z`);
           if (purchaseLot && purchaseLot.fechaVencimiento?.toISOString().slice(0, 10) !== lot.expiryDate) {
             throw new PurchaseMutationError("El número de lote ya está registrado con otra fecha.", 409);
+          }
+          if (purchaseLot?.estado === "DESCARTADO") {
+            throw new PurchaseMutationError("No se puede volver a ingresar un lote descartado.", 409);
           }
           if (!purchaseLot) {
             purchaseLot = await transaction.lote.create({
@@ -293,6 +318,7 @@ export async function PUT(
               cantidad: lot.quantity,
               precioUnitario: new Prisma.Decimal((line.unitCostCents / 100).toFixed(2)),
               precioTotal: new Prisma.Decimal(((lot.quantity * line.unitCostCents) / 100).toFixed(2)),
+              precioVenta: new Prisma.Decimal(line.salePrice.toFixed(2)),
             },
           });
 
@@ -332,25 +358,13 @@ export async function PUT(
 
       const total = new Prisma.Decimal((payableCents / 100).toFixed(2));
       const subtotal = new Prisma.Decimal((subtotalCents / 100).toFixed(2));
-      let editedSupplierId = purchase.idProveedor;
-      let editedSupplierName = purchase.razonSocial;
-      let editedSupplierDocument = purchase.nitProveedor;
-      if ("supplierId" in body && typeof body.supplierId === "number") {
-        const supplier = await transaction.proveedor.findFirst({
-          where: { id: body.supplierId, estado: "ACTIVO" },
-          select: { id: true, nombreFiscal: true, numeroDocumento: true },
-        });
-        if (!supplier) throw new PurchaseMutationError("El proveedor no está activo.", 404);
-        editedSupplierId = supplier.id;
-        editedSupplierName = supplier.nombreFiscal;
-        editedSupplierDocument = supplier.numeroDocumento;
-      }
+      const supplier = await resolvePurchaseSupplier(transaction, body);
       await transaction.compra.update({
         where: { id },
         data: {
-          idProveedor: editedSupplierId,
-          razonSocial: editedSupplierName,
-          nitProveedor: editedSupplierDocument,
+          idProveedor: supplier.id,
+          razonSocial: supplier.name,
+          nitProveedor: supplier.nit,
           nroFactura: "invoiceNumber" in body && typeof body.invoiceNumber === "string" ? body.invoiceNumber.trim().slice(0, 100) || null : purchase.nroFactura,
           fechaFactura: "invoiceDate" in body && typeof body.invoiceDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.invoiceDate) ? new Date(`${body.invoiceDate}T12:00:00.000Z`) : purchase.fechaFactura,
           codigoAutorizacion: "authorizationCode" in body && typeof body.authorizationCode === "string" ? body.authorizationCode.trim().slice(0, 100) || null : purchase.codigoAutorizacion,
@@ -364,29 +378,33 @@ export async function PUT(
           moneda: currency,
           tipoCambio: new Prisma.Decimal(exchangeRate.toFixed(2)),
           totalPagar: total,
-          totalSaldo: total,
+          totalPagado: total,
+          totalSaldo: new Prisma.Decimal(0),
+          formaPago: null,
         },
       });
+      // Compras antiguas registradas a crédito: al quedar al contado se anula su cuenta por pagar.
       await transaction.cuentasPorPagar.updateMany({
         where: { idCompra: id },
-        data: { monto: total, saldo: total, estado: "PENDIENTE" },
+        data: { estado: "ANULADA", saldo: new Prisma.Decimal(0) },
       });
       await transaction.libroDiario.updateMany({
-        where: { referencia: `COMPRA#${id}`, estado: { not: "ANULADO" } },
+        where: { referencia: { in: [`COMP-${id}`, `COMPRA#${id}`] }, estado: { not: "ANULADO" } },
         data: { estado: "ANULADO" },
       });
-      await createMappedJournalEntry(transaction, {
+      await createAutomaticJournalEntry(transaction, {
         date: new Date(),
-        description: `Edición compra #${id}`,
-        reference: `COMPRA#${id}`,
+        description: `Compra #${id} - ${supplier.name}`,
+        reference: `COMP-${id}`,
         lines: [
-          { accountKey: "inventario", debit: total, credit: new Prisma.Decimal(0) },
-          { accountKey: "cuentas_por_pagar", debit: new Prisma.Decimal(0), credit: total },
+          { accountKey: "inventario", debit: splitVat(total).base, gloss: "Ingreso inventario" },
+          { accountKey: "credito_fiscal", debit: splitVat(total).vat, gloss: "IVA Crédito Fiscal" },
+          { accountKey: "ventas_efectivo", credit: total, gloss: "Pago al contado" },
         ],
       });
-      return { id, total: Number(total), currency, exchangeRate };
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
-    return NextResponse.json({ purchase: result });
+      return { id, total: Number(total), currency, exchangeRate, supplierCreated: supplier.created };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 15_000, timeout: 60_000 });
+    return NextResponse.json({ purchase: result, supplierCreated: result.supplierCreated });
   } catch (error) {
     if (error instanceof PurchaseMutationError) return NextResponse.json({ error: error.message }, { status: error.status });
     throw error;
@@ -416,6 +434,9 @@ export async function POST(
   if (!purchase) return NextResponse.json({ error: "Compra no encontrada." }, { status: 404 });
   if (purchase.estado.toUpperCase() !== "ACTIVA") {
     return NextResponse.json({ error: "La compra ya está anulada." }, { status: 409 });
+  }
+  if (!shippingPending(purchase.estadoEnvio)) {
+    return NextResponse.json({ error: "El estado de envío al SIAT ya cambió; no se puede anular localmente." }, { status: 422 });
   }
   if (purchase.createdAt.getTime() < Date.now() - 24 * 60 * 60 * 1000) {
     return NextResponse.json({ error: "Solo se pueden anular compras dentro de las primeras 24 horas." }, { status: 403 });
@@ -608,10 +629,10 @@ export async function DELETE(
         data: { estado: "ANULADA", saldo: new Prisma.Decimal(0) },
       });
       await transaction.libroDiario.updateMany({
-        where: { referencia: `COMPRA#${id}`, estado: { not: "ANULADO" } },
+        where: { referencia: { in: [`COMP-${id}`, `COMPRA#${id}`] }, estado: { not: "ANULADO" } },
         data: { estado: "ANULADO" },
       });
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 15_000, timeout: 60_000 });
     await prisma.$executeRaw`
       UPDATE "codigos_confirmacion"
       SET "consumed_at" = CURRENT_TIMESTAMP

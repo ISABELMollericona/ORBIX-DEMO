@@ -14,6 +14,8 @@ async function getPermissions() {
   const user = await prisma.usuario.findFirst({
     where: { id: userId, estado: "ACTIVO", rol: { estado: 1 } },
     select: {
+      nombre: true,
+      apellidos: true,
       rol: {
         select: {
           esAdmin: true,
@@ -36,7 +38,7 @@ async function getPermissions() {
             .filter((slug) => permissionCatalog.some((module) => module.slug === slug)),
         ),
       );
-  return NextResponse.json({ modules });
+  return NextResponse.json({ modules, userName: [user.nombre, user.apellidos].filter(Boolean).join(" ") });
 }
 
 export const GET = withDatabaseUnavailableFallback(

@@ -1,212 +1,260 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
-import { Banknote, LockKeyhole, Plus, ReceiptText } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { BarChart3, Check, CirclePlus, Download, Eye, Receipt, RotateCcw, X } from "lucide-react";
+import { PrintPreview, escapeHtml } from "@/components/print-preview";
+import { exportXlsx } from "@/lib/export-xlsx";
+import { toast } from "@/lib/notify";
+import {
+  FinanceDialog, FinanceHeader, TableCard, api, areaClass, cellClass, errorText, fieldClass, labelClass,
+  primaryButton, secondaryButton, todayInBolivia,
+} from "../finance-ui";
 
-type Branch = { id: number; nombre: string };
-type PettyCashMovement = {
-  id: number;
-  tipo: string;
-  concepto: string;
-  comprobante: string | null;
-  monto: number;
-  saldoAnterior: number;
-  saldoPosterior: number;
-  createdAt: string;
-  usuario: { nombre: string };
+type Request_ = {
+  id: number; numeroComprobante: string | null; usuario: string; beneficiario: string; concepto: string;
+  montoFondo: number; montoGasto: number; estado: string; fecha: string;
 };
-type PettyCashFund = {
-  id: number;
-  nombre: string;
-  sucursalId: number;
-  sucursal: string;
-  saldoInicial: number;
-  saldoActual: number;
-  estado: string;
-  movimientos: PettyCashMovement[];
+type Summary = { cantidad: number; solicitado: number; gastado: number };
+type Data = {
+  solicitudes: Request_[];
+  totales: { solicitado: number; aprobado: number; gastado: number };
+  porEstado: (Summary & { estado: string })[];
+  porUsuario: (Summary & { nombre: string })[];
+  empresa: string;
 };
-type PettyCashData = { branches: Branch[]; funds: PettyCashFund[] };
-type Action = "REPOSICION" | "EGRESO" | "CERRAR";
+type Dialog =
+  | { kind: "solicitar" }
+  | { kind: "aprobar" | "rechazar" | "gasto"; row: Request_ };
 
-const money = new Intl.NumberFormat("es-BO", { style: "currency", currency: "BOB" });
-const dateTime = new Intl.DateTimeFormat("es-BO", { dateStyle: "short", timeStyle: "short" });
+const concepts = ["Transporte", "Alimentación", "Papelería", "Servicios", "Reparaciones", "Limpieza", "Otros"];
+const statusStyles: Record<string, [string, string]> = {
+  PENDIENTE: ["Pendiente", "bg-amber-100 text-amber-800"],
+  APROBADO: ["Aprobado", "bg-sky-100 text-sky-800"],
+  PAGADO: ["Pagado", "bg-emerald-100 text-emerald-800"],
+  RECHAZADO: ["Rechazado", "bg-rose-100 text-rose-800"],
+};
+const emptyForm = { numeroComprobante: "", montoFondo: "", beneficiario: "", concepto: "", observaciones: "", montoGasto: "" };
+// CHAVIX muestra «$» en pantalla y «Bs» en el reporte.
+const dollars = (value: number) => `$${value.toFixed(2)}`;
+const monthStart = () => `${todayInBolivia().slice(0, 8)}01`;
 
 export default function PettyCashPage() {
-  const [data, setData] = useState<PettyCashData>({ branches: [], funds: [] });
-  const [branchId, setBranchId] = useState("");
-  const [fundId, setFundId] = useState("");
-  const [fundName, setFundName] = useState("Caja chica");
-  const [openingAmount, setOpeningAmount] = useState("");
-  const [openingConcept, setOpeningConcept] = useState("Apertura de fondo");
-  const [action, setAction] = useState<Action>("EGRESO");
-  const [amount, setAmount] = useState("");
-  const [concept, setConcept] = useState("");
-  const [receipt, setReceipt] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [filters, setFilters] = useState(() => ({ estado: "", desde: monthStart(), hasta: todayInBolivia() }));
+  const [searchText, setSearchText] = useState("");
+  const [data, setData] = useState<Data | null>(null);
+  const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [form, setForm] = useState(emptyForm);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [preview, setPreview] = useState<string | null>(null);
 
-  async function load() {
-    const response = await fetch("/api/finanzas/caja-chica", { cache: "no-store" });
-    const result = await response.json() as PettyCashData & { error?: string };
-    if (!response.ok) throw new Error(result.error || "No se pudo consultar Caja Chica.");
-    setData(result);
-    if (!branchId && result.branches.length) setBranchId(String(result.branches[0].id));
-    if (!fundId && result.funds.length) setFundId(String(result.funds[0].id));
-    if (fundId && !result.funds.some((fund) => String(fund.id) === fundId)) {
-      setFundId(String(result.funds[0]?.id ?? ""));
-    }
-  }
+  const load = useCallback(() => {
+    api<Data>(`/api/finanzas/caja-chica?${new URLSearchParams(filters)}`)
+      .then(setData)
+      .catch((error) => toast(errorText(error), "error"));
+  }, [filters]);
 
+  // Se actualiza cada 30 segundos, como en CHAVIX.
   useEffect(() => {
-    let active = true;
-    void fetch("/api/finanzas/caja-chica", { cache: "no-store" })
-      .then(async (response) => {
-        const result = await response.json() as PettyCashData & { error?: string };
-        if (!response.ok) throw new Error(result.error || "No se pudo consultar Caja Chica.");
-        return result;
-      })
-      .then((result) => {
-        if (!active) return;
-        setData(result);
-        if (result.branches.length) setBranchId(String(result.branches[0].id));
-        if (result.funds.length) setFundId(String(result.funds[0].id));
-        setError("");
-      })
-      .catch((loadError: unknown) => {
-        if (active) setError(loadError instanceof Error ? loadError.message : "No se pudo consultar Caja Chica.");
-      })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, []);
+    load();
+    const timer = window.setInterval(load, 30_000);
+    return () => window.clearInterval(timer);
+  }, [load]);
 
-  const selectedFund = data.funds.find((fund) => String(fund.id) === fundId);
-  const branchFunds = useMemo(
-    () => data.funds.filter((fund) => String(fund.sucursalId) === branchId),
-    [data.funds, branchId],
-  );
+  const close = useCallback(() => setDialog(null), []);
+  const open = (next: Dialog) => { setForm(emptyForm); setDialog(next); };
+  const set = (key: keyof typeof emptyForm, value: string) => setForm((current) => ({ ...current, [key]: value }));
 
-  async function submit(actionName: "APERTURA" | Action, event?: FormEvent<HTMLFormElement>) {
-    event?.preventDefault();
+  const query = searchText.trim().toLowerCase();
+  const rows = (data?.solicitudes ?? []).filter((row) =>
+    !query || [row.beneficiario, row.concepto, row.numeroComprobante ?? ""].some((value) => value.toLowerCase().includes(query)));
+  const totals = data?.totales ?? { solicitado: 0, aprobado: 0, gastado: 0 };
+
+  async function send(body: object, success: string, type: "success" | "info" = "success") {
     setSaving(true);
-    setError("");
-    setNotice("");
     try {
-      const payload = actionName === "APERTURA"
-        ? {
-            action: actionName,
-            branchId: Number(branchId),
-            name: fundName,
-            amount: Number(openingAmount),
-            concept: openingConcept,
-          }
-        : actionName === "CERRAR"
-          ? { action: actionName, fundId: Number(fundId) }
-          : {
-              action: actionName,
-              fundId: Number(fundId),
-              amount: Number(amount),
-              concept,
-              receipt,
-            };
-      const response = await fetch("/api/finanzas/caja-chica", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const result = await response.json() as { error?: string; fund?: { id: number } };
-      if (!response.ok) throw new Error(result.error || "No se pudo completar la operación.");
-      if (result.fund) setFundId(String(result.fund.id));
-      setNotice(actionName === "APERTURA" ? "Fondo de caja chica abierto y registrado." :
-        actionName === "CERRAR" ? "Caja chica cerrada. El historial queda conservado." :
-          actionName === "EGRESO" ? "Egreso registrado." : "Reposición registrada.");
-      if (actionName === "APERTURA") {
-        setOpeningAmount("");
-        setOpeningConcept("Apertura de fondo");
-      } else {
-        setAmount("");
-        setConcept("");
-        setReceipt("");
-      }
-      await load();
-    } catch (submitError) {
-      setError(submitError instanceof Error ? submitError.message : "No se pudo completar la operación.");
+      await api("/api/finanzas/caja-chica", body);
+      setDialog(null);
+      toast(success, type);
+      load();
+    } catch (error) {
+      toast(errorText(error), "error");
     } finally {
       setSaving(false);
     }
   }
 
+  function confirm() {
+    if (!dialog) return;
+    const { observaciones } = form;
+    if (dialog.kind === "solicitar") {
+      if (!(Number(form.montoFondo) > 0)) return toast("El monto debe ser mayor a cero", "warning");
+      if (!form.beneficiario.trim()) return toast("Ingrese el beneficiario", "warning");
+      if (!form.concepto) return toast("Seleccione el concepto", "warning");
+      void send({ ...form, accion: "SOLICITAR" }, "Solicitud registrada correctamente");
+    } else if (dialog.kind === "aprobar") {
+      void send({ accion: "APROBAR", id: dialog.row.id, observaciones }, "Solicitud aprobada");
+    } else if (dialog.kind === "rechazar") {
+      if (!observaciones.trim()) return toast("Debe especificar el motivo del rechazo", "warning");
+      void send({ accion: "RECHAZAR", id: dialog.row.id, observaciones }, "Solicitud rechazada", "info");
+    } else {
+      const amount = Number(form.montoGasto);
+      if (!(amount > 0)) return toast("Ingrese un monto válido", "warning");
+      if (amount > dialog.row.montoFondo) return toast("El gasto excede el fondo disponible", "error");
+      void send({ accion: "GASTO", id: dialog.row.id, montoGasto: amount, observaciones }, "Gasto registrado correctamente");
+    }
+  }
+
+  function exportExcel() {
+    void exportXlsx([
+      ["Comprobante", "Usuario", "Beneficiario", "Concepto", "Fondo", "Gasto", "Estado", "Fecha"],
+      ...(data?.solicitudes ?? []).map((row) => [row.numeroComprobante ?? "", row.usuario, row.beneficiario, row.concepto, row.montoFondo, row.montoGasto, row.estado, row.fecha]),
+    ], "caja-chica", "Caja Chica");
+  }
+
+  function report() {
+    const number = (value: number) => value.toLocaleString("es-BO", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const table = (head: string[], body: (string | number)[][]) =>
+      `<table><thead><tr>${head.map((item, index) => `<th${index ? ' class="r"' : ""}>${item}</th>`).join("")}</tr></thead><tbody>${
+        body.length
+          ? body.map((row) => `<tr>${row.map((item, index) => `<td${index ? ' class="r"' : ""}>${escapeHtml(item)}</td>`).join("")}</tr>`).join("")
+          : `<tr><td colspan="${head.length}" style="text-align:center;color:#888">Sin registros en el período</td></tr>`
+      }</tbody></table>`;
+    setPreview(`<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><title>Reporte Caja Chica</title><style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:"Segoe UI",Arial,sans-serif;font-size:11px;color:#111;width:100%;max-width:210mm;margin:0 auto;padding:10mm 8mm}h1{font-size:16px;color:#1a2836;border-bottom:2px solid #1a2836;padding-bottom:6px;margin-bottom:4px}.sub{color:#666;font-size:10px;margin-bottom:12px}h2{font-size:12px;color:#1a2836;margin:14px 0 6px;text-transform:uppercase}table{width:100%;border-collapse:collapse}thead{display:table-header-group}tr{page-break-inside:avoid}th{background:#1a2836;color:#fff;text-align:left;padding:5px 8px;font-size:10px}td{padding:5px 8px;border-bottom:1px solid #e5e9ef}.r{text-align:right}tbody tr:nth-child(even) td{background:#f7f9fc}@page{size:letter;margin:10mm}@media print{body{padding:0}}</style></head><body>
+<h1>Reporte de Caja Chica</h1><div class="sub">Período: ${escapeHtml(filters.desde || "...")} al ${escapeHtml(filters.hasta || "...")} &nbsp;|&nbsp; Impreso: ${new Date().toLocaleString("es-BO")} &nbsp;|&nbsp; Montos en Bs</div>
+<h2>Resumen por estado</h2>${table(["Estado", "Solicitudes", "Solicitado", "Gastado"], (data?.porEstado ?? []).map((row) => [row.estado, row.cantidad, number(row.solicitado), number(row.gastado)]))}
+<h2>Resumen por usuario</h2>${table(["Usuario", "Solicitudes", "Solicitado", "Gastado"], (data?.porUsuario ?? []).map((row) => [row.nombre, row.cantidad, number(row.solicitado), number(row.gastado)]))}
+</body></html>`);
+  }
+
+  const dialogTitle = { solicitar: "Solicitar Fondo de Caja Chica", aprobar: "Aprobar Solicitud", rechazar: "Rechazar Solicitud", gasto: "Registrar Gasto" };
+  const dialogAction = { solicitar: "Solicitar Fondo",aprobar: "Aprobar", rechazar: "Rechazar", gasto: "Registrar Gasto" };
+
   return (
-    <div className="space-y-7">
-      <header>
-        <p className="text-sm font-semibold uppercase tracking-[0.16em] text-emerald-700">Finanzas</p>
-        <h1 className="mt-2 text-3xl font-semibold tracking-tight text-slate-950">Caja Chica</h1>
-        <p className="mt-2 max-w-2xl text-sm text-slate-500">Control de fondos menores por sucursal, con registro inalterable de aperturas, reposiciones, egresos y cierres.</p>
-      </header>
+    <div className="space-y-4">
+      <FinanceHeader title="Caja Chica" subtitle="Control de gastos menores y fondo de caja chica">
+        <button type="button" className={primaryButton} onClick={() => open({ kind: "solicitar" })}><CirclePlus size={16} /> Solicitar Fondo</button>
+      </FinanceHeader>
 
-      {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</p>}
-      {notice && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">{notice}</p>}
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {([
+          ["Solicitado", totals.solicitado, "#138496"],
+          ["Aprobado", totals.aprobado, "#d99e00"],
+          ["Gastado", totals.gastado, "#218838"],
+          ["Diferencia", totals.aprobado - totals.gastado, "#c82333"],
+        ] as const).map(([label, value, color]) => (
+          <div key={label} className="rounded-xl p-4 text-white" style={{ backgroundColor: color }}>
+            <p className="text-xs font-semibold uppercase">{label}</p>
+            <p className="mt-1 text-xl font-bold">{dollars(value)}</p>
+          </div>
+        ))}
+      </div>
 
-      {loading ? <p className="rounded-2xl border border-slate-200 bg-white p-8 text-sm text-slate-500">Cargando fondos…</p> : (
-        <>
-          {data.branches.length === 0 ? (
-            <section className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">No tienes sucursales asignadas para gestionar fondos.</section>
-          ) : (
-            <section className="grid gap-5 xl:grid-cols-[1fr_380px]">
-              <div className="space-y-5">
-                <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                  <div className="mb-4 flex items-center gap-2"><Plus size={17} className="text-emerald-700" /><h2 className="font-semibold text-slate-900">Abrir fondo</h2></div>
-                  <form onSubmit={(event) => void submit("APERTURA", event)} className="grid gap-3 md:grid-cols-2">
-                    <label className="text-xs font-medium text-slate-600">Sucursal<select required value={branchId} onChange={(event) => { setBranchId(event.target.value); setFundId(""); }} className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm">{data.branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.nombre}</option>)}</select></label>
-                    <label className="text-xs font-medium text-slate-600">Nombre del fondo<input required minLength={2} maxLength={80} value={fundName} onChange={(event) => setFundName(event.target.value)} className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 px-3 text-sm" /></label>
-                    <label className="text-xs font-medium text-slate-600">Monto inicial (BOB)<input required type="number" min="0.01" max="1000000" step="0.01" value={openingAmount} onChange={(event) => setOpeningAmount(event.target.value)} className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 px-3 text-sm" /></label>
-                    <label className="text-xs font-medium text-slate-600">Concepto de apertura<input required minLength={3} maxLength={250} value={openingConcept} onChange={(event) => setOpeningConcept(event.target.value)} className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 px-3 text-sm" /></label>
-                    <p className="text-xs text-slate-500 md:col-span-2">Cada nombre de fondo solo puede existir una vez por sucursal. Un fondo cerrado no se puede reabrir ni borrar.</p>
-                    <button disabled={saving || !branchId} className="h-10 rounded-xl bg-emerald-700 px-4 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50 md:col-span-2">{saving ? "Guardando…" : "Abrir caja chica"}</button>
-                  </form>
-                </section>
+      <section className="gf-fill flex flex-wrap items-end gap-2 rounded-xl border border-slate-200 bg-white p-3">
+        <label className={`${labelClass} min-w-36`}>Estado
+          <select className={fieldClass} value={filters.estado} onChange={(event) => setFilters({ ...filters, estado: event.target.value })}>
+            <option value="">Todos</option>
+            {Object.entries(statusStyles).map(([value, [label]]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        </label>
+        <label className={labelClass}>Desde<input className={fieldClass} type="date" value={filters.desde} onChange={(event) => setFilters({ ...filters, desde: event.target.value })} /></label>
+        <label className={labelClass}>Hasta<input className={fieldClass} type="date" value={filters.hasta} onChange={(event) => setFilters({ ...filters, hasta: event.target.value })} /></label>
+        <label className={`${labelClass} min-w-48 flex-1 lg:min-w-24`}>Buscar<input className={fieldClass} placeholder="Beneficiario, concepto..." value={searchText} onChange={(event) => setSearchText(event.target.value)} /></label>
+        <button type="button" className={secondaryButton} onClick={() => { setSearchText(""); setFilters({ estado: "", desde: monthStart(), hasta: todayInBolivia() }); }}><RotateCcw size={14} /> Limpiar</button>
+        <button type="button" className={secondaryButton} onClick={exportExcel}><Download size={14} /> Exportar</button>
+        <button type="button" className={secondaryButton} onClick={report}><BarChart3 size={14} /> Reporte</button>
+      </section>
 
-                <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-                  <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-4"><Banknote size={17} className="text-emerald-700" /><h2 className="text-sm font-semibold text-slate-800">Fondos de la sucursal</h2></div>
-                  {branchFunds.length ? <div className="divide-y divide-slate-100">{branchFunds.map((fund) => (
-                    <button key={fund.id} type="button" onClick={() => setFundId(String(fund.id))} className={`flex w-full flex-col gap-2 px-5 py-4 text-left sm:flex-row sm:items-center ${fundId === String(fund.id) ? "bg-emerald-50/60" : "hover:bg-slate-50"}`}>
-                      <span className="min-w-0 flex-1"><span className="block font-semibold text-slate-800">{fund.nombre}</span><span className="mt-1 block text-xs text-slate-500">{fund.sucursal} · Fondo inicial {money.format(fund.saldoInicial)}</span></span>
-                      <span className="text-sm font-bold text-slate-900">{money.format(fund.saldoActual)}</span>
-                      <span className={`rounded-full px-2.5 py-1 text-[10px] font-semibold ${fund.estado === "ACTIVA" ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-600"}`}>{fund.estado}</span>
-                    </button>
-                  ))}</div> : <p className="px-5 py-8 text-center text-sm text-slate-500">No hay fondos creados en esta sucursal.</p>}
-                </section>
-              </div>
+      <TableCard
+        title="Solicitudes Registradas"
+        extra={<span className="rounded bg-white px-2 py-0.5 text-xs font-bold text-emerald-800">{rows.length}</span>}
+        headers={["Comprobante", "Usuario", "Beneficiario", "Concepto", "Fondo", "Gasto", "Estado", "Acciones"]}
+        rightFrom={["Fondo", "Gasto"]}
+        empty={!data ? "Cargando..." : rows.length === 0 ? "Sin registros" : null}
+      >
+        {rows.map((row) => {
+          const [label, color] = statusStyles[row.estado] ?? [row.estado, "bg-slate-100 text-slate-700"];
+          return (
+            <tr key={row.id}>
+              <td className={`${cellClass} font-bold`}>{row.numeroComprobante || "-"}</td>
+              <td className={cellClass}>{row.usuario || "-"}</td>
+              <td className={cellClass}>{row.beneficiario}</td>
+              <td className={cellClass}>{row.concepto}</td>
+              <td className={`${cellClass} text-right font-bold text-sky-700`}>{dollars(row.montoFondo)}</td>
+              <td className={`${cellClass} text-right font-bold text-emerald-700`}>{dollars(row.montoGasto)}</td>
+              <td className={cellClass}><span className={`rounded px-2 py-0.5 text-xs font-bold ${color}`}>{label}</span></td>
+              <td className={cellClass}>
+                <span className="flex gap-1">
+                  {row.estado === "PENDIENTE" ? (
+                    <>
+                      <button type="button" className={`${secondaryButton} px-2 text-emerald-700`} title="Aprobar" aria-label="Aprobar" onClick={() => open({ kind: "aprobar", row })}><Check size={15} /></button>
+                      <button type="button" className={`${secondaryButton} px-2 text-rose-700`} title="Rechazar" aria-label="Rechazar" onClick={() => open({ kind: "rechazar", row })}><X size={15} /></button>
+                    </>
+                  ) : row.estado === "APROBADO" ? (
+                    <button type="button" className={`${secondaryButton} px-2`} title="Registrar gasto" aria-label="Registrar gasto" onClick={() => open({ kind: "gasto", row })}><Receipt size={15} /></button>
+                  ) : (
+                    <button type="button" className={`${secondaryButton} px-2 opacity-40`} title="Finalizado" aria-label="Finalizado" disabled><Eye size={15} /></button>
+                  )}
+                </span>
+              </td>
+            </tr>
+          );
+        })}
+      </TableCard>
 
-              <section className="h-fit space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                <div className="flex items-center gap-2"><ReceiptText size={17} className="text-emerald-700" /><h2 className="font-semibold text-slate-900">Registrar movimiento</h2></div>
-                {selectedFund ? (
-                  selectedFund.estado === "ACTIVA" ? <>
-                    <div className="rounded-xl bg-slate-50 p-3 text-sm text-slate-700"><strong>{selectedFund.nombre}</strong><span className="mt-1 block">Saldo disponible <strong>{money.format(selectedFund.saldoActual)}</strong></span></div>
-                    <label className="block text-xs font-medium text-slate-600">Tipo<select value={action} onChange={(event) => setAction(event.target.value as Action)} className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm"><option value="EGRESO">Egreso</option><option value="REPOSICION">Reposición</option></select></label>
-                    <label className="block text-xs font-medium text-slate-600">Monto (BOB)<input required type="number" min="0.01" max="1000000" step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 px-3 text-sm" /></label>
-                    <label className="block text-xs font-medium text-slate-600">Concepto<input required minLength={3} maxLength={250} value={concept} onChange={(event) => setConcept(event.target.value)} className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 px-3 text-sm" /></label>
-                    <label className="block text-xs font-medium text-slate-600">N.º de comprobante (opcional)<input maxLength={100} value={receipt} onChange={(event) => setReceipt(event.target.value)} className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 px-3 text-sm" /></label>
-                    <button type="button" disabled={saving} onClick={() => void submit(action)} className="h-10 w-full rounded-xl bg-emerald-700 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50">{saving ? "Guardando…" : action === "EGRESO" ? "Registrar egreso" : "Registrar reposición"}</button>
-                    <button type="button" disabled={saving} onClick={() => { if (window.confirm("¿Cerrar este fondo? No podrá registrar más movimientos ni reabrirse.")) void submit("CERRAR"); }} className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-rose-200 text-sm font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"><LockKeyhole size={15} /> Cerrar fondo</button>
-                  </> : <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-600">Este fondo está cerrado. Su saldo y movimientos se conservan para consulta.</p>
-                ) : <p className="text-sm text-slate-500">Selecciona un fondo o crea uno nuevo.</p>}
-              </section>
-            </section>
+      {dialog && (
+        <FinanceDialog
+          title={dialogTitle[dialog.kind]}
+          onClose={close}
+          footer={<>
+            <button type="button" className={secondaryButton} onClick={close}>Cancelar</button>
+            <button type="button" className={primaryButton} disabled={saving} onClick={confirm}>{dialogAction[dialog.kind]}</button>
+          </>}
+        >
+          {dialog.kind === "solicitar" && (
+            <>
+              <label className={labelClass}>Número de Comprobante<input className={fieldClass} maxLength={50} placeholder="Ej: CC-001" value={form.numeroComprobante} onChange={(event) => set("numeroComprobante", event.target.value)} /></label>
+              <label className={labelClass}>Monto del Fondo *<input className={fieldClass} type="number" min="1" step="0.01" placeholder="0.00" value={form.montoFondo} onChange={(event) => set("montoFondo", event.target.value)} /></label>
+              <label className={labelClass}>Beneficiario *<input className={fieldClass} maxLength={200} placeholder="Nombre de quien recibe el fondo" value={form.beneficiario} onChange={(event) => set("beneficiario", event.target.value)} /></label>
+              <label className={labelClass}>Concepto *
+                <select className={fieldClass} value={form.concepto} onChange={(event) => set("concepto", event.target.value)}>
+                  <option value="">Seleccionar...</option>
+                  {concepts.map((concept) => <option key={concept} value={concept}>{concept}</option>)}
+                </select>
+              </label>
+              <label className={labelClass}>Observaciones<textarea className={areaClass} rows={3} placeholder="Detalles adicionales..." value={form.observaciones} onChange={(event) => set("observaciones", event.target.value)} /></label>
+            </>
           )}
-
-          {selectedFund && <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-            <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-4"><ReceiptText size={17} className="text-emerald-700" /><h2 className="text-sm font-semibold text-slate-800">Movimientos · {selectedFund.nombre}</h2><span className="ml-auto text-xs text-slate-500">Últimos {selectedFund.movimientos.length} · máximo 50</span></div>
-            {selectedFund.movimientos.length ? <div className="overflow-x-auto"><table className="w-full min-w-[800px] text-left text-sm">
-              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-5 py-3 font-medium">Fecha</th><th className="px-5 py-3 font-medium">Tipo</th><th className="px-5 py-3 font-medium">Concepto</th><th className="px-5 py-3 font-medium">Comprobante</th><th className="px-5 py-3 font-medium">Usuario</th><th className="px-5 py-3 text-right font-medium">Monto</th><th className="px-5 py-3 text-right font-medium">Saldo posterior</th></tr></thead>
-              <tbody className="divide-y divide-slate-100">{selectedFund.movimientos.map((movement) => <tr key={movement.id}>
-                <td className="whitespace-nowrap px-5 py-3.5 text-slate-500">{dateTime.format(new Date(movement.createdAt))}</td><td className="px-5 py-3.5 text-slate-700">{movement.tipo}</td><td className="px-5 py-3.5 text-slate-800">{movement.concepto}</td><td className="px-5 py-3.5 text-slate-500">{movement.comprobante ?? "—"}</td><td className="px-5 py-3.5 text-slate-600">{movement.usuario.nombre}</td><td className="px-5 py-3.5 text-right tabular-nums">{money.format(movement.monto)}</td><td className="px-5 py-3.5 text-right font-medium tabular-nums">{money.format(movement.saldoPosterior)}</td>
-              </tr>)}</tbody>
-            </table></div> : <p className="px-5 py-8 text-center text-sm text-slate-500">Sin movimientos registrados.</p>}
-          </section>}
-        </>
+          {dialog.kind === "aprobar" && (
+            <>
+              <p className="text-sm text-slate-600">Verifica los datos antes de aprobar</p>
+              <label className={labelClass}>Observaciones<textarea className={areaClass} rows={2} placeholder="Notas sobre la aprobación..." value={form.observaciones} onChange={(event) => set("observaciones", event.target.value)} /></label>
+            </>
+          )}
+          {dialog.kind === "rechazar" && (
+            <>
+              <p className="text-sm text-rose-700">Esta acción no se puede deshacer</p>
+              <label className={labelClass}>Motivo del Rechazo *<textarea className={areaClass} rows={3} placeholder="Explique por qué rechaza esta solicitud..." value={form.observaciones} onChange={(event) => set("observaciones", event.target.value)} /></label>
+            </>
+          )}
+          {dialog.kind === "gasto" && (
+            <>
+              <div className="grid grid-cols-2 gap-3 text-sm">
+                <p className="rounded-lg bg-slate-50 p-3">Fondo Asignado<strong className="block">{dollars(dialog.row.montoFondo)}</strong></p>
+                <p className="rounded-lg bg-slate-50 p-3">Disponible<strong className="block">{dollars(dialog.row.montoFondo - (Number(form.montoGasto) || 0))}</strong></p>
+              </div>
+              <label className={labelClass}>Monto Gastado *<input className={fieldClass} type="number" min="0.01" step="0.01" placeholder="0.00" value={form.montoGasto} onChange={(event) => set("montoGasto", event.target.value)} /></label>
+              {Number(form.montoGasto) > 0 && (
+                Number(form.montoGasto) > dialog.row.montoFondo
+                  ? <p className="text-xs text-rose-700">El gasto excede el fondo disponible</p>
+                  : <p className="text-xs text-emerald-700">Diferencia: {dollars(dialog.row.montoFondo - Number(form.montoGasto))}</p>
+              )}
+              <label className={labelClass}>Observaciones del Gasto<textarea className={areaClass} rows={3} placeholder="Detalles del gasto..." value={form.observaciones} onChange={(event) => set("observaciones", event.target.value)} /></label>
+            </>
+          )}
+        </FinanceDialog>
       )}
+
+      {preview && <PrintPreview title="Reporte de caja chica" html={preview} onClose={() => setPreview(null)} />}
     </div>
   );
 }

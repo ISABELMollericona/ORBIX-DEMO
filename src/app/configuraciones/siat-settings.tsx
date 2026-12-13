@@ -111,7 +111,6 @@ export function SiatSettingsSection() {
 
   return (
     <div className="space-y-7">
-      <header><p className="text-sm font-semibold uppercase tracking-[0.16em] text-emerald-700">Impuestos</p><h1 className="mt-2 text-3xl font-semibold tracking-tight text-slate-950">Facturación SIAT</h1></header>
       {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</p>}
       {success && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">{success}</p>}
       {loading ? <div className="rounded-2xl border border-slate-200 bg-white p-8 text-sm text-slate-500">Cargando SIAT…</div> : (
