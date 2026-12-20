@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/require-admin";
 import { branchAccessModeKey, type BranchAccessMode } from "@/lib/branch-access";
+import { cashierNames, openCashRegisters } from "@/lib/open-cash";
 import { prisma } from "@/lib/prisma";
 
 export async function GET() {
@@ -30,6 +31,24 @@ export async function POST(request: Request) {
   }
 
   const mode: BranchAccessMode = body.mode;
+  if (mode === "asignacion") {
+    const [registers, memberships] = await Promise.all([
+      openCashRegisters(prisma, { usuario: { rol: { esAdmin: false } } }),
+      prisma.sucursalUsuario.findMany({ where: { sucursal: { estado: 1 } }, select: { usuarioId: true, sucursalId: true } }),
+    ]);
+    const outside = registers.filter(({ idUsuario, sucursalId }) => {
+      const own = memberships.filter(({ usuarioId }) => usuarioId === idUsuario);
+      // Quien no tiene ninguna sucursal asignada trabaja en la principal (lib/branch-access).
+      return own.length ? !own.some((membership) => membership.sucursalId === sucursalId) : sucursalId !== 1;
+    });
+    if (outside.length) {
+      return NextResponse.json(
+        { error: `No se guardó: ${cashierNames(outside)} tiene la caja abierta en una sucursal que no tiene asignada. Debe cerrarla primero.` },
+        { status: 409 },
+      );
+    }
+  }
+
   await prisma.configuracion.upsert({
     where: { clave: branchAccessModeKey },
     update: { valor: mode, tipo: "text", grupo: "multisucursal" },

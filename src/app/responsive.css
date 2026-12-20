@@ -872,13 +872,6 @@
   }
 }
 
-/* La nota «DUDA» no debe tapar la barra inferior. */
-@media (max-width: 767.98px) and (pointer: coarse) {
-  [data-review-note] {
-    bottom: calc(var(--orbix-bottom-nav) + 10px);
-  }
-}
-
 /* ═════════ Cantidad escribible (la etiqueta ×N se toca y se escribe) ═════════ */
 @media (max-width: 1023.98px) and (pointer: coarse) {
   .qty-badge {
@@ -986,11 +979,6 @@
 
 /* ═════════ Ventana de producto: fácil de usar con el dedo ═════════ */
 @media (max-width: 1023.98px) and (pointer: coarse) {
-  /* La nota «DUDA» no debe tapar los botones de una ventana abierta. */
-  body:has(.orbix-modal-overlay) [data-review-note] {
-    display: none;
-  }
-
   .gb-product-form .gb-tabs > button::before {
     display: block;
     width: 22px;
@@ -1060,14 +1048,6 @@
   }
 }
 
-/* En celular la nota «DUDA» va arriba: abajo tapaba los botones de cada pantalla. */
-@media (max-width: 767.98px) and (pointer: coarse) {
-  [data-review-note] {
-    top: 56px;
-    bottom: auto;
-  }
-}
-
 /* ═════════ Buscadores fijos al bajar (móvil y tablet) ═════════ */
 @media (max-width: 1023.98px) and (pointer: coarse) {
   main .orbix-sticky-search {
@@ -1090,29 +1070,6 @@
 
   main .orbix-sticky-clip {
     overflow: clip;
-  }
-}
-
-/* La nota «DUDA» no tapa el buscador flotante. */
-@media (max-width: 1023.98px) and (pointer: coarse) {
-  body:has(.orbix-float-search) [data-review-note] {
-    display: none;
-  }
-}
-
-/* En Compra la nota «DUDA» cerrada va en el hueco de la barra de total, sin tapar la cabecera. */
-@media (max-width: 767.98px) and (pointer: coarse) {
-  body:has(.gc-reg) [data-review-note]:has(> button) {
-    top: auto;
-    right: 176px;
-    bottom: calc(var(--orbix-bottom-nav, 0px) + 18px);
-  }
-}
-
-/* Con el panel «Agregar a la compra» abierto, la nota «DUDA» no tapa los productos. */
-@media (max-width: 767.98px) and (pointer: coarse) {
-  body:has(.gc-panel-head) [data-review-note] {
-    display: none;
   }
 }
 
@@ -1206,5 +1163,132 @@
 
   main .gc-panel .gc-panel-table tr:has(> td[data-label="Existencia"]) > td.gc-add-cell {
     grid-column: 4;
+  }
+}
+
+/* ═════════ Nota «DUDA»: un botón en la barra superior, que no tapa nada de la pantalla ═════════ */
+@media screen and (max-width: 1023.98px) and (pointer: coarse) {
+  [data-review-note] {
+    top: 4px;
+    right: 6px;
+    bottom: auto;
+  }
+
+  [data-review-note] > button {
+    display: grid;
+    width: 44px;
+    height: 44px;
+    place-items: center;
+    padding: 0;
+  }
+
+  [data-review-note] .orbix-review-word {
+    display: none;
+  }
+
+  [data-review-note] > div {
+    max-height: calc(100dvh - 96px);
+    overflow-y: auto;
+  }
+
+  [data-review-note] > div button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  /* El botón ocupa el sitio del avatar. */
+  body:has([data-review-note]) .orbix-app-header > div:last-child {
+    padding-right: 34px;
+  }
+
+  body:has([data-review-note]) .orbix-app-header > div:last-child > span.rounded-full {
+    display: none;
+  }
+
+  /* Con una ventana abierta no estorba su botón de cerrar. */
+  body:has(.orbix-modal-overlay, [aria-modal="true"], .orbix-mobile-scrim) [data-review-note] {
+    display: none;
+  }
+
+  /* Botones de la cabecera y del menú que medían menos de 44px. */
+  .orbix-app-header .orbix-branch-selector,
+  .orbix-app-header .orbix-branch-trigger {
+    height: 44px;
+  }
+
+  .orbix-sidebar button[aria-label="Cerrar navegación"],
+  .orbix-sidebar button[aria-label="Actualizar estado SIAT"] {
+    display: grid;
+    min-width: 44px;
+    min-height: 44px;
+    place-items: center;
+  }
+
+  .orbix-sidebar button[aria-label="Actualizar estado SIAT"] {
+    margin: -6px -8px -6px 0;
+  }
+
+  .orbix-sidebar button[aria-label="Actualizar estado SIAT"] svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  /* La «×» de los avisos. */
+  :is([role="status"], [role="alert"]) > button[aria-label="Cerrar"] {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .orbix-print-close {
+    display: grid;
+    width: 44px;
+    height: 44px;
+    place-items: center;
+    margin: -8px -10px -8px 0;
+  }
+
+  main button[data-toolbar-options] {
+    min-width: 44px;
+  }
+}
+
+/* Homologación: el botón «Guardar» de cada ficha medía 33px de ancho. */
+@media screen and (max-width: 1023.98px) and (pointer: coarse) {
+  main button:is([aria-label="Guardar"], [title="Guardar"]) {
+    min-width: 44px;
+  }
+}
+
+/* ═════════ Ventana angosta con ratón (navegador o .exe achicado) ═════════
+   Hasta ahora, con ratón, el menú lateral quedaba fuera de pantalla sin botón para abrirlo
+   y los botones de ventana desactivados ensanchaban la página. Solo afecta a < 1024px:
+   la computadora (>= 1024px) no cambia. */
+@media (min-width: 1024px) {
+  .orbix-menu-button-auto {
+    display: none;
+  }
+}
+
+@media (max-width: 1023.98px) and (pointer: fine) {
+  .orbix-menu-button {
+    display: grid;
+    width: 44px;
+    height: 44px;
+    flex-shrink: 0;
+    place-items: center;
+    margin-left: -10px;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+  }
+
+  .orbix-app-header > div:first-child {
+    min-width: 0;
+    flex: 1;
+  }
+
+  /* En el navegador los botones de ventana están desactivados: se ocultan. En el .exe no. */
+  .orbix-window-controls:has(button:disabled) {
+    display: none;
   }
 }

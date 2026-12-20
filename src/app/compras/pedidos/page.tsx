@@ -23,10 +23,11 @@ type Product = {
   existencia: number;
 };
 type DraftLine = { key: number; productId: string; quantity: string; unitCost: string; checked?: boolean };
-type OrderLine = { idProducto: number; producto: string; cantidad: number; precioUnitario: number; subtotal: number };
+type OrderLine = { idProducto: number; producto: string; cantidad: number; precioUnitario: number; subtotal: number; pendiente?: number };
 type Order = {
   id: number;
   nroPedido: string | null;
+  updatedAt: string;
   proveedor: string;
   fechaPedido: string;
   estado: string;
@@ -46,6 +47,9 @@ type PageData = {
 const exchangeRate = 6.96;
 const money = new Intl.NumberFormat("es-BO", { style: "currency", currency: "BOB" });
 const fixed = (value: number) => value.toFixed(2);
+// «Producto × 10», y cuánto falta si ya llegó una parte.
+const lineText = (item: OrderLine) =>
+  `${item.producto} × ${item.cantidad}${item.pendiente !== undefined && item.pendiente > 0 && item.pendiente < item.cantidad ? ` (faltan ${item.pendiente})` : ""}`;
 const lower = (value: string | null | undefined) => (value ?? "").toLocaleLowerCase("es");
 
 async function readApiResponse<T>(response: Response, fallbackError: string): Promise<T> {
@@ -87,6 +91,8 @@ export default function PurchaseOrdersPage() {
   const [saving, setSaving] = useState(false);
   const [menu, setMenu] = useState<"top" | "order" | null>(null);
   const [editingOrderId, setEditingOrderId] = useState<number | null>(null);
+  // Versión del pedido abierto: si otra persona lo cambió, no se pisa.
+  const [editingVersion, setEditingVersion] = useState<string | undefined>(undefined);
   const [orderToCancel, setOrderToCancel] = useState<Order | null>(null);
   const [formatFor, setFormatFor] = useState<PrintOrder | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
@@ -220,6 +226,7 @@ export default function PurchaseOrdersPage() {
           supplierName,
           discount,
           observation: "",
+          updatedAt: editingOrderId ? editingVersion : undefined,
           items: lines.map((line) => ({
             productId: Number(line.productId),
             quantity: Number(line.quantity),
@@ -228,7 +235,7 @@ export default function PurchaseOrdersPage() {
           })),
         }),
       });
-      const result = await readApiResponse<{ order: { id: number } }>(response, "Error al guardar");
+      const result = await readApiResponse<{ order: { id: number; updatedAt: string } }>(response, "Error al guardar");
       return result.order;
     } catch (error) {
       window.alert(error instanceof Error ? error.message : "Error al guardar");
@@ -261,12 +268,14 @@ export default function PurchaseOrdersPage() {
     const order = await saveOrder();
     if (!order) return;
     setEditingOrderId(order.id);
+    setEditingVersion(order.updatedAt);
     setFormatFor(printData(String(order.id), new Date().toISOString(), supplierName || "Sin especificar", items));
     await reload(viewValue);
   }
 
   function editOrder(order: Order) {
     setEditingOrderId(order.id);
+    setEditingVersion(order.updatedAt);
     setSupplierName(order.proveedor === "Sin proveedor" ? "" : order.proveedor);
     setDiscount(order.descuento ?? 0);
     setLines(order.detalles.map((detail, index) => ({
@@ -525,7 +534,7 @@ export default function PurchaseOrdersPage() {
                   <tr key={order.id}>
                     <td className="px-4 py-3 font-semibold text-slate-800">{order.nroPedido || `Pedido #${order.id}`}</td>
                     <td className="px-4 py-3 text-slate-600">{order.proveedor}</td>
-                    <td className="max-w-[360px] px-4 py-3 text-slate-600">{order.detalles.map((item) => `${item.producto} × ${item.cantidad}`).join(", ")}</td>
+                    <td className="max-w-[360px] px-4 py-3 text-slate-600">{order.detalles.map(lineText).join(", ")}</td>
                     <td className="whitespace-nowrap px-4 py-3 text-slate-500">{new Intl.DateTimeFormat("es-BO", { dateStyle: "medium", timeZone: "America/La_Paz" }).format(new Date(order.fechaPedido))}</td>
                     <td className="px-4 py-3"><span className="rounded-full bg-amber-50 px-2.5 py-1 text-[10px] font-semibold text-amber-800">{order.estado}</span></td>
                     <td className="px-4 py-3 tabular-nums text-slate-600">{money.format(order.descuento ?? 0)}</td>
@@ -556,7 +565,7 @@ export default function PurchaseOrdersPage() {
                       </div>
                       <span className="gc-badge">{order.estado}</span>
                     </header>
-                    <p className="gc-card-items">{order.detalles.map((item) => `${item.producto} × ${item.cantidad}`).join(", ")}</p>
+                    <p className="gc-card-items">{order.detalles.map(lineText).join(", ")}</p>
                     <div className="gc-card-sum"><span>Desc. {money.format(order.descuento ?? 0)}</span><strong>{money.format(order.total)}</strong></div>
                     <div className="gc-card-actions">
                       <button type="button" onClick={() => printSavedOrder(order)}>Imprimir</button>

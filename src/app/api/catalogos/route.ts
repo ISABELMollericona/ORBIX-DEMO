@@ -1,6 +1,8 @@
+import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { requirePermission } from "@/lib/require-permission";
 import { prisma } from "@/lib/prisma";
+import { conflictMessage, isTransactionConflict, lockByName, runInventoryTransaction } from "@/lib/inventory-transaction";
 
 type CatalogEntity = "categoria" | "subcategoria" | "marca" | "unidad";
 
@@ -39,6 +41,7 @@ async function nameExists(
   name: string,
   exceptId?: number,
   categoryId?: number,
+  client: Prisma.TransactionClient = prisma,
 ) {
   const where = {
     // CHAVIX cuenta también los registros inactivos.
@@ -48,13 +51,13 @@ async function nameExists(
   };
   switch (entity) {
     case "categoria":
-      return prisma.categoria.findFirst({ where, select: { id: true } });
+      return client.categoria.findFirst({ where, select: { id: true } });
     case "subcategoria":
-      return prisma.subcategoria.findFirst({ where, select: { id: true } });
+      return client.subcategoria.findFirst({ where, select: { id: true } });
     case "marca":
-      return prisma.marca.findFirst({ where, select: { id: true } });
+      return client.marca.findFirst({ where, select: { id: true } });
     case "unidad":
-      return prisma.unidadMedida.findFirst({ where, select: { id: true } });
+      return client.unidadMedida.findFirst({ where, select: { id: true } });
   }
 }
 
@@ -117,20 +120,33 @@ export async function POST(request: Request) {
     if (!category) {
       return NextResponse.json({ error: "La categoría seleccionada no existe o está inactiva." }, { status: 400 });
     }
-    if (await nameExists(entity, data.nombre, undefined, category.id)) {
-      return NextResponse.json({ error: duplicateMessages[entity] }, { status: 409 });
-    }
-    const item = await prisma.subcategoria.create({ data: { ...data, idCategoria: category.id } });
-    return NextResponse.json({ item }, { status: 201 });
+    return createOnce(entity, data.nombre, category.id, (transaction) =>
+      transaction.subcategoria.create({ data: { ...data, idCategoria: category.id } }));
   }
 
-  if (await nameExists(entity, data.nombre)) {
-    return NextResponse.json({ error: duplicateMessages[entity] }, { status: 409 });
+  return createOnce(entity, data.nombre, undefined, (transaction) =>
+    entity === "categoria" ? transaction.categoria.create({ data }) : transaction.marca.create({ data }));
+}
+
+/** Revisa el nombre y crea de a una persona por vez, para que no entre dos veces. */
+async function createOnce(
+  entity: CatalogEntity,
+  name: string,
+  categoryId: number | undefined,
+  create: (transaction: Prisma.TransactionClient) => Promise<unknown>,
+) {
+  try {
+    const item = await runInventoryTransaction(async (transaction) => {
+      await lockByName(transaction, `catalogo:${entity}`);
+      if (await nameExists(entity, name, undefined, categoryId, transaction)) return null;
+      return create(transaction);
+    }, Prisma.TransactionIsolationLevel.ReadCommitted);
+    if (!item) return NextResponse.json({ error: duplicateMessages[entity] }, { status: 409 });
+    return NextResponse.json({ item }, { status: 201 });
+  } catch (error) {
+    if (isTransactionConflict(error)) return NextResponse.json({ error: conflictMessage }, { status: 409 });
+    throw error;
   }
-  const item = entity === "categoria"
-    ? await prisma.categoria.create({ data })
-    : await prisma.marca.create({ data });
-  return NextResponse.json({ item }, { status: 201 });
 }
 
 export async function PATCH(request: Request) {

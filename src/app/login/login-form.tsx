@@ -1,15 +1,29 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { ArrowRight, Eye, EyeOff, LoaderCircle, LockKeyhole, UserRound } from "lucide-react";
+
+// Solo se guarda el nombre de usuario; la contraseña nunca se guarda en el navegador.
+const rememberedUserKey = "orbix-usuario-recordado";
 
 export function LoginForm({ redirectTo }: { redirectTo: string }) {
   const router = useRouter();
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const identifierRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
+  const rememberRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const saved = window.localStorage.getItem(rememberedUserKey);
+    if (!saved || !identifierRef.current || !rememberRef.current) return;
+    identifierRef.current.value = saved;
+    rememberRef.current.checked = true;
+    passwordRef.current?.focus();
+  }, []);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -33,6 +47,12 @@ export function LoginForm({ redirectTo }: { redirectTo: string }) {
         return;
       }
 
+      if (formData.get("remember") === "on") {
+        window.localStorage.setItem(rememberedUserKey, String(formData.get("identifier")).trim());
+      } else {
+        window.localStorage.removeItem(rememberedUserKey);
+      }
+
       router.replace(
         redirectTo.startsWith("/") && !redirectTo.startsWith("//") ? redirectTo : "/",
       );
@@ -54,6 +74,7 @@ export function LoginForm({ redirectTo }: { redirectTo: string }) {
           <UserRound size={17} aria-hidden="true" />
           <input
             required
+            ref={identifierRef}
             id="identifier"
             autoComplete="username"
             name="identifier"
@@ -69,6 +90,7 @@ export function LoginForm({ redirectTo }: { redirectTo: string }) {
           <LockKeyhole size={17} aria-hidden="true" />
           <input
             required
+            ref={passwordRef}
             id="password"
             autoComplete="current-password"
             name="password"
@@ -88,7 +110,7 @@ export function LoginForm({ redirectTo }: { redirectTo: string }) {
         </div>
       </div>
       <label className="flex cursor-pointer items-center gap-2 text-[13px] text-slate-600">
-        <input type="checkbox" name="remember" className="size-4 accent-[var(--orbix-brand)]" />
+        <input ref={rememberRef} type="checkbox" name="remember" className="size-4 accent-[var(--orbix-brand)]" />
         Recordar sesión
       </label>
       {error && (

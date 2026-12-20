@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { requirePermission } from "@/lib/require-permission";
 import { prisma } from "@/lib/prisma";
+import { conflictMessage, isTransactionConflict, lockByName, runInventoryTransaction } from "@/lib/inventory-transaction";
 
 const maxRows = 500;
 
@@ -199,34 +200,37 @@ export async function POST(request: Request) {
   });
 
   const codes = candidates.map((candidate) => candidate.code);
-  const existing = new Set(
-    (await prisma.producto.findMany({
-      where: { codigo: { in: codes } },
-      select: { codigo: true },
-    })).flatMap((product) => product.codigo ? [product.codigo] : []),
-  );
-  const newProducts = candidates.filter((candidate) => {
-    if (!existing.has(candidate.code)) return true;
-    errors.push({ row: candidate.row, reason: `El código ${candidate.code} ya existe; se omitió.` });
-    return false;
-  });
-
-  if (!newProducts.length) {
-    return NextResponse.json({
-      created: 0,
-      skipped: errors.length,
-      errors: errors.slice(0, 100),
-      additionalErrors: Math.max(0, errors.length - 100),
-      concurrentDuplicates: 0,
-    });
+  const invalidRows = errors.length;
+  let created = 0;
+  try {
+    // Una importación a la vez: la segunda ya encuentra los productos de la primera.
+    created = await runInventoryTransaction(async (transaction) => {
+      errors.length = invalidRows;
+      await lockByName(transaction, "productos:importar");
+      const existing = new Set(
+        (await transaction.producto.findMany({
+          where: { codigo: { in: codes } },
+          select: { codigo: true },
+        })).flatMap((product) => product.codigo ? [product.codigo] : []),
+      );
+      const newProducts = candidates.filter((candidate) => {
+        if (!existing.has(candidate.code)) return true;
+        errors.push({ row: candidate.row, reason: `El código ${candidate.code} ya existe; se omitió.` });
+        return false;
+      });
+      if (!newProducts.length) return 0;
+      const result = await transaction.producto.createMany({
+        data: newProducts.map((candidate) => candidate.data),
+      });
+      return result.count;
+    }, Prisma.TransactionIsolationLevel.ReadCommitted);
+  } catch (error) {
+    if (isTransactionConflict(error)) return NextResponse.json({ error: conflictMessage }, { status: 409 });
+    throw error;
   }
 
-  const result = await prisma.producto.createMany({
-    data: newProducts.map((candidate) => candidate.data),
-  });
-
   return NextResponse.json({
-    created: result.count,
+    created,
     skipped: errors.length,
     errors: errors.slice(0, 100),
     additionalErrors: Math.max(0, errors.length - 100),

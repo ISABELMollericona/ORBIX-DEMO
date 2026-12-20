@@ -77,6 +77,22 @@ const defaultSalesConfiguration: SalesConfiguration = {
 };
 const cartKey = "orbix_detalle_venta";
 const quoteKey = "orbix_quote_to_sale";
+const chargeKey = "orbix_cobro";
+
+// Marca de un cobro. Si falla la señal y se vuelve a cobrar lo mismo (hasta 10 minutos
+// después), se manda la misma marca y el servidor no crea otra venta.
+function chargeId(sale: string) {
+  try {
+    const last = JSON.parse(window.localStorage.getItem(chargeKey) ?? "null") as { sale: string; id: string; at: number } | null;
+    if (last && last.sale === sale && Date.now() - last.at < 600_000) return last.id;
+  } catch {
+    // Si lo guardado no se entiende, se crea una marca nueva.
+  }
+  // randomUUID no existe cuando se entra por la red local sin https.
+  const id = window.crypto.randomUUID?.() ?? [Date.now(), Math.random(), Math.random()].map((part) => part.toString(36).replace(".", "")).join("-");
+  window.localStorage.setItem(chargeKey, JSON.stringify({ sale, id, at: Date.now() }));
+  return id;
+}
 const daysUntil = (date: string) => Math.ceil((new Date(`${date}T12:00:00`).getTime() - Date.now()) / 86_400_000);
 
 export default function PointOfSalePage() {
@@ -110,6 +126,7 @@ export default function PointOfSalePage() {
   const searchInput = useRef<HTMLInputElement>(null);
   const barcodeInput = useRef<HTMLInputElement>(null);
   const availabilityRequestId = useRef(0);
+  const sellingRef = useRef(false);
 
   const subtotal = useMemo(
     () =>
@@ -154,7 +171,10 @@ export default function PointOfSalePage() {
   useEffect(() => {
     if (!cartRestored) return;
     if (cart.length) window.localStorage.setItem(cartKey, JSON.stringify(cart));
-    else window.localStorage.removeItem(cartKey);
+    else {
+      window.localStorage.removeItem(cartKey);
+      window.localStorage.removeItem(chargeKey);
+    }
   }, [cart, cartRestored]);
 
   async function fetchByIds(ids: number[]) {
@@ -516,13 +536,23 @@ export default function PointOfSalePage() {
   }
 
   async function finishSale(payment: PaymentResult) {
+    // Enter o clic repetido mientras se está cobrando.
+    if (sellingRef.current) return;
+    sellingRef.current = true;
     setError("");
     setSelling(true);
     try {
+      const requestId = chargeId(JSON.stringify([
+        cart.map((line) => [line.product.id, line.quantity, line.lotId ?? 0, line.discountMode, line.discountValue]),
+        payment.customerId,
+        discountMode,
+        Number(discountValue) || 0,
+      ]));
       const response = await fetch("/api/ventas", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          requestId,
           items: cart.map(({ product, quantity, lotId, discountMode, discountValue }) => ({
             productId: product.id,
             quantity,
@@ -549,6 +579,7 @@ export default function PointOfSalePage() {
         sale?: { id: number; fecha: string; total: number; cambio: number };
       };
       if (!response.ok || !result.sale) throw new Error(result.error || "No se pudo registrar la venta.");
+      window.localStorage.removeItem(chargeKey);
       setTicket({
         id: result.sale.id,
         date: new Date(result.sale.fecha).toLocaleString("es-BO", { timeZone: "America/La_Paz" }),
@@ -577,12 +608,13 @@ export default function PointOfSalePage() {
     } catch (saleError) {
       setError(saleError instanceof Error ? saleError.message : "No se pudo registrar la venta.");
     } finally {
+      sellingRef.current = false;
       setSelling(false);
     }
   }
 
   return (
-    <div className="pos-screen flex h-[calc(100vh-148px)] min-h-[620px] flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
+    <div className="pos-screen flex h-[calc(100vh-148px)] min-h-[620px] flex-col overflow-hidden max-lg:h-auto max-lg:min-h-[760px] rounded-lg border border-slate-200 bg-white shadow-sm">
       {touchLayout !== "desktop" ? (
         <TouchPos
           products={filteredProducts}
@@ -693,7 +725,7 @@ export default function PointOfSalePage() {
         </p>
       )}
 
-      <section className="flex min-h-0 flex-[1.1] flex-col">
+      <section className="flex min-h-0 flex-[1.1] flex-col max-lg:h-[340px] max-lg:flex-none">
         <SalesTable
           title="CATÁLOGO DE PRODUCTOS"
           columns={catalogColumns}

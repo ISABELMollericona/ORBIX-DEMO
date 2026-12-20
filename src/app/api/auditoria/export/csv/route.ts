@@ -1,7 +1,8 @@
+import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
-import { buildAuditoriaWhere, mapAuditoria } from "@/lib/auditoria-utils";
+import { accionBase, moduloDeTabla } from "@/lib/auditoria-utils";
 
 const esc = (v: unknown) => { const s = String(v ?? ""); return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 
@@ -10,17 +11,22 @@ export async function GET(request: Request) {
   if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
   const params = new URL(request.url).searchParams;
   // CHAVIX solo filtra el exporte por fecha_desde y fecha_hasta.
-  const filtros = new URLSearchParams();
-  for (const k of ["fecha_desde", "fecha_hasta"]) { const v = params.get(k); if (v) filtros.set(k, v); }
-  const rows = await prisma.auditoriaSystem.findMany({ where: buildAuditoriaWhere(filtros), orderBy: [{ createdAt: "desc" }, { id: "desc" }] });
-  const ids = [...new Set(rows.map((r) => r.idUsuario).filter((v): v is number => v !== null))];
-  const users = ids.length ? await prisma.usuario.findMany({ where: { id: { in: ids } }, select: { id: true, nombre: true, apellidos: true } }) : [];
-  const nombres = new Map(users.map((u) => [u.id, [u.nombre, u.apellidos].filter(Boolean).join(" ")]));
-  const fmt = (iso: string) => new Intl.DateTimeFormat("sv-SE", { timeZone: "America/La_Paz", dateStyle: "short", timeStyle: "medium" }).format(new Date(iso));
+  const filtros = [Prisma.sql`TRUE`];
+  const desde = params.get("fecha_desde");
+  const hasta = params.get("fecha_hasta");
+  if (desde && /^\d{4}-\d{2}-\d{2}$/.test(desde)) filtros.push(Prisma.sql`a.created_at >= ${new Date(`${desde}T00:00:00-04:00`)}`);
+  if (hasta && /^\d{4}-\d{2}-\d{2}$/.test(hasta)) filtros.push(Prisma.sql`a.created_at <= ${new Date(`${hasta}T23:59:59.999-04:00`)}`);
+  // Una sola consulta y solo las columnas del archivo: sin traer los datos de antes y después.
+  const rows = await prisma.$queryRaw<{ id: number; tabla: string; accion: string; ip: string | null; fecha: Date; usuario: string | null }[]>`
+    SELECT a.id, a.tabla, a.accion, COALESCE(a.ip, a.datos_despues->>'ip') AS ip, a.created_at AS fecha,
+           concat_ws(' ', NULLIF(u.nombre, ''), NULLIF(u.apellidos, '')) AS usuario
+    FROM auditoria_system a LEFT JOIN usuarios u ON u.id = a.id_usuario
+    WHERE ${Prisma.join(filtros, " AND ")}
+    ORDER BY a.created_at DESC, a.id DESC`;
+  const fecha = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/La_Paz", dateStyle: "short", timeStyle: "medium" });
   const lines = [["ID", "Usuario", "Módulo", "Tabla", "Acción", "IP", "Fecha"].join(";")];
   for (const r of rows) {
-    const a = mapAuditoria(r, nombres);
-    lines.push([a.id, a.usuario?.name || "N/A", a.modulo, a.tabla, a.accion, a.ip_address ?? "", fmt(a.fecha_accion)].map(esc).join(";"));
+    lines.push([r.id, r.usuario || "N/A", moduloDeTabla(r.tabla), r.tabla, accionBase(r.accion), r.ip ?? "", fecha.format(r.fecha)].map(esc).join(";"));
   }
   const d = new Date();
   const p = (n: number) => String(n).padStart(2, "0");

@@ -79,6 +79,8 @@ const columnOptions: Array<{ key: ProductColumnKey; label: string }> = [
 
 const searchColumns: ProductColumnKey[] = ["codigo", "nombre", "nombreGenerico", "presentacion", "marca", "categoria", "subcategoria", "codigoBarras"];
 
+// Se dibujan por tandas: con miles de productos, dibujarlos todos traba el equipo.
+const pageSize = 100;
 const columnStorageKey = "orbix_product_columns_v3";
 const columnWidthsStorageKey = productColumnResizeKey;
 const allColumnKeys = columnOptions.map((column) => column.key);
@@ -319,6 +321,7 @@ export function ProductsTable({
   const [filtersOpen, setFiltersOpen] = useState(false);
   const gb = (name: string) => (touchLayout === "desktop" ? "" : ` ${name}`);
   const [query, setQuery] = useState("");
+  const [shown, setShown] = useState(pageSize);
   const [secondQuery, setSecondQuery] = useState("");
   const [searchColumn, setSearchColumn] = useState<"all" | ProductColumnKey>("all");
   const [categoryFilter, setCategoryFilter] = useState("");
@@ -506,6 +509,14 @@ export function ProductsTable({
       return sort.direction === "asc" ? comparison : -comparison;
     });
   }, [products, query, secondQuery, searchColumn, categoryFilter, subcategoryFilter, brandFilter, sort, touchLayout]);
+
+  const visibleProducts = filteredProducts.slice(0, shown);
+  const remaining = filteredProducts.length - visibleProducts.length;
+  const moreButton = (
+    <button type="button" onClick={() => setShown((count) => count + pageSize)} className="h-9 rounded-md border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+      Ver más (quedan {remaining})
+    </button>
+  );
 
   const selectedProduct =
     filteredProducts.find((product) => product.id === selectedProductId) ?? null;
@@ -911,7 +922,7 @@ export function ProductsTable({
 
       {touchLayout === "mobile" ? (
         <ul className="gb-cards" aria-label="Productos">
-          {filteredProducts.map((product) => (
+          {visibleProducts.map((product) => (
             <li key={product.id} className="gb-card" data-selected={selectedProductId === product.id}>
               <button type="button" className="gb-card-main" onClick={() => setSelectedProductId(product.id)}>
                 <strong>{product.nombre}</strong>
@@ -935,6 +946,7 @@ export function ProductsTable({
               </button>
             </li>
           ))}
+          {remaining > 0 && <li className="flex justify-center py-2">{moreButton}</li>}
           {!filteredProducts.length && (
             <li className="gb-empty">{products.length ? "No hay productos que coincidan con los filtros o la búsqueda." : "No hay productos registrados en esta sucursal."}</li>
           )}
@@ -989,7 +1001,7 @@ export function ProductsTable({
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200">
-            {filteredProducts.map((product) => (
+            {visibleProducts.map((product) => (
               <ProductRow
                 key={product.id}
                 product={product}
@@ -1011,6 +1023,7 @@ export function ProductsTable({
             )}
           </tbody>
         </table>
+        {remaining > 0 && <div className="sticky left-0 flex justify-center border-t border-slate-200 py-2">{moreButton}</div>}
       </div>
       )}
 

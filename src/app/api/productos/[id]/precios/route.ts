@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { getBranchPriceSettings } from "@/lib/branch-prices";
+import { conflictMessage, isTransactionConflict, runInventoryTransaction } from "@/lib/inventory-transaction";
 import { prisma } from "@/lib/prisma";
 import { recordAudit } from "@/lib/privileges";
 import { requirePermission } from "@/lib/require-permission";
@@ -56,19 +57,39 @@ export async function PUT(request: Request, context: RouteContext) {
   if (!valid) return NextResponse.json({ error: "Los precios no son válidos." }, { status: 400 });
 
   const settings = await getBranchPriceSettings();
-  const changes = (rows as { branchId: number; price: number | null }[]).filter(({ branchId }) => settings.branchIds.includes(branchId));
-  await prisma.$transaction(
-    changes.map(({ branchId, price }) => {
-      const key = { productoId: product.id, sucursalId: branchId };
-      if (price === null) return prisma.precioProductoSucursal.deleteMany({ where: key });
-      const precioVenta = new Prisma.Decimal(price.toFixed(2));
-      return prisma.precioProductoSucursal.upsert({
-        where: { productoId_sucursalId: key },
-        update: { precioVenta },
-        create: { ...key, precioVenta },
-      });
-    }),
-  );
+  const changes = (rows as { branchId: number; price: number | null; was?: number | null }[]).filter(({ branchId }) => settings.branchIds.includes(branchId));
+  let stale = false;
+  try {
+    await runInventoryTransaction(async (transaction) => {
+      stale = false;
+      for (const { branchId, price, was } of changes) {
+        // Lo que esta persona no tocó se deja como esté.
+        if (was !== undefined && was === price) continue;
+        const key = { productoId: product.id, sucursalId: branchId };
+        if (was !== undefined) {
+          const current = await transaction.precioProductoSucursal.findUnique({ where: { productoId_sucursalId: key } });
+          if ((current ? Number(current.precioVenta) : null) !== was) {
+            stale = true;
+            throw new Error("Precio cambiado por otra persona.");
+          }
+        }
+        if (price === null) {
+          await transaction.precioProductoSucursal.deleteMany({ where: key });
+          continue;
+        }
+        const precioVenta = new Prisma.Decimal(price.toFixed(2));
+        await transaction.precioProductoSucursal.upsert({
+          where: { productoId_sucursalId: key },
+          update: { precioVenta },
+          create: { ...key, precioVenta },
+        });
+      }
+    });
+  } catch (error) {
+    if (stale) return NextResponse.json({ error: "Otra persona cambió estos precios. Cierra «Precios por sucursal» y vuelve a abrirlo." }, { status: 409 });
+    if (isTransactionConflict(error)) return NextResponse.json({ error: conflictMessage }, { status: 409 });
+    throw error;
+  }
   await recordAudit(request, access.userId, "producto_precios_sucursal", "EDITAR_PRECIOS_SUCURSAL", product.id, null, { precios: changes });
   return NextResponse.json({ message: "Precios por sucursal guardados." });
 }

@@ -2283,3 +2283,50 @@ main table td[data-grid-cell]:focus::after {
 }
 
 /* Módulo 9a (Panel SIAT): sin reglas propias; solo fuerza que Tailwind regenere las clases de /siat. */
+
+/* ───────── Cabecera en la computadora, solo en el navegador ─────────
+ * La cabecera no entraba y toda la página se deslizaba de lado. Las reglas piden que los botones
+ * de ventana estén desactivados (navegador): el .exe no cambia. */
+@media screen and (min-width: 1024px) {
+  .orbix-app-header:has(.orbix-window-controls button:disabled) {
+    > div:first-child,
+    .orbix-header-breadcrumb {
+      min-width: 0;
+    }
+
+    > div:last-child {
+      flex-shrink: 0;
+    }
+
+    /* Solo cuando el título no entra, baja a una segunda línea. */
+    .orbix-header-module {
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      white-space: normal;
+    }
+  }
+}
+
+/* Por debajo de 1280px además se quita lo que sobra. */
+@media screen and (min-width: 1024px) and (max-width: 1279.98px) {
+  .orbix-app-header:has(.orbix-window-controls button:disabled) {
+    gap: 12px;
+    padding-right: 16px;
+    padding-left: 16px;
+
+    /* Sin aplicación de escritorio no sirven; el avatar ya identifica al usuario. */
+    .orbix-window-controls,
+    > div:last-child > span.truncate,
+    .orbix-header-siat > div:first-child > span:first-child {
+      display: none;
+    }
+  }
+}
+
+/* Libro diario a 1024px: «Anular» sobresalía; los botones del asiento pueden bajar de línea. */
+@media screen and (min-width: 1024px) and (max-width: 1279.98px) {
+  body:has(.orbix-window-controls button:disabled) main .gf-fill {
+    flex-wrap: wrap;
+  }
+}

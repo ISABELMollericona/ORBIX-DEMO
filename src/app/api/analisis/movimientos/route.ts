@@ -21,7 +21,9 @@ export async function GET(request: Request) {
   const where: Prisma.MovimientoInventarioWhereInput = {
     sucursalId: { in: scope.branchIds },
     createdAt: { gte: dayStart(params.get("desde")), lte: dayEnd(params.get("hasta")) },
-    ...(type ? { tipo: type } : {}),
+    // La lista muestra el subtipo cuando lo hay (p. ej. VENTA es tipo SALIDA con subtipo VENTA):
+    // el filtro debe aceptar ambos o «Venta (Salida)» siempre devolvía 0 filas.
+    ...(type ? { OR: [{ tipo: type }, { subtipo: type }] } : {}),
     ...(search
       ? {
           producto: {

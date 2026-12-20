@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { brandNames } from "../lookups";
 import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
@@ -27,15 +28,19 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "El campo de búsqueda no es válido." }, { status: 400 });
   }
 
-  const [branchAccess, products] = await Promise.all([
+  const [branchAccess, productRows, brands] = await Promise.all([
     getBranchAccess(access.userId),
     prisma.producto.findMany({
       where: { estado: "ACTIVO", controlInventario: true },
       orderBy: { nombre: "asc" },
-      take: 2_000,
-      select: { id: true, nombre: true, codigo: true, codigoBarras: true, precioVenta: true, marca: { select: { nombre: true } } },
+      select: { id: true, nombre: true, codigo: true, codigoBarras: true, precioVenta: true, idMarca: true },
     }),
+    brandNames(),
   ]);
+  const products = productRows.map(({ idMarca, ...product }) => ({
+    ...product,
+    marca: idMarca && brands.has(idMarca) ? { nombre: brands.get(idMarca)! } : null,
+  }));
   if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
   const branches = branchAccess.branches.map(({ id, nombre }) => ({ id, nombre }));
   const all = rawBranchId === "todas" || (!rawBranchId && branchAccess.consolidated);

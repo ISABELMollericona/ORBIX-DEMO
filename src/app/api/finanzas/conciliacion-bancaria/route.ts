@@ -257,68 +257,96 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 // Como el ReconciliadorBancarioService de CHAVIX: primero monto exacto a ±3 días; si no,
 // monto a ±5 % y ±5 días (queda como variación). Depósitos con facturas y retiros con compras.
 // A diferencia de CHAVIX solo toca movimientos pendientes y documentos sin vincular.
-async function findMatch(movement: { tipo: string; monto: Prisma.Decimal; fecha: Date; sucursalId: number }) {
-  for (const { days, margin } of [{ days: 3, margin: 0 }, { days: 5, margin: 0.05 }]) {
-    const day = Date.parse(`${movement.fecha.toISOString().slice(0, 10)}T00:00:00-04:00`);
-    const dates = { gte: new Date(day - days * DAY_MS), lt: new Date(day + (days + 1) * DAY_MS) };
-    const amount = { gte: movement.monto.mul(1 - margin), lte: movement.monto.mul(1 + margin) };
-    if (movement.tipo === "DEPOSITO") {
-      const invoice = await prisma.factura.findFirst({
-        where: { sucursalId: movement.sucursalId, estado: { not: "ANULADA" }, montoTotal: amount, fecha: dates, movimientoBancario: { is: null } },
-        orderBy: { id: "asc" },
-        select: { id: true, montoTotal: true },
-      });
-      if (invoice) return { idFactura: invoice.id, idCompra: null, documentAmount: invoice.montoTotal };
-    } else {
-      const purchase = await prisma.compra.findFirst({
-        where: { sucursalId: movement.sucursalId, estado: "ACTIVA", totalPagar: amount, createdAt: dates, movimientoBancario: { is: null } },
-        orderBy: { id: "asc" },
-        select: { id: true, totalPagar: true },
-      });
-      if (purchase) return { idFactura: null, idCompra: purchase.id, documentAmount: purchase.totalPagar };
-    }
+// Los documentos se traen una sola vez y se emparejan en memoria.
+type Candidate = { id: number; sucursalId: number; cents: number; time: number; used: boolean };
+
+function findMatch(movement: { sucursalId: number; cents: number; day: number }, candidates: Candidate[]) {
+  for (const { days, margin } of [{ days: 3, margin: 0 }, { days: 5, margin: 5 }]) {
+    const found = candidates.find((document) =>
+      !document.used && document.sucursalId === movement.sucursalId &&
+      document.cents * 100 >= movement.cents * (100 - margin) && document.cents * 100 <= movement.cents * (100 + margin) &&
+      document.time >= movement.day - days * DAY_MS && document.time < movement.day + (days + 1) * DAY_MS);
+    if (found) return found;
   }
   return null;
 }
 
-async function reconcilePeriod(userId: number, branchIds: number[], from: Date, until: Date) {
-  const movements = await prisma.movimientoBancario.findMany({
+async function matchPeriod(transaction: Prisma.TransactionClient, userId: number, branchIds: number[], from: Date, until: Date) {
+  // Dos conciliaciones a la vez hacen fila.
+  await transaction.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('conciliacion-bancaria'))`;
+  const movements = await transaction.movimientoBancario.findMany({
     where: { sucursalId: { in: branchIds }, fecha: { gte: from, lt: until }, estadoConciliacion: "PENDIENTE", idFactura: null, idCompra: null },
     orderBy: [{ fecha: "asc" }, { id: "asc" }],
     take: 500,
     select: { id: true, tipo: true, monto: true, fecha: true, sucursalId: true },
   });
   const summary = { total: movements.length, reconciled: 0, variances: 0, pending: 0 };
+  if (!movements.length) return summary;
+
+  const dates = { gte: new Date(from.getTime() - 6 * DAY_MS), lt: new Date(until.getTime() + 7 * DAY_MS) };
+  const [invoiceRows, purchaseRows] = await Promise.all([
+    transaction.factura.findMany({
+      where: { sucursalId: { in: branchIds }, estado: { not: "ANULADA" }, fecha: dates, movimientoBancario: { is: null } },
+      orderBy: { id: "asc" },
+      select: { id: true, sucursalId: true, montoTotal: true, fecha: true },
+    }),
+    transaction.compra.findMany({
+      where: { sucursalId: { in: branchIds }, estado: "ACTIVA", createdAt: dates, movimientoBancario: { is: null } },
+      orderBy: { id: "asc" },
+      select: { id: true, sucursalId: true, totalPagar: true, createdAt: true },
+    }),
+  ]);
+  const toCandidate = (id: number, sucursalId: number | null, amount: Prisma.Decimal, date: Date): Candidate =>
+    ({ id, sucursalId: sucursalId!, cents: Math.round(Number(amount) * 100), time: date.getTime(), used: false });
+  const invoices = invoiceRows.map((row) => toCandidate(row.id, row.sucursalId, row.montoTotal, row.fecha));
+  const purchases = purchaseRows.map((row) => toCandidate(row.id, row.sucursalId, row.totalPagar, row.createdAt));
+
+  const links: Prisma.Sql[] = [];
+  const exactIds = new Set<number>();
   for (const movement of movements) {
-    const match = await findMatch({ ...movement, sucursalId: movement.sucursalId! });
-    if (!match) {
-      summary.pending += 1;
-      continue;
-    }
-    const difference = movement.monto.minus(match.documentAmount);
-    const exact = difference.isZero();
-    try {
-      const updated = await prisma.movimientoBancario.updateMany({
-        where: { id: movement.id, estadoConciliacion: "PENDIENTE", idFactura: null, idCompra: null },
-        data: {
-          idFactura: match.idFactura,
-          idCompra: match.idCompra,
-          conciliado: exact,
-          estadoConciliacion: exact ? "CONCILIADA" : "VARIACION_PENDIENTE",
-          diferencia: difference,
-          observacion: exact ? null : `Diferencia de monto: ${difference.toFixed(2)}`,
-          idUsuario: userId,
-        },
-      });
-      if (updated.count !== 1) continue;
-      if (exact) summary.reconciled += 1;
-      else summary.variances += 1;
-    } catch (error) {
-      // Otro usuario vinculó el mismo documento entre la búsqueda y el guardado.
-      if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002")) throw error;
-      summary.pending += 1;
-    }
+    const cents = Math.round(Number(movement.monto) * 100);
+    const day = Date.parse(`${movement.fecha.toISOString().slice(0, 10)}T00:00:00-04:00`);
+    const deposit = movement.tipo === "DEPOSITO";
+    const document = findMatch({ sucursalId: movement.sucursalId!, cents, day }, deposit ? invoices : purchases);
+    if (!document) continue;
+    document.used = true;
+    const difference = ((cents - document.cents) / 100).toFixed(2);
+    const exact = cents === document.cents;
+    if (exact) exactIds.add(movement.id);
+    links.push(Prisma.sql`(${movement.id}::int, ${deposit ? document.id : null}::int, ${deposit ? null : document.id}::int, ${exact}::boolean, ${difference}::numeric)`);
   }
+
+  // Todos los vínculos se guardan de una sola vez.
+  const updated = links.length
+    ? await transaction.$queryRaw<{ id: number }[]>`
+        UPDATE movimientos_bancarios AS m SET
+          id_factura = v.factura,
+          id_compra = v.compra,
+          conciliado = v.exacto,
+          estado_conciliacion = CASE WHEN v.exacto THEN 'CONCILIADA' ELSE 'VARIACION_PENDIENTE' END,
+          diferencia = v.diferencia,
+          observacion = CASE WHEN v.exacto THEN NULL ELSE 'Diferencia de monto: ' || to_char(v.diferencia, 'FM999999990.00') END,
+          id_usuario = ${userId}
+        FROM (VALUES ${Prisma.join(links)}) AS v(id, factura, compra, exacto, diferencia)
+        WHERE m.id = v.id AND m.estado_conciliacion = 'PENDIENTE' AND m.id_factura IS NULL AND m.id_compra IS NULL
+        RETURNING m.id`
+    : [];
+  summary.reconciled = updated.filter((row) => exactIds.has(row.id)).length;
+  summary.variances = updated.length - summary.reconciled;
+  summary.pending = movements.length - links.length;
+  return summary;
+}
+
+async function reconcilePeriod(userId: number, branchIds: number[], from: Date, until: Date) {
+  const run = () => prisma.$transaction(
+    (transaction) => matchPeriod(transaction, userId, branchIds, from, until),
+    { maxWait: 15_000, timeout: 60_000 },
+  );
+  // Si alguien vinculó a mano el mismo documento mientras tanto, se empareja de nuevo.
+  const summary = await run().catch((error: unknown) => {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && ["P2002", "P2010", "P2034"].includes(error.code)) return run();
+    throw error;
+  });
   await prisma.auditoriaSystem.create({
     data: { tabla: "movimientos_bancarios", accion: "RECONCILIAR", idUsuario: userId, datosDespues: { desde: from.toISOString().slice(0, 10), ...summary } },
   });

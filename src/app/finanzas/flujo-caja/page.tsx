@@ -136,7 +136,7 @@ export default function CashFlowPage() {
 
   function edit() {
     if (!selected) return toast("Seleccione una fila primero", "warning");
-    if (selected.tipoDocumento === "Venta" || selected.tipoDocumento === "Compra") {
+    if (["Venta", "Compra", "Cobro", "Pago"].includes(selected.tipoDocumento)) {
       return toast("Las ventas y compras se editan desde sus módulos correspondientes", "info");
     }
     toast("Edición de manuales en desarrollo", "info");

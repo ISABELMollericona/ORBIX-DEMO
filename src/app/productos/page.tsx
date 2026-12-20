@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
+import { availableStock } from "@/app/api/inventario/lookups";
 import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
@@ -49,6 +50,11 @@ export default async function ProductosPage({
       if (access.status === 401) redirect("/login");
       permissionError = access.error ?? "No tienes permiso para consultar el catálogo.";
     } else {
+      // La lista grande no depende de lo demás: se pide desde ya.
+      const productsQuery = Promise.all([
+        loadProducts(),
+        prisma.unidadMedida.findMany({ select: { id: true, nombre: true, abreviatura: true } }),
+      ]);
       const [branchAccess, availableCategories, availableSubcategories, availableBrands, availableSinCodes, createAccess, editAccess, deleteAccess] = await Promise.all([
         getBranchAccess(access.userId),
         prisma.categoria.findMany({
@@ -96,9 +102,22 @@ export default async function ProductosPage({
         : filterValue !== null ? [filterValue] : selectedBranch ? [selectedBranch.id] : [];
 
       const sinNames = new Map(availableSinCodes.map((item) => [item.codigoProducto, item.descripcion.trim()]));
-      const availableProducts = await loadProducts(stockBranches);
-      products = availableProducts.map(({ stock, ...product }) => ({
+      const [[availableProducts, units], stock] = await Promise.all([
+        productsQuery,
+        availableStock({ in: stockBranches }),
+      ]);
+      // Un mismo objeto por marca, subcategoría y unidad: así viaja una sola vez al navegador.
+      const brandById = new Map(availableBrands.map((brand) => [brand.id, { nombre: brand.nombre }]));
+      const subcategoryById = new Map(availableSubcategories.map((item) => [
+        item.id,
+        { nombre: item.nombre, idCategoria: item.categoria.id, categoria: { nombre: item.categoria.nombre } },
+      ]));
+      const unitById = new Map(units.map(({ id, ...unit }) => [id, unit]));
+      products = availableProducts.map(({ idUnidadMedida, ...product }) => ({
         ...product,
+        marca: (product.idMarca && brandById.get(product.idMarca)) || null,
+        subcategoria: (product.idSubcategoria && subcategoryById.get(product.idSubcategoria)) || null,
+        unidadMedida: (idUnidadMedida && unitById.get(idUnidadMedida)) || null,
         precioCompra: Number(product.precioCompra),
         precioVenta: Number(product.precioVenta),
         margenUtilidad: product.margenUtilidad === null ? null : Number(product.margenUtilidad),
@@ -106,7 +125,7 @@ export default async function ProductosPage({
         estado: product.estado === "1" ? "ACTIVO" : product.estado === "0" ? "INACTIVO" : product.estado,
         createdAt: product.createdAt.toISOString(),
         updatedAt: product.updatedAt.toISOString(),
-        disponible: stock.reduce((total, item) => total + Number(item.cantidadDisponible), 0),
+        disponible: stock.get(product.id) ?? 0,
       }));
       categories = availableCategories;
       subcategories = availableSubcategories;
@@ -157,7 +176,7 @@ export default async function ProductosPage({
   );
 }
 
-function loadProducts(branchIds: number[]) {
+function loadProducts() {
   return prisma.producto.findMany({
     orderBy: { nombre: "asc" },
     select: {
@@ -182,15 +201,7 @@ function loadProducts(branchIds: number[]) {
       controlInventario: true,
       granel: true,
       perecedero: true,
-      stock: {
-        where: { sucursalId: { in: branchIds } },
-        select: { cantidadDisponible: true },
-      },
-      subcategoria: {
-        select: { nombre: true, idCategoria: true, categoria: { select: { nombre: true } } },
-      },
-      marca: { select: { nombre: true } },
-      unidadMedida: { select: { nombre: true, abreviatura: true } },
+      idUnidadMedida: true,
     },
   });
 }

@@ -1,8 +1,13 @@
 import { NextResponse } from "next/server";
+import { runLocked } from "@/lib/admin-lock";
 import { getBranchAccess } from "@/lib/branch-access";
+import { cashierNames, openCashRegisters } from "@/lib/open-cash";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/require-admin";
 import { requirePermission } from "@/lib/require-permission";
+
+const branchesLock = "orbix:sucursales";
+const duplicateCodeError = "El código SIN ya está asignado a otra sucursal activa.";
 
 export async function GET() {
   const access = await requirePermission(["configuraciones", "sucursales"], "VER");
@@ -67,19 +72,15 @@ export async function POST(request: Request) {
   if (Number.isNaN(codigoSin)) {
     return NextResponse.json({ error: "El código SIN debe ser un entero igual o mayor que cero." }, { status: 400 });
   }
-  if (codigoSin !== null) {
-    const duplicateCode = await prisma.sucursal.findFirst({
-      where: { codigoSin, estado: 1 },
-      select: { id: true },
-    });
-    if (duplicateCode) return NextResponse.json({ error: "El código SIN ya está asignado a otra sucursal activa." }, { status: 409 });
-  }
   const optionalText = (key: string, limit: number) => {
     const value = key in body ? body[key as keyof typeof body] : undefined;
     return typeof value === "string" ? value.trim().slice(0, limit) || null : null;
   };
 
-  const branch = await prisma.$transaction(async (transaction) => {
+  const branch = await runLocked(branchesLock, async (transaction) => {
+    if (codigoSin !== null && (await transaction.sucursal.findFirst({ where: { codigoSin, estado: 1 }, select: { id: true } }))) {
+      return null;
+    }
     const created = await transaction.sucursal.create({
       data: {
         nombre: branchName,
@@ -97,6 +98,7 @@ export async function POST(request: Request) {
     });
     return created;
   });
+  if (!branch) return NextResponse.json({ error: duplicateCodeError }, { status: 409 });
   return NextResponse.json({ branch }, { status: 201 });
 }
 
@@ -143,47 +145,62 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: "El código SIN debe ser un entero igual o mayor que cero." }, { status: 400 });
   }
 
-  const current = await prisma.sucursal.findUnique({
-    where: { id: body.id },
-    select: { id: true },
-  });
-  if (!current) return NextResponse.json({ error: "La sucursal no existe." }, { status: 404 });
-
-  if (codigoSin !== null) {
-    const duplicateCode = await prisma.sucursal.findFirst({
-      where: { id: { not: body.id }, codigoSin, estado: 1 },
-      select: { id: true },
-    });
-    if (duplicateCode) return NextResponse.json({ error: "El código SIN ya está asignado a otra sucursal activa." }, { status: 409 });
-  }
-
+  const id = body.id;
+  const nombre = body.nombre.trim();
+  const tipo = body.tipo;
+  const estado = body.estado === true || body.estado === 1 ? 1 : 0;
   const textValue = (key: string, limit: number) => {
     const value = key in body ? body[key as keyof typeof body] : undefined;
     return typeof value === "string" ? value.trim().slice(0, limit) || null : null;
   };
-  const branch = await prisma.sucursal.update({
-    where: { id: body.id },
-    data: {
-      nombre: body.nombre.trim(),
-      tipo: body.tipo,
-      codigoSin,
-      direccion: textValue("direccion", 250),
-      telefono: textValue("telefono", 40),
-      municipio: textValue("municipio", 120),
-      estado: body.estado === true || body.estado === 1 ? 1 : 0,
-    },
-    select: {
-      id: true,
-      nombre: true,
-      tipo: true,
-      codigoSin: true,
-      municipio: true,
-      direccion: true,
-      telefono: true,
-      estado: true,
-      _count: { select: { usuarios: true } },
-    },
+  const data = {
+    nombre,
+    tipo,
+    codigoSin,
+    direccion: textValue("direccion", 250),
+    telefono: textValue("telefono", 40),
+    municipio: textValue("municipio", 120),
+    estado,
+  };
+
+  const result = await runLocked(branchesLock, async (transaction) => {
+    const current = await transaction.sucursal.findUnique({ where: { id }, select: { estado: true, tipo: true } });
+    if (!current) return { error: "La sucursal no existe.", status: 404 } as const;
+    if (codigoSin !== null) {
+      const duplicateCode = await transaction.sucursal.findFirst({
+        where: { id: { not: id }, codigoSin, estado: 1 },
+        select: { id: true },
+      });
+      if (duplicateCode) return { error: duplicateCodeError, status: 409 } as const;
+    }
+    if ((current.estado === 1 && estado === 0) || (current.tipo === "SUCURSAL" && tipo === "ALMACEN")) {
+      const registers = await openCashRegisters(transaction, { sucursalId: id });
+      if (registers.length) {
+        return {
+          error: `Hay cajas abiertas en esta sucursal (${cashierNames(registers)}). Deben cerrarlas antes de ${estado === 0 ? "desactivarla" : "convertirla en almacén"}.`,
+          status: 409,
+        } as const;
+      }
+    }
+    const branch = await transaction.sucursal.update({
+      where: { id },
+      data,
+      select: {
+        id: true,
+        nombre: true,
+        tipo: true,
+        codigoSin: true,
+        municipio: true,
+        direccion: true,
+        telefono: true,
+        estado: true,
+        _count: { select: { usuarios: true } },
+      },
+    });
+    return { branch } as const;
   });
+  if ("error" in result) return NextResponse.json({ error: result.error }, { status: result.status });
+  const { branch } = result;
   const { _count, ...details } = branch;
   return NextResponse.json({ branch: { ...details, usersCount: _count.usuarios } });
 }

@@ -1,7 +1,8 @@
 import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { requirePermission } from "@/lib/require-permission";
-import { prisma } from "@/lib/prisma";
+import { cashOnHandCents } from "@/lib/sale-money";
+import { BusySalesError, runMoneyTransaction } from "@/lib/sale-transaction";
 
 export async function POST(request: Request) {
   const access = await requirePermission("caja", "CREAR");
@@ -39,7 +40,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Tipo, concepto o monto inválidos." }, { status: 400 });
   }
 
-  const result = await prisma.$transaction(
+  const result = await runMoneyTransaction(
     async (transaction) => {
       const [user, cashier] = await Promise.all([
         transaction.usuario.findFirst({
@@ -49,11 +50,21 @@ export async function POST(request: Request) {
         transaction.cajaSesion.findFirst({
           where: { idUsuario: userId, estado: "ABIERTA" },
           orderBy: { fechaApertura: "desc" },
-          select: { id: true, sucursalId: true },
+          select: { id: true, sucursalId: true, montoApertura: true, bancoQrApertura: true, fechaApertura: true },
         }),
       ]);
       if (!user) return { error: "Usuario inactivo.", status: 401 } as const;
       if (!cashier) return { error: "Abre una caja antes de registrar movimientos.", status: 409 } as const;
+
+      if (tipo === "EGRESO") {
+        const available = await cashOnHandCents(transaction, userId, cashier);
+        if (Math.round(monto * 100) > available) {
+          return {
+            error: `No hay suficiente efectivo en caja. Disponible: Bs ${(Math.max(0, available) / 100).toFixed(2)}.`,
+            status: 409,
+          } as const;
+        }
+      }
 
       const amount = new Prisma.Decimal(monto.toFixed(2));
       const movement = await transaction.cobroIngreso.create({
@@ -72,8 +83,10 @@ export async function POST(request: Request) {
         movement: { ...movement, monto: Number(movement.monto) },
       } as const;
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
-  );
+  ).catch((error: unknown) => {
+    if (error instanceof BusySalesError) return { error: error.message, status: 409 } as const;
+    throw error;
+  });
 
   if ("error" in result) {
     return NextResponse.json({ error: result.error }, { status: result.status });

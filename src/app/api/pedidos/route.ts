@@ -2,10 +2,13 @@ import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
+import { availableStock, brandNames } from "@/app/api/inventario/lookups";
+import { pendingByLine, receivedByOrder } from "./received";
 import { getBranchPrices } from "@/lib/branch-prices";
 import { requirePermission } from "@/lib/require-permission";
 import { isDatabaseUnavailableError } from "@/lib/database-errors";
 import { isPedidoItemArray, isValidOrderDiscount, type PedidoItemInput } from "@/lib/purchase-orders";
+import { conflictMessage, isTransactionConflict, runInventoryTransaction } from "@/lib/inventory-transaction";
 
 function isPedidoInput(value: unknown): value is {
   supplierId?: number;
@@ -45,6 +48,7 @@ async function loadOrderPageData(view: string) {
         descuento: true,
         proveedor: true,
         observacion: true,
+        updatedAt: true,
         detalles: {
           select: { idProducto: true, cantidad: true, precioUnitario: true, subtotal: true, fechaVencimiento: true },
         },
@@ -53,7 +57,6 @@ async function loadOrderPageData(view: string) {
     prisma.proveedor.findMany({
       where: { estado: "ACTIVO" },
       orderBy: { nombreFiscal: "asc" },
-      take: 500,
       select: { id: true, nombreFiscal: true, numeroDocumento: true, telefono: true, direccion: true },
     }),
     getBranchAccess(access.userId),
@@ -64,11 +67,10 @@ async function loadOrderPageData(view: string) {
   const viewBranchIds = view === "todas" || (!view && branchAccess.consolidated)
     ? branchAccess.branchIds
     : [branchAccess.branchIds.includes(requestedBranch) ? requestedBranch : branchAccess.selectedBranchId ?? -1];
-  const [products, companyRows] = await Promise.all([
+  const [products, companyRows, brands, stock, received] = await Promise.all([
     prisma.producto.findMany({
       where: { estado: "ACTIVO" },
       orderBy: { nombre: "asc" },
-      take: 1_000,
       select: {
         id: true,
         codigo: true,
@@ -76,14 +78,16 @@ async function loadOrderPageData(view: string) {
         nombre: true,
         precioCompra: true,
         precioVenta: true,
-        marca: { select: { nombre: true } },
-        stock: { where: { sucursalId: { in: viewBranchIds } }, select: { cantidadDisponible: true } },
+        idMarca: true,
       },
     }),
     prisma.configuracion.findMany({
       where: { clave: { in: ["razon_social", "nit", "telefono", "direccion"] } },
       select: { clave: true, valor: true },
     }),
+    brandNames(),
+    availableStock({ in: viewBranchIds }),
+    receivedByOrder(prisma, orders.filter((order) => order.estado === "PENDIENTE").map((order) => order.id)),
   ]);
   const branchPrices = await getBranchPrices(branchAccess.selectedBranchId, products.map((product) => product.id));
   const company = new Map(companyRows.map((row) => [row.clave, row.valor ?? ""]));
@@ -107,23 +111,28 @@ async function loadOrderPageData(view: string) {
       nombre: product.nombre,
       precioCompra: Number(product.precioCompra),
       precioVenta: branchPrices.get(product.id) ?? Number(product.precioVenta),
-      marca: product.marca?.nombre ?? null,
-      existencia: product.stock.reduce((sum, stock) => sum + Number(stock.cantidadDisponible), 0),
+      marca: (product.idMarca && brands.get(product.idMarca)) || null,
+      existencia: stock.get(product.id) ?? 0,
     })),
-    orders: orders.map((order) => ({
+    orders: orders.map((order) => {
+      // Lo que todavía no llegó de cada línea (igual a lo pedido si no hubo entregas).
+      const pending = pendingByLine(order.detalles, received.get(order.id));
+      return {
       ...order,
       proveedor: order.proveedor?.trim() ||
         (order.idProveedor ? supplierNames.get(order.idProveedor) ?? "Proveedor no disponible" : "Sin proveedor"),
       total: Number(order.total),
       descuento: Number(order.descuento),
-      detalles: order.detalles.map((detail) => ({
+      detalles: order.detalles.map((detail, index) => ({
         ...detail,
         producto: productNames.get(detail.idProducto) ?? `Producto #${detail.idProducto}`,
         precioUnitario: Number(detail.precioUnitario),
         subtotal: Number(detail.subtotal),
         fechaVencimiento: detail.fechaVencimiento?.toISOString().slice(0, 10) ?? null,
+        pendiente: order.estado === "PENDIENTE" ? pending[index] : 0,
       })),
-    })),
+    };
+    }),
   });
 }
 
@@ -164,7 +173,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const order = await prisma.$transaction(async (transaction) => {
+    const order = await runInventoryTransaction(async (transaction) => {
       const supplierId = body.supplierId ?? 0;
       const [user, supplier, products] = await Promise.all([
         transaction.usuario.findFirst({ where: { id: access.userId, estado: "ACTIVO" }, select: { id: true } }),
@@ -233,12 +242,13 @@ export async function POST(request: Request) {
         select: { id: true, fechaPedido: true },
       });
       const orderNumber = `PED-${String(created.id).padStart(6, "0")}`;
-      await transaction.pedido.update({ where: { id: created.id }, data: { nroPedido: orderNumber } });
+      const saved = await transaction.pedido.update({ where: { id: created.id }, data: { nroPedido: orderNumber }, select: { updatedAt: true } });
       return {
         order: {
           id: created.id,
           idProveedor: supplier?.id ?? null,
           nroPedido: orderNumber,
+          updatedAt: saved.updatedAt,
           proveedor: supplierName,
           fechaPedido: created.fechaPedido,
           estado: "PENDIENTE",
@@ -255,14 +265,12 @@ export async function POST(request: Request) {
           })),
         },
       } as const;
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 15_000, timeout: 60_000 });
+    });
 
     if ("error" in order) return NextResponse.json({ error: order.error }, { status: order.status });
     return NextResponse.json(order, { status: 201 });
   } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034") {
-      return NextResponse.json({ error: "Los datos cambiaron durante el pedido. Recarga e inténtalo nuevamente." }, { status: 409 });
-    }
+    if (isTransactionConflict(error)) return NextResponse.json({ error: conflictMessage }, { status: 409 });
     throw error;
   }
 }

@@ -29,7 +29,7 @@ export async function GET(request: Request) {
             codigo: true, codigoBarras: true, nombre: true, nombreGenerico: true, presentacion: true,
             codigoProductoSin: true, idMarca: true, idSubcategoria: true, idUnidadMedida: true,
             controlInventario: true, favorito: true, soloCompra: true, mostrarEnTienda: true,
-            precioCompra: true, precioVenta: true, margenUtilidad: true,
+            precioCompra: true, precioVenta: true, margenUtilidad: true, updatedAt: true,
             cantMinInventario: true, cantMaxInventario: true, tiempoSinMovimiento: true, alertaCaducidadDias: true,
           },
         }),

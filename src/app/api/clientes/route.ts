@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { requirePermission } from "@/lib/require-permission";
 import { prisma } from "@/lib/prisma";
+import { BusySalesError, runRetryTransaction } from "@/lib/sale-transaction";
 
 const documentPatterns: Record<string, RegExp> = {
   CI: /^[0-9]{7,10}$/,
@@ -151,30 +152,36 @@ export async function POST(request: Request) {
   });
   if (!user) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
 
-  // En CHAVIX el número de documento es único.
-  const duplicate = await prisma.cliente.findFirst({
-    where: { nitCi: { equals: nitCi, mode: "insensitive" } },
-    select: { id: true },
-  });
-  if (duplicate) return NextResponse.json({ error: duplicateDocumentError }, { status: 409 });
-
-  const customer = await prisma.cliente.create({
-    data: {
-      nombre: body.nombre.trim().toUpperCase(),
-      tipoDocumento: body.tipoDocumento,
-      nitCi,
-      complemento,
-      correo,
-      telefono:
-        "telefono" in body && typeof body.telefono === "string"
-          ? body.telefono.trim().slice(0, 40) || null
-          : null,
-      direccion,
-      estado,
-    },
-    select: { id: true, nombre: true, tipoDocumento: true, nitCi: true },
-  });
-  return NextResponse.json({ customer, message: "Cliente registrado correctamente" }, { status: 201 });
+  // En CHAVIX el número de documento es único. Se revisa y se guarda juntos, para que dos
+  // registros a la vez no creen el mismo cliente dos veces.
+  const data = {
+    nombre: body.nombre.trim().toUpperCase(),
+    tipoDocumento: body.tipoDocumento,
+    nitCi,
+    complemento,
+    correo,
+    telefono:
+      "telefono" in body && typeof body.telefono === "string"
+        ? body.telefono.trim().slice(0, 40) || null
+        : null,
+    direccion,
+    estado,
+  };
+  try {
+    const customer = await runRetryTransaction(async (transaction) => {
+      const duplicate = await transaction.cliente.findFirst({
+        where: { nitCi: { equals: nitCi, mode: "insensitive" } },
+        select: { id: true },
+      });
+      if (duplicate) return null;
+      return transaction.cliente.create({ data, select: { id: true, nombre: true, tipoDocumento: true, nitCi: true } });
+    });
+    if (!customer) return NextResponse.json({ error: duplicateDocumentError }, { status: 409 });
+    return NextResponse.json({ customer, message: "Cliente registrado correctamente" }, { status: 201 });
+  } catch (error) {
+    if (error instanceof BusySalesError) return NextResponse.json({ error: error.message }, { status: 409 });
+    throw error;
+  }
 }
 
 export async function PATCH(request: Request) {

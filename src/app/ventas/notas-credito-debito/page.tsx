@@ -56,7 +56,7 @@ export default function CreditDebitNotesPage() {
   const [totals, setTotals] = useState({ importe: 0, descuento: 0, total: 0 });
   const [items, setItems] = useState<Item[]>([]);
   const [returns, setReturns] = useState<ReturnLine[]>([]);
-  const [discount, setDiscount] = useState("0.00");
+  const [discount, setDiscount] = useState("");
   const [savedId, setSavedId] = useState<number | null>(null);
   const [panelOpen, setPanelOpen] = useState(false);
   const layout = useTouchLayout();
@@ -93,7 +93,12 @@ export default function CreditDebitNotesPage() {
   }, [panelTab, filters, reloadKey, phone]);
 
   const amount = returns.reduce((sum, line) => sum + returnSubtotal(line), 0);
-  const returnTotal = Math.max(0, amount - (Number(discount) || 0));
+  // Parte del descuento general de la venta que corresponde a lo que se devuelve.
+  const minimumDiscount = savedId === null && totals.descuento > 0
+    ? Math.round((amount * totals.descuento / (totals.total + totals.descuento)) * 100) / 100
+    : 0;
+  const appliedDiscount = Math.max(minimumDiscount, Number(discount) || 0);
+  const returnTotal = Math.max(0, amount - appliedDiscount);
   const returnQuantity = returns.reduce((sum, line) => sum + Number(line.devolver || 0), 0);
 
   const newNote = useCallback(() => {
@@ -102,7 +107,7 @@ export default function CreditDebitNotesPage() {
     setTotals({ importe: 0, descuento: 0, total: 0 });
     setItems([]);
     setReturns([]);
-    setDiscount("0.00");
+    setDiscount("");
     setSavedId(null);
     setError("");
     setNotice("");
@@ -123,7 +128,7 @@ export default function CreditDebitNotesPage() {
     setTotals({ importe: sale.importe, descuento: sale.descuento, total: sale.total });
     setItems(sale.items);
     setReturns([]);
-    setDiscount("0.00");
+    setDiscount("");
     setSavedId(null);
   }
 
@@ -218,7 +223,7 @@ export default function CreditDebitNotesPage() {
           nombre: header.nombre,
           fechaNota: header.fechaNota,
           glosa: header.glosa,
-          descuento: Number(discount) || 0,
+          descuento: appliedDiscount,
           items: returns.map((line) => ({ productId: line.productId, cantidad: Number(line.devolver) })),
         }),
       });
@@ -406,13 +411,13 @@ export default function CreditDebitNotesPage() {
           <div className="flex flex-wrap items-center justify-end gap-x-5 gap-y-1 text-[11px] text-slate-600">
             <span>Dto.: {returns.reduce((sum, line) => sum + (line.cantidad > 0 ? (line.descuento * Number(line.devolver || 0)) / line.cantidad : 0), 0).toFixed(2)}</span>
             <span>Importe: {amount.toFixed(2)}</span>
-            <span>Dto. Porcentaje: <strong>{(amount > 0 ? ((Number(discount) || 0) / amount) * 100 : 0).toFixed(2)}</strong></span>
+            <span>Dto. Porcentaje: <strong>{(amount > 0 ? (appliedDiscount / amount) * 100 : 0).toFixed(2)}</strong></span>
             <label className="flex items-center gap-1">
               <Scissors size={12} /> Descuento
-              <input type="number" min="0" step="0.01" readOnly={savedId !== null} value={discount} onChange={(event) => setDiscount(event.target.value)} className="h-7 w-24 rounded border border-slate-300 px-2 text-right" />
+              <input type="number" min="0" step="0.01" readOnly={savedId !== null} value={discount === "" ? minimumDiscount.toFixed(2) : discount} onChange={(event) => setDiscount(event.target.value)} onBlur={() => { if (savedId === null && Number(discount) < minimumDiscount) setDiscount(""); }} className="h-7 w-24 rounded border border-slate-300 px-2 text-right" />
             </label>
             <span>Cantidad: <strong>{returnQuantity.toFixed(2)}</strong></span>
-            <span>Saldo: <strong>{(Number(discount) || 0).toFixed(2)}</strong></span>
+            <span>Saldo: <strong>{appliedDiscount.toFixed(2)}</strong></span>
             <span className="text-sm">Total Bs: <strong>{returnTotal.toFixed(2)}</strong></span>
           </div>
 

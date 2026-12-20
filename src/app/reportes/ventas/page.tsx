@@ -7,6 +7,7 @@ import { stackLabels } from "@/app/reportes/stack-labels";
 type Data = {
   total: number;
   count: number;
+  listTruncated?: boolean;
   average: number;
   today: number;
   days: { fecha: string; cantidad: number; total: number }[];
@@ -84,6 +85,7 @@ export default function SalesDashboardPage() {
         <input type="text" aria-label="Buscar factura o cliente" placeholder="Buscar factura/cliente..." value={search} onChange={(event) => setSearch(event.target.value)} className={`${input} w-56`} />
       </div>
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+      {tab === "Listado" && data?.listTruncated && <p role="status" className="text-sm text-amber-700">El listado muestra solo las 500 ventas más recientes. Los totales cuentan todas.</p>}
       <div className="grid gap-2 md:grid-cols-4 ga-kpis">
         {cards.map((card) => (
           <div key={card.label} className="rounded-[10px] bg-white p-4 text-center shadow-sm">

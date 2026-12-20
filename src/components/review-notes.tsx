@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 // Notas celestes de revisión: marcan las pantallas con una duda pendiente
 // (ver auditoria/MODULO*.md). Flotan sobre la pantalla (no mueven el diseño).
 // Para quitarlas todas: poner SHOW_REVIEW_NOTES en false.
-const SHOW_REVIEW_NOTES = true;
+const SHOW_REVIEW_NOTES = false;
 
 type Note = { match: string; title: string; items: string[] };
 
@@ -120,7 +120,7 @@ export function ReviewNotes() {
           onClick={() => setOpen(true)}
           className="rounded-full border border-sky-300 bg-sky-100 px-3 py-1.5 text-xs font-bold text-sky-900 shadow-lg hover:bg-sky-200"
         >
-          ℹ DUDA ({note.items.length})
+          ℹ <span className="orbix-review-word">DUDA </span>({note.items.length})
         </button>
       )}
     </div>

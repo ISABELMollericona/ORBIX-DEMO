@@ -33,6 +33,8 @@ export default function JournalPage() {
   const [term, setTerm] = useState("");
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [accounts, setAccounts] = useState<Account[]>([]);
+  const [total, setTotal] = useState(0);
+  const pageRef = useRef(1);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
   const nextKey = useRef(1);
@@ -42,12 +44,19 @@ export default function JournalPage() {
 
   const newLine = (): Line => ({ key: nextKey.current++, idCuenta: "", cuenta: "", glosa: "", debe: "", haber: "" });
 
-  const load = useCallback(() => {
+  // «more» agrega la siguiente tanda; sin él se vuelve a la primera.
+  const load = useCallback((more = false) => {
+    pageRef.current = more ? pageRef.current + 1 : 1;
     const params = new URLSearchParams(
-      Object.entries({ ...filtersRef.current, buscar: termRef.current.trim() }).filter(([, value]) => value),
+      Object.entries({ ...filtersRef.current, buscar: termRef.current.trim(), pagina: String(pageRef.current) }).filter(([, value]) => value),
     );
-    return api<{ entries: Entry[] }>(`/api/contabilidad/asientos?${params}`)
-      .then((result) => setEntries(result.entries))
+    return api<{ entries: Entry[]; total: number }>(`/api/contabilidad/asientos?${params}`)
+      .then((result) => {
+        setTotal(result.total);
+        setEntries((current) => more && current
+          ? [...current, ...result.entries.filter((entry) => !current.some((shown) => shown.id === entry.id))]
+          : result.entries);
+      })
       .catch((error: unknown) => { setEntries([]); toast(errorText(error), "error"); });
   }, []);
 
@@ -211,6 +220,11 @@ export default function JournalPage() {
                 </span>
               </button>
             ))}
+            {entries && entries.length > 0 && entries.length < total && (
+              <button type="button" onClick={() => void load(true)} className="block w-full px-3 py-3 text-center text-sm font-semibold text-emerald-700">
+                Ver más ({entries.length} de {total})
+              </button>
+            )}
           </div>
         </section>
 

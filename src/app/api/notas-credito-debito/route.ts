@@ -4,6 +4,8 @@ import { createAutomaticJournalEntry, decimalAmount, splitVat } from "@/lib/acco
 import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
+import { paidShareCents, returnToStock } from "@/lib/sale-money";
+import { BusySalesError, runMoneyTransaction } from "@/lib/sale-transaction";
 
 // Réplica de la nota de crédito de CHAVIX en el sistema (nota, devolución de stock y asiento).
 // El envío, la anulación y la reversión ante el SIN no están conectados.
@@ -214,7 +216,7 @@ export async function POST(request: Request) {
   if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
 
   try {
-    const saved = await prisma.$transaction(
+    const saved = await runMoneyTransaction(
       async (transaction) => {
         const sale = await loadSale(transaction, body.idFactura as number, branchAccess.branchIds);
         if (!sale) throw new NoteError("Factura no encontrada.", 404);
@@ -230,8 +232,14 @@ export async function POST(request: Request) {
           return { item, quantity, subtotalCents: Math.round((cents(item.subtotal) * quantity) / item.cantidad) };
         });
         const amountCents = lines.reduce((sum, line) => sum + line.subtotalCents, 0);
-        const discountCents = Math.min(amountCents, cents(discount));
-        const totalCents = amountCents - discountCents;
+        // Nunca se devuelve más de lo pagado: se respeta el descuento general de la venta.
+        const paidCents = paidShareCents(
+          invoice,
+          items.map((item) => ({ idProducto: item.productId, cantidad: item.devuelto })),
+          lines.map((line) => ({ idProducto: line.item.productId, cantidad: line.quantity })),
+        );
+        const totalCents = Math.max(0, Math.min(paidCents, amountCents - cents(discount)));
+        const discountCents = amountCents - totalCents;
 
         const previous = await transaction.notaCreditoDebito.findMany({ select: { nroNota: true } });
         const number = String(previous.reduce((max, note) => Math.max(max, Number(note.nroNota) || 0), 0) + 1);
@@ -269,6 +277,7 @@ export async function POST(request: Request) {
           select: { id: true, nroNota: true },
         });
 
+        const restock: { idProducto: number; idLote: number | null; cantidad: Prisma.Decimal }[] = [];
         for (const line of lines) {
           let pending = line.quantity;
           for (const detail of invoice.detalles) {
@@ -276,41 +285,17 @@ export async function POST(request: Request) {
             if (detail.idProducto !== line.item.productId || !detail.producto.controlInventario) continue;
             const quantity = new Prisma.Decimal(Math.min(pending, Number(detail.cantidad)).toFixed(2));
             pending = Math.round((pending - quantity.toNumber()) * 100) / 100;
-
-            const stock = await transaction.stock.findFirst({
-              where: { idProducto: detail.idProducto, sucursalId: invoice.sucursalId },
-              select: { id: true, cantidadDisponible: true },
-            });
-            if (!stock) continue;
-            await transaction.stock.update({
-              where: { id: stock.id },
-              data: { cantidadDisponible: { increment: quantity }, stockTotal: { increment: quantity } },
-            });
-            if (detail.lote) {
-              const lotStock = await transaction.stockLote.findFirst({ where: { idLote: detail.lote.id }, orderBy: { id: "asc" }, select: { id: true } });
-              if (lotStock) await transaction.stockLote.update({ where: { id: lotStock.id }, data: { cantidad: { increment: quantity } } });
-              else await transaction.stockLote.create({ data: { idLote: detail.lote.id, cantidad: quantity } });
-            }
-            await transaction.movimientoInventario.create({
-              data: {
-                tipo: "INGRESO",
-                subtipo: "DEVOLUCION_VENTA",
-                motivo: gloss || `Nota de crédito #${number}`,
-                tipoDocumento: "NOTA_CREDITO",
-                idProducto: detail.idProducto,
-                idLote: detail.lote?.id ?? null,
-                numeroLote: detail.lote?.numeroLote ?? null,
-                fechaVencimientoLote: detail.lote?.fechaVencimiento ?? null,
-                cantidad: quantity,
-                stockAnterior: stock.cantidadDisponible,
-                stockPosterior: stock.cantidadDisponible.plus(quantity),
-                documentoReferencia: `Nota de crédito #${number}`,
-                idUsuario: access.userId,
-                sucursalId: invoice.sucursalId,
-              },
-            });
+            restock.push({ idProducto: detail.idProducto, idLote: detail.lote?.id ?? null, cantidad: quantity });
           }
         }
+        await returnToStock(transaction, invoice.sucursalId, restock, {
+          tipo: "INGRESO",
+          subtipo: "DEVOLUCION_VENTA",
+          motivo: gloss || `Nota de crédito #${number}`,
+          tipoDocumento: "NOTA_CREDITO",
+          documentoReferencia: `Nota de crédito #${number}`,
+          idUsuario: access.userId,
+        });
 
         if (totalCents > 0) {
           // Como en CHAVIX: Devoluciones y Débito Fiscal IVA contra Caja.
@@ -337,11 +322,11 @@ export async function POST(request: Request) {
         });
         return note;
       },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 10_000, timeout: 30_000 },
     );
     return NextResponse.json({ note: saved, message: `Nota de crédito #${saved.nroNota} guardada correctamente.` }, { status: 201 });
   } catch (error) {
     if (error instanceof NoteError) return NextResponse.json({ error: error.message }, { status: error.status });
+    if (error instanceof BusySalesError) return NextResponse.json({ error: error.message }, { status: 409 });
     console.error("No se pudo guardar la nota de crédito.", error);
     return NextResponse.json({ error: "No se pudo guardar la nota. No se aplicó ningún cambio." }, { status: 500 });
   }

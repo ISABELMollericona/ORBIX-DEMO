@@ -1,8 +1,9 @@
 import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { getBranchAccess } from "@/lib/branch-access";
-import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
+import { returnToStock } from "@/lib/sale-money";
+import { BusySalesError, runMoneyTransaction } from "@/lib/sale-transaction";
 
 // Réplica de la anulación de CHAVIX para notas de venta: solo en el sistema
 // (stock, caja y asiento contable). La anulación ante el SIN no está conectada.
@@ -46,7 +47,7 @@ export async function POST(
   if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
 
   try {
-    await prisma.$transaction(
+    await runMoneyTransaction(
       async (transaction) => {
         const invoice = await transaction.factura.findFirst({
           where: { id: invoiceId, sucursalId: { in: branchAccess.branchIds } },
@@ -97,94 +98,22 @@ export async function POST(
         });
         if (cancelled.count !== 1) throw new CancelError("Esta factura ya fue anulada", 422);
 
-        for (const line of invoice.detalles) {
-          if (!line.producto.controlInventario) continue;
-
-          const stock = await transaction.stock.findFirst({
-            where: { idProducto: line.idProducto, sucursalId: invoice.sucursalId },
-            select: { id: true, cantidadDisponible: true },
-          });
-          if (!stock) continue;
-          await transaction.stock.update({
-            where: { id: stock.id },
-            data: {
-              cantidadDisponible: { increment: line.cantidad },
-              stockTotal: { increment: line.cantidad },
-            },
-          });
-
-          const lot = line.idLote
-            ? await transaction.lote.findUnique({
-                where: { id: line.idLote },
-                select: { id: true, numeroLote: true, fechaVencimiento: true, estado: true },
-              })
-            : null;
-          const discarded = lot?.estado === "DESCARTADO";
-          if (lot && !discarded) {
-            const lotStock = await transaction.stockLote.findFirst({
-              where: { idLote: lot.id },
-              orderBy: { id: "asc" },
-              select: { id: true },
-            });
-            if (lotStock) {
-              await transaction.stockLote.update({
-                where: { id: lotStock.id },
-                data: { cantidad: { increment: line.cantidad } },
-              });
-            } else {
-              await transaction.stockLote.create({ data: { idLote: lot.id, cantidad: line.cantidad } });
-            }
-          }
-
-          const previous = new Prisma.Decimal(stock.cantidadDisponible);
-          await transaction.movimientoInventario.create({
-            data: {
-              tipo: "INGRESO",
-              subtipo: "ANULACION_VENTA",
-              motivo: reasons[reasonCode],
-              tipoDocumento: "NOTA_VENTA",
-              idProducto: line.idProducto,
-              idLote: lot?.id ?? null,
-              numeroLote: lot?.numeroLote ?? null,
-              fechaVencimientoLote: lot?.fechaVencimiento ?? null,
-              cantidad: line.cantidad,
-              stockAnterior: previous,
-              stockPosterior: previous.plus(line.cantidad),
-              documentoReferencia: `Anulación venta #${invoiceId}`,
-              idUsuario: access.userId,
-              sucursalId: invoice.sucursalId,
-            },
-          });
-
-          // El lote se descartó después de la venta: lo que vuelve se da de baja
-          // enseguida, para no dejar existencia que no se puede vender.
-          if (lot && discarded) {
-            await transaction.stock.update({
-              where: { id: stock.id },
-              data: {
-                cantidadDisponible: { decrement: line.cantidad },
-                stockTotal: { decrement: line.cantidad },
-              },
-            });
-            await transaction.movimientoInventario.create({
-              data: {
-                tipo: "SALIDA",
-                subtipo: "DESCARTE",
-                motivo: "descarte",
-                observacion: `Lote descartado: unidades de la venta anulada #${invoiceId}`,
-                idProducto: line.idProducto,
-                idLote: lot.id,
-                numeroLote: lot.numeroLote,
-                fechaVencimientoLote: lot.fechaVencimiento,
-                cantidad: line.cantidad,
-                stockAnterior: previous.plus(line.cantidad),
-                stockPosterior: previous,
-                idUsuario: access.userId,
-                sucursalId: invoice.sucursalId,
-              },
-            });
-          }
-        }
+        // Lo de un lote descartado después de la venta entra y se da de baja enseguida,
+        // para no dejar existencia que no se puede vender.
+        await returnToStock(
+          transaction,
+          invoice.sucursalId,
+          invoice.detalles.filter((line) => line.producto.controlInventario),
+          {
+            tipo: "INGRESO",
+            subtipo: "ANULACION_VENTA",
+            motivo: reasons[reasonCode],
+            tipoDocumento: "NOTA_VENTA",
+            documentoReferencia: `Anulación venta #${invoiceId}`,
+            idUsuario: access.userId,
+          },
+          `Lote descartado: unidades de la venta anulada #${invoiceId}`,
+        );
 
         if (invoice.idCajaSesion) {
           await transaction.cajaSesion.update({
@@ -216,11 +145,13 @@ export async function POST(
           },
         });
       },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 10_000, timeout: 30_000 },
     );
   } catch (error) {
     if (error instanceof CancelError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    if (error instanceof BusySalesError) {
+      return NextResponse.json({ error: error.message }, { status: 409 });
     }
     console.error(`No se pudo anular la venta #${invoiceId}.`, error);
     return NextResponse.json({ error: "No se pudo anular la venta. No se aplicó ningún cambio." }, { status: 500 });

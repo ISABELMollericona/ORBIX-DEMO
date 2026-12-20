@@ -59,6 +59,19 @@ const num = (value: number) => value.toLocaleString("en-US", { minimumFractionDi
 const trunc = (value: string, size: number) => (value.length > size ? `${value.slice(0, size)}...` : value);
 const showDate = (value: string) => (value ? value.split("-").reverse().join("/") : "");
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/La_Paz" }).format(new Date());
+// Fechas (inicial y final) que corresponden a «Hoy», «Esta semana» (desde el lunes) y «Este mes».
+function periodRange(period: string) {
+  const end = today();
+  const [year, month, day] = end.split("-").map(Number);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  if (period === "mes") return { from: `${year}-${pad(month)}-01`, to: end };
+  if (period === "semana") {
+    const monday = new Date(Date.UTC(year, month - 1, day));
+    monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
+    return { from: monday.toISOString().slice(0, 10), to: end };
+  }
+  return { from: end, to: end };
+}
 const sum = (items: Purchase[], key: "total" | "discount" | "payable" | "paid" | "balance") =>
   items.reduce((value, item) => value + item[key], 0);
 
@@ -139,7 +152,14 @@ export default function PurchaseReportsPage() {
 
   function changeFilter(patch: Partial<Filters>, search: boolean) {
     if (!activeReport || !filters) return;
-    const next = { ...filters, [activeReport]: { ...filters[activeReport], ...patch } };
+    // Elegir «Hoy / Esta semana / Este mes» pone sus fechas; cambiar una fecha a mano vuelve a «Personalizado».
+    const dated: Partial<Filters> =
+      patch.period && patch.period !== "personalizado"
+        ? { ...patch, ...periodRange(patch.period) }
+        : patch.from !== undefined || patch.to !== undefined
+          ? { ...patch, period: "personalizado" }
+          : patch;
+    const next = { ...filters, [activeReport]: { ...filters[activeReport], ...dated } };
     setFilters(next);
     if (search) void load(activeReport, next[activeReport], branch);
   }

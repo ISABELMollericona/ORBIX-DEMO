@@ -96,6 +96,7 @@ export async function GET(request: Request) {
       monto: Number(line._sum.subtotal ?? 0),
     })),
     customers: [...customers.values()].sort((a, b) => b.total - a.total).slice(0, 10),
+    listTruncated: list.length === 500,
     list: list.map((invoice) => ({
       id: invoice.id,
       numero: invoice.numeroFactura ?? `F-${String(invoice.id).padStart(6, "0")}`,

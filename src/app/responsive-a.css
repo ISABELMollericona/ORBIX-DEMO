@@ -601,3 +601,40 @@
     overflow-wrap: anywhere;
   }
 }
+
+@media screen and (max-width: 399.98px) and (pointer: coarse) {
+  /* «Anterior» / «Siguiente» se cortaban a 320px. */
+  .ga-root .ga-footer button {
+    padding-right: 6px;
+    padding-left: 6px;
+  }
+}
+
+/* ───────── Notas crédito/débito: menú «⋯» y barra de botones ───────── */
+@media screen and (max-width: 767.98px) and (pointer: coarse) {
+  /* El menú de opciones salía por la izquierda a 320px: se ancla a la ficha entera. */
+  .ga-root .note-print {
+    position: relative;
+  }
+
+  .ga-root .note-no-print .relative {
+    position: static;
+  }
+
+  .ga-root .note-no-print [role="menu"] {
+    right: 8px;
+    left: 8px;
+    width: auto;
+  }
+
+  /* Guardar, imprimir, anular y revertir se cortaban: ahora bajan de línea. */
+  .ga-root.ga-notes-root .ga-fill {
+    flex-wrap: wrap;
+  }
+
+  .ga-root.ga-notes-root .ga-fill > button {
+    flex: 1 1 auto;
+    padding-right: 10px;
+    padding-left: 10px;
+  }
+}

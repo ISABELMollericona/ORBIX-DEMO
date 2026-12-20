@@ -6,6 +6,9 @@ import { Prisma } from "@prisma/client";
 import { createAutomaticJournalEntry, splitVat } from "@/lib/accounting";
 import { resolvePurchaseSupplier } from "@/lib/purchase-supplier";
 import { findLotsByNumber, getBoliviaDateStartUtc } from "@/lib/inventory-lots";
+import { isComplete, receivedByOrder } from "@/app/api/pedidos/received";
+import { conflictMessage, isTransactionConflict, runInventoryTransaction } from "@/lib/inventory-transaction";
+import { duplicatePurchaseMessage, findDuplicatePurchase } from "@/lib/purchase-duplicate";
 import crypto from "node:crypto";
 import {
   confirmationCodeHash,
@@ -206,7 +209,7 @@ export async function PUT(
   }
 
   try {
-    const result = await prisma.$transaction(async (transaction) => {
+    const result = await runInventoryTransaction(async (transaction) => {
       const purchase = await transaction.compra.findFirst({
         where: { id, sucursalId: { in: branchAccess.branchIds } },
         include: { detalles: { include: { lote: true } } },
@@ -222,6 +225,20 @@ export async function PUT(
       if (await transaction.cuentasPorPagar.count({ where: { idCompra: id, montoPagado: { gt: 0 } } })) {
         throw new PurchaseMutationError("La compra ya tiene pagos registrados y no se puede editar.", 409);
       }
+
+      // Pedido que se recibió con esta compra y si estaba completo antes de editarla.
+      const linked = await transaction.movimientoInventario.findFirst({
+        where: { documentoReferencia: `Compra #${id}`, subtipo: "COMPRA", observacion: { startsWith: "Pedido #" } },
+        select: { observacion: true },
+      });
+      const orderId = Number(linked?.observacion?.slice("Pedido #".length)) || 0;
+      const order = orderId
+        ? await transaction.pedido.findUnique({
+            where: { id: orderId },
+            select: { estado: true, detalles: { select: { idProducto: true, cantidad: true } } },
+          })
+        : null;
+      const wasComplete = !!order && isComplete(order.detalles, (await receivedByOrder(transaction, [orderId])).get(orderId));
 
       for (const detail of purchase.detalles) {
         const quantity = new Prisma.Decimal(detail.cantidad);
@@ -359,6 +376,20 @@ export async function PUT(
       const total = new Prisma.Decimal((payableCents / 100).toFixed(2));
       const subtotal = new Prisma.Decimal((subtotalCents / 100).toFixed(2));
       const supplier = await resolvePurchaseSupplier(transaction, body);
+      const invoiceNumber = "invoiceNumber" in body && typeof body.invoiceNumber === "string" ? body.invoiceNumber.trim().slice(0, 100) : purchase.nroFactura ?? "";
+      const authorizationCode = "authorizationCode" in body && typeof body.authorizationCode === "string" ? body.authorizationCode.trim().slice(0, 100) || null : purchase.codigoAutorizacion;
+      // Solo si cambia la factura o el proveedor: las repetidas de antes se pueden seguir corrigiendo.
+      if (invoiceNumber !== (purchase.nroFactura ?? "") || supplier.id !== purchase.idProveedor) {
+        const duplicate = await findDuplicatePurchase(transaction, {
+          invoiceNumber,
+          authorizationCode,
+          supplierId: supplier.id,
+          supplierName: supplier.name,
+          supplierNit: supplier.nit,
+          exceptId: id,
+        });
+        if (duplicate) throw new PurchaseMutationError(duplicatePurchaseMessage(invoiceNumber, duplicate.id), 409);
+      }
       await transaction.compra.update({
         where: { id },
         data: {
@@ -402,11 +433,21 @@ export async function PUT(
           { accountKey: "ventas_efectivo", credit: total, gloss: "Pago al contado" },
         ],
       });
+      if (order && order.estado !== "ANULADO") {
+        const complete = isComplete(order.detalles, (await receivedByOrder(transaction, [orderId])).get(orderId));
+        // Si la compra se redujo, el pedido vuelve a quedar pendiente; si ahora alcanza, se cierra.
+        if (complete && order.estado === "PENDIENTE") {
+          await transaction.pedido.update({ where: { id: orderId }, data: { estado: "CONVERTIDO" } });
+        } else if (!complete && wasComplete && order.estado === "CONVERTIDO") {
+          await transaction.pedido.update({ where: { id: orderId }, data: { estado: "PENDIENTE" } });
+        }
+      }
       return { id, total: Number(total), currency, exchangeRate, supplierCreated: supplier.created };
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 15_000, timeout: 60_000 });
+    });
     return NextResponse.json({ purchase: result, supplierCreated: result.supplierCreated });
   } catch (error) {
     if (error instanceof PurchaseMutationError) return NextResponse.json({ error: error.message }, { status: error.status });
+    if (isTransactionConflict(error)) return NextResponse.json({ error: conflictMessage }, { status: 409 });
     throw error;
   }
 }
@@ -575,7 +616,7 @@ export async function DELETE(
       return NextResponse.json({ error: "Código incorrecto." }, { status: 401 });
     }
 
-    await prisma.$transaction(async (transaction) => {
+    await runInventoryTransaction(async (transaction) => {
       const purchase = await transaction.compra.findFirst({
         where: { id, sucursalId: { in: branchAccess.branchIds } },
         include: { detalles: true },
@@ -624,6 +665,15 @@ export async function DELETE(
         });
       }
       await transaction.compra.update({ where: { id }, data: { estado: "ANULADA" } });
+      // Si la compra recibió un pedido, el pedido vuelve a quedar pendiente.
+      const received = await transaction.movimientoInventario.findFirst({
+        where: { documentoReferencia: `Compra #${id}`, subtipo: "COMPRA", observacion: { startsWith: "Pedido #" } },
+        select: { observacion: true },
+      });
+      const orderId = Number(received?.observacion?.slice("Pedido #".length));
+      if (Number.isSafeInteger(orderId) && orderId > 0) {
+        await transaction.pedido.updateMany({ where: { id: orderId, estado: "CONVERTIDO" }, data: { estado: "PENDIENTE" } });
+      }
       await transaction.cuentasPorPagar.updateMany({
         where: { idCompra: id },
         data: { estado: "ANULADA", saldo: new Prisma.Decimal(0) },
@@ -632,7 +682,7 @@ export async function DELETE(
         where: { referencia: { in: [`COMP-${id}`, `COMPRA#${id}`] }, estado: { not: "ANULADO" } },
         data: { estado: "ANULADO" },
       });
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 15_000, timeout: 60_000 });
+    });
     await prisma.$executeRaw`
       UPDATE "codigos_confirmacion"
       SET "consumed_at" = CURRENT_TIMESTAMP
@@ -641,6 +691,7 @@ export async function DELETE(
     return NextResponse.json({ success: true, purchaseId: id });
   } catch (error) {
     if (error instanceof PurchaseMutationError) return NextResponse.json({ error: error.message }, { status: error.status });
+    if (isTransactionConflict(error)) return NextResponse.json({ error: conflictMessage }, { status: 409 });
     throw error;
   }
 }

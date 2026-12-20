@@ -13,7 +13,8 @@ export async function GET() {
     prisma.auditoriaSystem.count(),
     prisma.auditoriaSystem.count({ where: { createdAt: { gte: hoy } } }),
     prisma.auditoriaSystem.count({ where: { createdAt: { gte: mes } } }),
-    prisma.auditoriaSystem.findMany({ distinct: ["idUsuario"], where: { idUsuario: { not: null } }, select: { idUsuario: true } }),
+    // Se cuenta en la base: `distinct` de Prisma traería todas las filas al servidor.
+    prisma.$queryRaw<{ total: number }[]>`SELECT COUNT(DISTINCT id_usuario)::int AS total FROM auditoria_system`,
   ]);
-  return NextResponse.json({ total_registros: total, registros_hoy: registrosHoy, registros_mes: registrosMes, usuarios_activos: usuarios.length });
+  return NextResponse.json({ total_registros: total, registros_hoy: registrosHoy, registros_mes: registrosMes, usuarios_activos: usuarios[0]?.total ?? 0 });
 }

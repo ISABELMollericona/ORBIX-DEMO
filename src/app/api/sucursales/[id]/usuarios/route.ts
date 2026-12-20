@@ -1,4 +1,7 @@
 import { NextResponse } from "next/server";
+import { runLocked } from "@/lib/admin-lock";
+import { branchAccessModeKey } from "@/lib/branch-access";
+import { cashierNames, openCashRegisters } from "@/lib/open-cash";
 import { requireAdmin } from "@/lib/require-admin";
 import { prisma } from "@/lib/prisma";
 
@@ -87,13 +90,37 @@ export async function PUT(request: Request, { params }: RouteContext) {
     return NextResponse.json({ error: "Uno o más usuarios no están activos." }, { status: 400 });
   }
 
-  await prisma.$transaction(async (transaction) => {
+  // Misma clave que al crear o editar sucursales.
+  const blocked = await runLocked("orbix:sucursales", async (transaction) => {
+    const setting = await transaction.configuracion.findUnique({ where: { clave: branchAccessModeKey }, select: { valor: true } });
+    // En modo libre la asignación no limita dónde se vende.
+    if (setting?.valor !== "libre") {
+      const removed = await transaction.sucursalUsuario.findMany({
+        where: { sucursalId, usuarioId: { notIn: userIds } },
+        select: { usuarioId: true },
+      });
+      const registers = removed.length
+        ? await openCashRegisters(transaction, {
+            sucursalId,
+            idUsuario: { in: removed.map(({ usuarioId }) => usuarioId) },
+            usuario: { rol: { esAdmin: false } },
+          })
+        : [];
+      if (registers.length) return cashierNames(registers);
+    }
     await transaction.sucursalUsuario.deleteMany({ where: { sucursalId } });
     if (userIds.length > 0) {
       await transaction.sucursalUsuario.createMany({
         data: userIds.map((usuarioId) => ({ sucursalId, usuarioId })),
       });
     }
+    return null;
   });
+  if (blocked) {
+    return NextResponse.json(
+      { error: `No se guardó: ${blocked} tiene la caja abierta en esta sucursal. Debe cerrarla antes de quitarle la sucursal.` },
+      { status: 409 },
+    );
+  }
   return NextResponse.json({ ok: true, assignedCount: userIds.length });
 }

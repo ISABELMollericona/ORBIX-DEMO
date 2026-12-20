@@ -57,26 +57,35 @@ export async function POST(request: Request) {
     return fail("El concepto seleccionado no existe");
   }
 
-  const pago = await prisma.pagoCompra.create({
-    data: {
-      fecha: new Date(`${fecha}T00:00:00.000Z`),
-      nroDocumento: text(body.nroDocumento, 100) || null,
-      pagarA,
-      idConcepto,
-      glosa: text(body.glosa, 2000) || null,
-      responsable: text(body.responsable) || null,
-      efectivoReferencia: text(body.efectivoReferencia) || null,
-      efectivoBs,
-      efectivoSus,
-      tarjetaReferencia: text(body.tarjetaReferencia) || null,
-      tarjetaBs,
-      tarjetaSus,
-      totalBs,
-      totalSus: Math.round((efectivoSus + tarjetaSus) * 100) / 100,
-      idUsuario: context.userId,
-      sucursalId: context.branchId,
-    },
-  });
+  const data = {
+    fecha: new Date(`${fecha}T00:00:00.000Z`),
+    nroDocumento: text(body.nroDocumento, 100) || null,
+    pagarA,
+    idConcepto,
+    glosa: text(body.glosa, 2000) || null,
+    responsable: text(body.responsable) || null,
+    efectivoReferencia: text(body.efectivoReferencia) || null,
+    efectivoBs,
+    efectivoSus,
+    tarjetaReferencia: text(body.tarjetaReferencia) || null,
+    tarjetaBs,
+    tarjetaSus,
+    totalBs,
+    totalSus: Math.round((efectivoSus + tarjetaSus) * 100) / 100,
+    idUsuario: context.userId,
+    sucursalId: context.branchId,
+  };
+  // Un mismo envío repetido (doble clic o reintento) no se guarda dos veces.
+  const pago = await prisma.$transaction(async (transaction) => {
+    const key = JSON.stringify(data);
+    await transaction.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
+    const repeated = await transaction.pagoCompra.findFirst({
+      where: { ...data, estado: "REGISTRADO", createdAt: { gte: new Date(Date.now() - 60_000) } },
+      select: { id: true },
+    });
+    return repeated ? null : transaction.pagoCompra.create({ data });
+  }, { maxWait: 10_000, timeout: 30_000 });
+  if (!pago) return fail("Este pago ya se registró hace un momento. Revisa la lista antes de repetirlo.", 409);
   await recordAudit(request, context.userId, "pagos_compras", "REGISTRAR_PAGO_COMPRA", pago.id, null, {
     total_bs: totalBs, pagar_a: pagarA,
   });

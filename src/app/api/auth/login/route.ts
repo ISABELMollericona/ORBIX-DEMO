@@ -7,6 +7,36 @@ import { createSession, rememberedSessionSeconds, sessionCookieName, sessionSeco
 // Igual que CHAVIX: 5 intentos fallidos por minuto para cada usuario + IP.
 const maxAttempts = 5;
 const attemptWindowMs = 60_000;
+const checking = "EN_CURSO";
+const maxWaitMs = 20_000;
+
+// Solo los fallos ya confirmados bloquean. Si hay muchos intentos «en curso» (varios equipos
+// con la misma cuenta) se espera el turno, de modo que nunca se prueban más claves que el límite.
+// Devuelve null si puede continuar, o los segundos que faltan.
+async function waitForTurn(identifier: string, ip: string | null, attempt: { id: number; createdAt: Date }) {
+  const since = new Date(attempt.createdAt.getTime() - attemptWindowMs);
+  const deadline = Date.now() + maxWaitMs;
+  for (;;) {
+    const lastSuccess = await prisma.intentoLogin.findFirst({
+      where: { identifier, ip, exitoso: true, createdAt: { gt: since } },
+      orderBy: { createdAt: "desc" },
+      select: { createdAt: true },
+    });
+    const others = await prisma.intentoLogin.findMany({
+      where: { identifier, ip, exitoso: false, createdAt: { gt: lastSuccess?.createdAt ?? since }, id: { not: attempt.id } },
+      orderBy: { createdAt: "asc" },
+      select: { id: true, motivo: true, createdAt: true },
+    });
+    const failed = others.filter(({ motivo }) => motivo !== checking);
+    if (failed.length >= maxAttempts) {
+      return Math.max(1, Math.ceil((failed[0].createdAt.getTime() + attemptWindowMs - Date.now()) / 1000));
+    }
+    const ahead = others.filter(({ id, motivo }) => motivo === checking && id < attempt.id);
+    if (failed.length + ahead.length < maxAttempts) return null;
+    if (Date.now() > deadline) return 5;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+}
 
 export async function POST(request: Request) {
   let body: unknown;
@@ -57,34 +87,26 @@ export async function POST(request: Request) {
   });
 
   // El intento se anota antes de comprobar la contraseña, para que las peticiones
-  // simultáneas también cuenten para el límite.
+  // simultáneas también cuenten para el límite. Mientras se comprueba queda como «en curso».
   const attempt = await prisma.intentoLogin.create({
-    data: { usuarioId: user?.id, identifier, ip, exitoso: false, motivo: user ? "CREDENCIALES_INVALIDAS" : "USUARIO_NO_EXISTENTE" },
+    data: { usuarioId: user?.id, identifier, ip, exitoso: false, motivo: checking },
   });
-  const since = new Date(attempt.createdAt.getTime() - attemptWindowMs);
-  const lastSuccess = await prisma.intentoLogin.findFirst({
-    where: { identifier, ip, exitoso: true, createdAt: { gt: since } },
-    orderBy: { createdAt: "desc" },
-    select: { createdAt: true },
-  });
-  const recent = await prisma.intentoLogin.findMany({
-    where: { identifier, ip, exitoso: false, createdAt: { gt: lastSuccess?.createdAt ?? since } },
-    orderBy: { createdAt: "asc" },
-    select: { createdAt: true },
-    take: maxAttempts + 1,
-  });
-  if (recent.length > maxAttempts) {
+  const blockedSeconds = await waitForTurn(identifier, ip, attempt);
+  if (blockedSeconds !== null) {
     // Los intentos rechazados no alargan la espera.
     await prisma.intentoLogin.delete({ where: { id: attempt.id } });
-    const seconds = Math.max(1, Math.ceil((recent[0].createdAt.getTime() + attemptWindowMs - Date.now()) / 1000));
     return NextResponse.json(
-      { error: `Demasiados intentos fallidos. Intente de nuevo en ${seconds} segundos.` },
-      { status: 429, headers: { "Retry-After": String(seconds) } },
+      { error: `Demasiados intentos fallidos. Intente de nuevo en ${blockedSeconds} segundos.` },
+      { status: 429, headers: { "Retry-After": String(blockedSeconds) } },
     );
   }
 
   const validPassword = user ? await compare(body.password, user.password) : false;
   if (!user || !validPassword) {
+    await prisma.intentoLogin.update({
+      where: { id: attempt.id },
+      data: { motivo: user ? "CREDENCIALES_INVALIDAS" : "USUARIO_NO_EXISTENTE" },
+    });
     return NextResponse.json(
       { error: "Usuario o contraseña incorrectos." },
       { status: 401 },

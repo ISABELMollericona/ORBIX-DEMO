@@ -32,53 +32,37 @@ export async function GET() {
     return NextResponse.json({ branches, payables: [], payments: [], receivables: [], collections: [] });
   }
 
-  const [purchases, invoices] = await Promise.all([
-    prisma.compra.findMany({
-      where: { sucursalId: { in: branchIds } },
-      orderBy: { createdAt: "desc" },
-      take: 500,
-      select: { id: true, nroFactura: true, razonSocial: true, sucursalId: true },
+  // Primero las cuentas con saldo (todas) y después sus documentos, para no perder deudas antiguas.
+  const open = { estado: { in: ["PENDIENTE", "PARCIAL"] }, saldo: { gt: 0 } };
+  const [openPayables, openReceivables, payments, collections] = await Promise.all([
+    prisma.cuentasPorPagar.findMany({
+      where: open,
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      select: {
+        id: true,
+        idProveedor: true,
+        idCompra: true,
+        monto: true,
+        montoPagado: true,
+        saldo: true,
+        fechaVencimiento: true,
+        estado: true,
+      },
     }),
-    prisma.factura.findMany({
-      where: { sucursalId: { in: branchIds }, estado: { not: "ANULADA" } },
-      orderBy: { fecha: "desc" },
-      take: 2_000,
+    prisma.cuentasPorCobrar.findMany({
+      where: open,
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       select: {
         id: true,
         idCliente: true,
-        sucursalId: true,
-        numeroFactura: true,
-        nombreCliente: true,
-        fecha: true,
+        idFactura: true,
+        monto: true,
+        montoPagado: true,
+        saldo: true,
+        fechaVencimiento: true,
+        estado: true,
       },
     }),
-  ]);
-  const purchaseById = new Map(purchases.map((purchase) => [purchase.id, purchase]));
-  const invoiceById = new Map(invoices.map((invoice) => [invoice.id, invoice]));
-  const purchaseIds = purchases.map(({ id }) => id);
-  const invoiceIds = invoices.map(({ id }) => id);
-  const [accounts, payments, receivableAccounts, collections] = await Promise.all([
-    purchaseIds.length
-      ? prisma.cuentasPorPagar.findMany({
-          where: {
-            idCompra: { in: purchaseIds },
-            estado: { in: ["PENDIENTE", "PARCIAL"] },
-            saldo: { gt: 0 },
-          },
-          orderBy: { createdAt: "asc" },
-          take: 500,
-          select: {
-            id: true,
-            idProveedor: true,
-            idCompra: true,
-            monto: true,
-            montoPagado: true,
-            saldo: true,
-            fechaVencimiento: true,
-            estado: true,
-          },
-        })
-      : Promise.resolve([]),
     prisma.cobroIngreso.findMany({
       where: {
         sucursalId: { in: branchIds },
@@ -97,27 +81,6 @@ export async function GET() {
         sucursalId: true,
       },
     }),
-    invoiceIds.length
-      ? prisma.cuentasPorCobrar.findMany({
-          where: {
-            idFactura: { in: invoiceIds },
-            estado: { in: ["PENDIENTE", "PARCIAL"] },
-            saldo: { gt: 0 },
-          },
-          orderBy: { createdAt: "asc" },
-          take: 500,
-          select: {
-            id: true,
-            idCliente: true,
-            idFactura: true,
-            monto: true,
-            montoPagado: true,
-            saldo: true,
-            fechaVencimiento: true,
-            estado: true,
-          },
-        })
-      : Promise.resolve([]),
     prisma.cobroIngreso.findMany({
       where: {
         sucursalId: { in: branchIds },
@@ -137,6 +100,34 @@ export async function GET() {
       },
     }),
   ]);
+  const [purchases, invoices] = await Promise.all([
+    prisma.compra.findMany({
+      where: {
+        id: { in: openPayables.flatMap((account) => account.idCompra === null ? [] : [account.idCompra]) },
+        sucursalId: { in: branchIds },
+      },
+      select: { id: true, nroFactura: true, razonSocial: true, sucursalId: true },
+    }),
+    prisma.factura.findMany({
+      where: {
+        id: { in: openReceivables.flatMap((account) => account.idFactura === null ? [] : [account.idFactura]) },
+        sucursalId: { in: branchIds },
+        estado: { not: "ANULADA" },
+      },
+      select: {
+        id: true,
+        idCliente: true,
+        sucursalId: true,
+        numeroFactura: true,
+        nombreCliente: true,
+        fecha: true,
+      },
+    }),
+  ]);
+  const purchaseById = new Map(purchases.map((purchase) => [purchase.id, purchase]));
+  const invoiceById = new Map(invoices.map((invoice) => [invoice.id, invoice]));
+  const accounts = openPayables.filter((account) => account.idCompra !== null && purchaseById.has(account.idCompra));
+  const receivableAccounts = openReceivables.filter((account) => account.idFactura !== null && invoiceById.has(account.idFactura));
   const supplierIds = Array.from(
     new Set(accounts.flatMap((account) => account.idProveedor === null ? [] : [account.idProveedor])),
   );
@@ -228,6 +219,8 @@ export async function POST(request: Request) {
   try {
     const payment = await prisma.$transaction(
       async (transaction) => {
+        // Los pagos de la misma cuenta hacen fila; los de cuentas distintas no se estorban.
+        await transaction.$queryRaw`SELECT id FROM cuentas_por_pagar WHERE id = ${body.accountId as number} FOR UPDATE`;
         const account = await transaction.cuentasPorPagar.findFirst({
           where: {
             id: body.accountId as number,
@@ -262,7 +255,9 @@ export async function POST(request: Request) {
             where: { idUsuario: access.userId, sucursalId: purchase.sucursalId, estado: "ABIERTA" },
             select: { id: true },
           });
-          if (!cashier) throw new PaymentError("Abre una caja en esta sucursal antes de pagar en efectivo.", 409);
+          // Se marca la caja para que un cierre simultáneo no la cierre sin contar este pago.
+          const held = cashier && await transaction.$executeRaw`UPDATE caja_sesiones SET estado = estado WHERE id = ${cashier.id} AND estado = 'ABIERTA'`;
+          if (!held) throw new PaymentError("Abre una caja en esta sucursal antes de pagar en efectivo.", 409);
         }
 
         const nextPaid = new Prisma.Decimal(account.montoPagado).plus(amount);
@@ -314,12 +309,16 @@ export async function POST(request: Request) {
           status: nextBalance.isZero() ? "PAGADA" : "PARCIAL",
         };
       },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, maxWait: 15_000, timeout: 30_000 },
     );
     return NextResponse.json({ payment }, { status: 201 });
   } catch (error) {
     if (error instanceof PaymentError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    // Choque o espera agotada: la transacción se deshizo, no quedó nada guardado.
+    if (error instanceof Prisma.PrismaClientKnownRequestError && ["P2028", "P2034"].includes(error.code)) {
+      return NextResponse.json({ error: "Hay muchos pagos a la vez. El pago no se guardó: inténtalo otra vez." }, { status: 409 });
     }
     throw error;
   }

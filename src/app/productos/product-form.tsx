@@ -32,6 +32,7 @@ type FormData = {
     mostrarEnTienda: boolean;
     precioCompra: number;
     precioVenta: number;
+    updatedAt: string;
     margenUtilidad: number | null;
     cantMinInventario: number | null;
     cantMaxInventario: number | null;
@@ -171,7 +172,7 @@ export function ProductForm({ productId, onClose, onSaved }: { productId?: numbe
         method: productId ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          ...(productId ? { productId } : {}),
+          ...(productId ? { productId, updatedAt: data.product?.updatedAt } : {}),
           codigo: values.codigo,
           codigoBarras: values.codigoBarras,
           nombre: values.nombre,
@@ -475,7 +476,7 @@ function QuickAdd({
 
   return (
     <div className="orbix-modal-overlay fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-3" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <form onSubmit={submit} onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); onClose(); } }} className="orbix-modal orbix-modal-scroll w-full max-w-md rounded-xl bg-white p-5 shadow-2xl">
+      <form onSubmit={submit} onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); onClose(); } }} className="orbix-modal gb-quick orbix-modal-scroll w-full max-w-md rounded-xl bg-white p-5 shadow-2xl">
         <h3 className="mb-3 text-base font-bold text-slate-900">{quickTexts[entity][0]}</h3>
         <label className="block">
           <span className="mb-1 block text-sm font-semibold text-slate-700">{quickTexts[entity][1]}</span>

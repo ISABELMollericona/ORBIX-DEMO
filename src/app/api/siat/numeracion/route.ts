@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { runLocked } from "@/lib/admin-lock";
 import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
@@ -130,7 +131,8 @@ export async function POST(request: Request) {
   const branchIds = branchAccess.branchIds;
 
   try {
-    const result = await prisma.$transaction(async (transaction) => {
+    // Misma clave que el contador: dos cambios a la vez no pueden tomar el mismo número.
+    const result = await runLocked("orbix:numeracion-facturas", async (transaction) => {
       const rows = await transaction.factura.findMany({
         where: { id: { in: invoiceIds }, sucursalId: { in: branchIds } },
         orderBy: { id: "asc" },

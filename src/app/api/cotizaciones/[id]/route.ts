@@ -72,13 +72,11 @@ export async function POST(
   }
   const branchAccess = await getBranchAccess(access.userId);
   if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
-  const quote = await prisma.cotizacion.findFirst({
+  // Se cambia solo si sigue vigente, en un mismo paso: así no la convierten dos personas.
+  const converted = await prisma.cotizacion.updateMany({
     where: { id, sucursalId: { in: branchAccess.branchIds }, estado: "VIGENTE" },
-  });
-  if (!quote) return NextResponse.json({ error: "La cotización ya no está disponible." }, { status: 409 });
-  await prisma.cotizacion.update({
-    where: { id },
     data: { estado: "CONVERTIDA" },
   });
+  if (!converted.count) return NextResponse.json({ error: "La cotización ya no está disponible." }, { status: 409 });
   return NextResponse.json({ success: true, quoteId: id });
 }

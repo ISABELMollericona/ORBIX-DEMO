@@ -3,45 +3,8 @@ import { NextResponse } from "next/server";
 import { getBranchAccess } from "@/lib/branch-access";
 import { requirePermission } from "@/lib/require-permission";
 import { prisma } from "@/lib/prisma";
-
-const cents = (value: unknown) => Math.round(Number(value ?? 0) * 100);
-const isCancelled = (invoice: { estado: string }) => invoice.estado.startsWith("ANULADA");
-
-type SaleAmounts = { montoTotal: unknown; metodoPago: string; montoTransferencia: unknown };
-
-// Parte de una venta cobrada por banco/QR; el resto es efectivo (las ventas a crédito no ingresan dinero).
-function splitSale(invoice: SaleAmounts) {
-  const total = cents(invoice.montoTotal);
-  if (invoice.metodoPago === "CREDITO") return { total, cash: 0, bank: 0 };
-  const bank =
-    invoice.metodoPago === "EFECTIVO"
-      ? 0
-      : invoice.metodoPago === "MIXTO"
-        ? Math.min(total, cents(invoice.montoTransferencia))
-        : total;
-  return { total, cash: total - bank, bank };
-}
-
-function totalsOf(invoices: (SaleAmounts & { estado: string })[]) {
-  return invoices
-    .filter((invoice) => !isCancelled(invoice))
-    .map(splitSale)
-    .reduce<{ count: number; total: number; cash: number; bank: number }>(
-      (sum, sale) => ({
-        count: sum.count + 1,
-        total: sum.total + sale.total,
-        cash: sum.cash + sale.cash,
-        bank: sum.bank + sale.bank,
-      }),
-      { count: 0, total: 0, cash: 0, bank: 0 },
-    );
-}
-
-function openingOf(session: { montoApertura: unknown; bancoQrApertura: unknown }) {
-  const total = cents(session.montoApertura);
-  const bank = cents(session.bancoQrApertura);
-  return { total, cash: total - bank, bank };
-}
+import { cents, isCancelled, openingOf, totalsOf } from "@/lib/sale-money";
+import { BusySalesError, runMoneyTransaction, runRetryTransaction } from "@/lib/sale-transaction";
 
 const saleSelect = {
   id: true,
@@ -59,6 +22,11 @@ const isAmount = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1_000_000 && Math.round(value * 100) / 100 === value;
 
 const dayPattern = /^\d{4}-\d{2}-\d{2}$/;
+
+function busy(error: unknown) {
+  if (error instanceof BusySalesError) return { error: error.message, status: 409 } as const;
+  throw error;
+}
 
 export async function GET(request: Request) {
   const access = await requirePermission("caja", "VER");
@@ -260,7 +228,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Debe ingresar al menos un monto." }, { status: 400 });
   }
 
-  const session = await prisma.$transaction(
+  const session = await runRetryTransaction(
     async (transaction) => {
       const [user, branch, openSession] = await Promise.all([
         transaction.usuario.findFirst({
@@ -306,8 +274,7 @@ export async function POST(request: Request) {
         session: { ...created, montoApertura: Number(created.montoApertura) },
       } as const;
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 10_000, timeout: 30_000 },
-  );
+  ).catch(busy);
 
   if ("error" in session) {
     return NextResponse.json({ error: session.error }, { status: session.status });
@@ -335,7 +302,7 @@ export async function PATCH(request: Request) {
   }
   const observation = "observation" in body && typeof body.observation === "string" ? body.observation.trim().slice(0, 500) : "";
 
-  const result = await prisma.$transaction(
+  const result = await runMoneyTransaction(
     async (transaction) => {
       const [user, cashier] = await Promise.all([
         transaction.usuario.findFirst({
@@ -404,8 +371,7 @@ export async function PATCH(request: Request) {
         difference: Number(difference),
       } as const;
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 10_000, timeout: 30_000 },
-  );
+  ).catch(busy);
 
   if ("error" in result) {
     return NextResponse.json({ error: result.error }, { status: result.status });

@@ -3,6 +3,8 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
 import { isPedidoItemArray, isValidDateOnly, isValidOrderDiscount } from "@/lib/purchase-orders";
+import { isComplete, receivedByOrder } from "../received";
+import { conflictMessage, isTransactionConflict, runInventoryTransaction } from "@/lib/inventory-transaction";
 
 class OrderMutationError extends Error {
   constructor(message: string, readonly status: number) {
@@ -76,11 +78,19 @@ export async function PUT(
       (typeof body.observation !== "string" || body.observation.length > 500)) {
     return NextResponse.json({ error: "La observación no es válida." }, { status: 400 });
   }
+  // Versión que la persona tenía abierta: evita pisar lo que guardó otra.
+  const version = "updatedAt" in body && typeof body.updatedAt === "string" ? new Date(body.updatedAt).getTime() : null;
   try {
-    const result = await prisma.$transaction(async (transaction) => {
+    const result = await runInventoryTransaction(async (transaction) => {
       const order = await transaction.pedido.findUnique({ where: { id } });
       if (!order) throw new OrderMutationError("Pedido no encontrado.", 404);
       if (order.estado !== "PENDIENTE") throw new OrderMutationError("Solo se pueden editar pedidos pendientes.", 409);
+      if (version !== null && order.updatedAt.getTime() !== version) {
+        throw new OrderMutationError("Otra persona modificó este pedido. Recarga la página para ver cómo quedó.", 409);
+      }
+      // Primero se toma el pedido, así dos ediciones no reemplazan sus líneas a la vez.
+      const locked = await transaction.pedido.updateMany({ where: { id, estado: "PENDIENTE" }, data: { estado: "PENDIENTE" } });
+      if (locked.count !== 1) throw new OrderMutationError("Solo se pueden editar pedidos pendientes.", 409);
 
       let subtotalCents = 0;
       const details = [];
@@ -132,8 +142,9 @@ export async function PUT(
       const payableCents = subtotalCents - discountCents;
       await transaction.detallePedido.deleteMany({ where: { idPedido: id } });
       await transaction.detallePedido.createMany({ data: details.map((detail) => ({ ...detail, idPedido: id })) });
-      await transaction.pedido.update({
+      const saved = await transaction.pedido.update({
         where: { id },
+        select: { updatedAt: true },
         data: {
           ...(requestedSupplierId !== null ? { idProveedor: supplier?.id ?? null } : {}),
           proveedor: supplierName || order.proveedor,
@@ -142,11 +153,17 @@ export async function PUT(
           total: new Prisma.Decimal((payableCents / 100).toFixed(2)),
         },
       });
-      return { id, total: payableCents / 100 };
-    }, { maxWait: 15_000, timeout: 60_000 });
+      // Si lo ya recibido cubre el pedido como quedó, deja de estar pendiente.
+      const received = (await receivedByOrder(transaction, [id])).get(id);
+      if (received && isComplete(details, received)) {
+        await transaction.pedido.update({ where: { id }, data: { estado: "CONVERTIDO" } });
+      }
+      return { id, total: payableCents / 100, updatedAt: saved.updatedAt };
+    });
     return NextResponse.json({ order: result });
   } catch (error) {
     if (error instanceof OrderMutationError) return NextResponse.json({ error: error.message }, { status: error.status });
+    if (isTransactionConflict(error)) return NextResponse.json({ error: conflictMessage }, { status: 409 });
     throw error;
   }
 }

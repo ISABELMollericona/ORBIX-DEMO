@@ -7,6 +7,10 @@ import { createAutomaticJournalEntry, splitVat } from "@/lib/accounting";
 import { getBranchPrices } from "@/lib/branch-prices";
 import { resolvePurchaseSupplier } from "@/lib/purchase-supplier";
 import { findLotsByNumber } from "@/lib/inventory-lots";
+import { isComplete, orderNoteFor, receivedByOrder } from "@/app/api/pedidos/received";
+import { availableStock, brandNames } from "@/app/api/inventario/lookups";
+import { conflictMessage, isTransactionConflict, runInventoryTransaction } from "@/lib/inventory-transaction";
+import { duplicatePurchaseMessage, findDuplicatePurchase } from "@/lib/purchase-duplicate";
 import {
   amountToBobCents,
   isPurchaseCurrency,
@@ -75,18 +79,17 @@ export async function GET(request: Request) {
     });
   }
 
-  const [branchAccess, suppliers, products, company] = await Promise.all([
-    getBranchAccess(userId),
+  const branchAccessPromise = getBranchAccess(userId);
+  const [branchAccess, suppliers, products, company, brands] = await Promise.all([
+    branchAccessPromise,
     prisma.proveedor.findMany({
       where: { estado: "ACTIVO" },
       orderBy: { nombreFiscal: "asc" },
-      take: 500,
       select: { id: true, nombreFiscal: true, numeroDocumento: true, telefono: true, email: true, contacto: true },
     }),
     prisma.producto.findMany({
       where: { estado: "ACTIVO" },
       orderBy: { nombre: "asc" },
-      take: 1_000,
       select: {
         id: true,
         codigo: true,
@@ -94,11 +97,11 @@ export async function GET(request: Request) {
         nombre: true,
         precioCompra: true,
         precioVenta: true,
-        marca: { select: { nombre: true } },
-        stock: { select: { sucursalId: true, cantidadDisponible: true } },
+        idMarca: true,
       },
     }),
     prisma.configuracion.findUnique({ where: { clave: "razon_social" }, select: { valor: true } }),
+    brandNames(),
   ]);
   if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
 
@@ -109,8 +112,8 @@ export async function GET(request: Request) {
   const branchIds = view === "todas" || (!view && branchAccess.consolidated)
     ? branchAccess.branchIds
     : [branchAccess.branchIds.includes(requestedBranch) ? requestedBranch : branchAccess.selectedBranchId ?? -1];
-  const purchases = branchIds.length
-    ? await prisma.compra.findMany({
+  const purchasesQuery = branchIds.length
+    ? prisma.compra.findMany({
         where: {
           sucursalId: { in: branchIds },
           ...(search
@@ -150,9 +153,13 @@ export async function GET(request: Request) {
           sucursal: { select: { nombre: true } },
         },
       })
-    : [];
+    : Promise.resolve([]);
 
-  const branchPrices = await getBranchPrices(branchAccess.selectedBranchId, products.map((product) => product.id));
+  const [purchases, branchPrices, stock] = await Promise.all([
+    purchasesQuery,
+    getBranchPrices(branchAccess.selectedBranchId, products.map((product) => product.id)),
+    availableStock({ in: branchIds }),
+  ]);
 
   return NextResponse.json({
     company: company?.valor || "ORBIX",
@@ -160,14 +167,12 @@ export async function GET(request: Request) {
     consolidated: branchAccess.consolidated,
     branches,
     suppliers,
-    products: products.map(({ stock, marca, ...product }) => ({
+    products: products.map(({ idMarca, ...product }) => ({
       ...product,
-      marca: marca?.nombre ?? null,
+      marca: (idMarca && brands.get(idMarca)) || null,
       precioCompra: Number(product.precioCompra),
       precioVenta: branchPrices.get(product.id) ?? Number(product.precioVenta),
-      existencia: stock
-        .filter((row) => row.sucursalId !== null && branchIds.includes(row.sucursalId))
-        .reduce((sum, row) => sum + Number(row.cantidadDisponible), 0),
+      existencia: stock.get(product.id) ?? 0,
     })),
     purchases: purchases.map((purchase) => ({
       ...purchase,
@@ -393,8 +398,11 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Los datos adicionales de la factura no son válidos." }, { status: 400 });
   }
 
+  // Pedido que se está recibiendo con esta compra (opcional).
+  const orderId = Number("orderId" in body ? body.orderId : 0);
+
   try {
-    const purchase = await prisma.$transaction(
+    const purchase = await runInventoryTransaction(
       async (transaction) => {
         const [user, branch, products] = await Promise.all([
           transaction.usuario.findFirst({
@@ -418,6 +426,56 @@ export async function POST(request: Request) {
           throw new PurchaseError("Uno o más productos ya no están disponibles.", 409);
         }
         const supplier = await resolvePurchaseSupplier(transaction, body);
+        const duplicate = await findDuplicatePurchase(transaction, {
+          invoiceNumber,
+          authorizationCode: invoiceMetadata.codigoAutorizacion,
+          supplierId: supplier.id,
+          supplierName: supplier.name,
+          supplierNit: supplier.nit,
+        });
+        if (duplicate) throw new PurchaseError(duplicatePurchaseMessage(invoiceNumber, duplicate.id), 409);
+
+        let orderNote: string | null = null;
+        if (Number.isSafeInteger(orderId) && orderId > 0) {
+          const order = await transaction.pedido.findUnique({
+            where: { id: orderId },
+            select: { estado: true, detalles: { select: { idProducto: true, cantidad: true } } },
+          });
+          // Si no queda ningún producto del pedido en la compra, no es la recepción de ese pedido.
+          if (order?.detalles.some((detail) => quantities.has(detail.idProducto))) {
+            // Se toma el pedido primero: dos recepciones a la vez no pueden contar lo mismo.
+            const locked = await transaction.pedido.updateMany({
+              where: { id: orderId, estado: "PENDIENTE" },
+              data: { estado: "PENDIENTE" },
+            });
+            if (locked.count !== 1) {
+              throw new PurchaseError("Ese pedido ya fue recibido o anulado. No se guardó la compra.", 409);
+            }
+            const received = (await receivedByOrder(transaction, [orderId])).get(orderId) ?? new Map<number, number>();
+            // Desde la segunda entrega no se acepta más de lo que falta (evita sumar dos veces).
+            if (received.size) {
+              for (const product of products) {
+                const ordered = order.detalles
+                  .filter((detail) => detail.idProducto === product.id)
+                  .reduce((sum, detail) => sum + detail.cantidad, 0);
+                const missing = Math.max(0, ordered - (received.get(product.id) ?? 0));
+                if (ordered && quantities.get(product.id)!.quantity > missing) {
+                  throw new PurchaseError(
+                    `Del pedido #${orderId} solo faltan ${missing} de «${product.nombre}». No se guardó la compra.`,
+                    409,
+                  );
+                }
+              }
+            }
+            const total = new Map(received);
+            for (const [productId, item] of quantities) total.set(productId, (total.get(productId) ?? 0) + item.quantity);
+            // Si todavía falta algo, el pedido sigue pendiente.
+            if (isComplete(order.detalles, total)) {
+              await transaction.pedido.update({ where: { id: orderId }, data: { estado: "CONVERTIDO" } });
+            }
+            orderNote = orderNoteFor(orderId);
+          }
+        }
 
         const lines = products.map((product) => {
           const item = quantities.get(product.id)!;
@@ -614,6 +672,7 @@ export async function POST(request: Request) {
                 (line.unitCostCents / 100).toFixed(2),
               ),
               documentoReferencia: `Compra #${created.id}`,
+              observacion: orderNote,
               idUsuario: userId,
               sucursalId: branchId,
             },
@@ -629,11 +688,6 @@ export async function POST(request: Request) {
           supplierCreated: supplier.created,
         };
       },
-      {
-        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
-        maxWait: 15_000,
-        timeout: 60_000,
-      },
     );
 
     return NextResponse.json({ purchase, supplierCreated: purchase.supplierCreated }, { status: 201 });
@@ -641,6 +695,7 @@ export async function POST(request: Request) {
     if (error instanceof PurchaseError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
     }
+    if (isTransactionConflict(error)) return NextResponse.json({ error: conflictMessage }, { status: 409 });
     console.error("Error al guardar compra", error);
     return NextResponse.json(
       { error: "No se pudo registrar la compra por un error interno. No se guardó ningún cambio." },

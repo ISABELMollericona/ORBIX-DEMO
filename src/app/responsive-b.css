@@ -542,8 +542,22 @@
 }
 
 @media (min-width: 768px) and (max-width: 1023.98px) and (max-height: 500px) and (pointer: coarse) {
+  /* En horizontal el menú ocupa el alto de la pantalla y «Aplicar» queda a la vista. */
+  .products-workspace .gb-columns-menu > div {
+    position: fixed;
+    top: 8px;
+    right: 12px;
+    bottom: 8px;
+    z-index: 46;
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+  }
+
   .products-workspace .gb-columns-menu .max-h-64 {
-    max-height: 30dvh;
+    min-height: 0;
+    flex: 1;
+    max-height: none;
   }
 }
 
@@ -653,5 +667,13 @@
   .touch-pos-cart .touch-pos-cart-close {
     min-width: 44px;
     justify-content: center;
+  }
+}
+
+/* ───────── Altas rápidas «+» del producto: botones tocables también en tablet ───────── */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  .gb-quick :is(input, select),
+  .gb-quick .orbix-modal-actions > button {
+    min-height: 44px;
   }
 }

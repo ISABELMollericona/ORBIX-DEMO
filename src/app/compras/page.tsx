@@ -70,6 +70,8 @@ function today() {
 
 const emptyForm = () => ({
   supplierId: null as number | null,
+  // Pedido que se está recibiendo: al guardar la compra deja de estar pendiente.
+  orderId: null as number | null,
   // Nombre y NIT del proveedor elegido: si el usuario los cambia, se deja de usar su id.
   pickedName: "",
   pickedNit: "",
@@ -154,7 +156,7 @@ export default function PurchasesPage() {
   async function loadOrders() {
     const response = await fetch("/api/pedidos", { cache: "no-store" });
     const result = (await response.json()) as { orders?: OrderSummary[] };
-    setOrders((result.orders ?? []).filter((order) => order.estado !== "ANULADO"));
+    setOrders((result.orders ?? []).filter((order) => order.estado === "PENDIENTE"));
   }
 
   function notify(message: string) {
@@ -358,6 +360,7 @@ export default function PurchasesPage() {
         body: JSON.stringify({
           branchId: data.selectedBranchId,
           supplierId: samePicked ? form.supplierId : null,
+          orderId: editingId ? null : form.orderId,
           supplierNit: form.nit,
           supplierName: form.name,
           invoiceNumber: form.invoiceNumber,
@@ -459,8 +462,12 @@ export default function PurchasesPage() {
   }
 
   function pickOrder(order: OrderSummary) {
-    setForm((current) => ({ ...current, name: order.proveedor === "Sin proveedor" ? "" : order.proveedor }));
-    setLines(order.detalles.map((detail) => {
+    setForm((current) => ({ ...current, orderId: order.id, name: order.proveedor === "Sin proveedor" ? "" : order.proveedor }));
+    // Solo lo que todavía no llegó del pedido.
+    const missing = order.detalles
+      .map((detail) => ({ ...detail, cantidad: detail.pendiente ?? detail.cantidad }))
+      .filter((detail) => detail.cantidad > 0);
+    setLines(missing.map((detail) => {
       const product = data.products.find((item) => item.id === detail.idProducto);
       return {
         productId: detail.idProducto,

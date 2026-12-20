@@ -1,4 +1,6 @@
+import type { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
+import { runLocked } from "@/lib/admin-lock";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
 
@@ -16,9 +18,9 @@ async function activeEnvironment(): Promise<number> {
 
 // Mayor número F-xxxxxx ya usado por facturas del ambiente (0 si no hay).
 // Solo el ambiente activo tiene facturas locales identificables.
-async function highestUsed(environment: number, active: number): Promise<number> {
+async function highestUsed(environment: number, active: number, database: Prisma.TransactionClient = prisma): Promise<number> {
   if (environment !== active) return 0;
-  const rows = await prisma.factura.findMany({ where: { numeroFactura: { startsWith: "F-" } }, select: { numeroFactura: true } });
+  const rows = await database.factura.findMany({ where: { numeroFactura: { startsWith: "F-" } }, select: { numeroFactura: true } });
   let max = 0;
   for (const row of rows) {
     const match = /^F-(\d+)$/.exec(row.numeroFactura ?? "");
@@ -67,15 +69,13 @@ export async function POST(request: Request) {
   if (typeof ultimo !== "number" || !Number.isInteger(ultimo)) errores.push("El último número es obligatorio y debe ser un entero.");
   else if (ultimo < 0 || ultimo > 2_000_000_000) errores.push("El último número debe ser un entero entre 0 y 2.000.000.000.");
   const active = await activeEnvironment();
-  if (!errores.length) {
-    const used = await highestUsed(ambiente as number, active);
-    if ((ultimo as number) < used) errores.push(`Ya existen facturas de este ambiente hasta el número ${used}: el último número no puede ser menor (se repetirían números).`);
-  }
   if (errores.length) return NextResponse.json({ success: false, message: "No se guardó nada.", errores }, { status: 422 });
 
   const key = `${PREFIX}${ambiente}`;
   const user = await prisma.usuario.findUnique({ where: { id: access.userId }, select: { nombre: true } });
-  await prisma.$transaction(async (tx) => {
+  const conflict = await runLocked("orbix:numeracion-facturas", async (tx) => {
+    const used = await highestUsed(ambiente as number, active, tx);
+    if ((ultimo as number) < used) return `Ya existen facturas de este ambiente hasta el número ${used}: el último número no puede ser menor (se repetirían números).`;
     const previous = await tx.configuracion.findUnique({ where: { clave: key } });
     await tx.configuracion.upsert({
       where: { clave: key },
@@ -98,6 +98,8 @@ export async function POST(request: Request) {
       update: { valor: value },
       create: { clave: HISTORY_KEY, valor: value, grupo: "facturacion", tipo: "texto" },
     });
+    return null;
   });
+  if (conflict) return NextResponse.json({ success: false, message: "No se guardó nada.", errores: [conflict] }, { status: 422 });
   return NextResponse.json({ success: true, message: `Último número de factura guardado. La próxima factura será la ${(ultimo as number) + 1}.`, ultimo, proximo: (ultimo as number) + 1 });
 }

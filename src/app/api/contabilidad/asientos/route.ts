@@ -6,6 +6,7 @@ import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
 
 const entryTypes = ["DIARIO", "APERTURA", "AJUSTE", "CIERRE"];
+const pageSize = 100;
 const boliviaDay = new Intl.DateTimeFormat("en-CA", { timeZone: "America/La_Paz" });
 
 const fail = (error: string | undefined, status = 400) => NextResponse.json({ error }, { status });
@@ -63,8 +64,8 @@ export async function GET(request: Request) {
   const to = dayEnd(search.get("hasta"));
   const term = text(search.get("buscar"));
   const numero = /^\d{1,9}$/.test(term) ? Number(term) : null;
-  const entries = await prisma.libroDiario.findMany({
-    where: {
+  const page = Math.min(Math.max(Number(search.get("pagina")) || 1, 1), 10_000);
+  const where: Prisma.LibroDiarioWhereInput = {
       sucursalId: await viewBranch(access.userId),
       fecha: { gte: from, lte: to },
       tipoAsiento: search.get("tipo") || undefined,
@@ -76,11 +77,18 @@ export async function GET(request: Request) {
             ...(numero === null ? [] : [{ numero }]),
           ]
         : undefined,
-    },
-    orderBy: [{ fecha: "desc" }, { numero: "desc" }],
-    select: entrySelect,
-  });
-  return NextResponse.json({ entries: entries.map(toEntry) });
+  };
+  const [entries, total] = await Promise.all([
+    prisma.libroDiario.findMany({
+      where,
+      orderBy: [{ fecha: "desc" }, { numero: "desc" }],
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+      select: entrySelect,
+    }),
+    prisma.libroDiario.count({ where }),
+  ]);
+  return NextResponse.json({ entries: entries.map(toEntry), total });
 }
 
 // Registra o modifica (con id) un asiento en borrador, como libroDiarioGuardar de CHAVIX.
@@ -147,11 +155,15 @@ export async function POST(request: Request) {
   if (!current) return fail("Asiento no encontrado", 404);
   if (current.estado === "APROBADO") return fail("No se puede modificar un asiento aprobado", 422);
   if (current.estado !== "BORRADOR") return fail("No se puede modificar un asiento anulado", 422);
-  const entry = await prisma.libroDiario.update({
-    where: { id, estado: "BORRADOR" },
-    data: { ...data, detalles: { deleteMany: {}, create: detail } },
-    select: entrySelect,
-  });
+  // El primer paso bloquea el asiento y solo sigue si todavía es borrador.
+  const entry = await prisma.$transaction(async (transaction) => {
+    const { count } = await transaction.libroDiario.updateMany({ where: { id, estado: "BORRADOR" }, data });
+    if (count !== 1) return null;
+    await transaction.detalleLibroDiario.deleteMany({ where: { idAsiento: id } });
+    await transaction.detalleLibroDiario.createMany({ data: detail.map((line) => ({ ...line, idAsiento: id })) });
+    return transaction.libroDiario.findUniqueOrThrow({ where: { id }, select: entrySelect });
+  }, { maxWait: 10_000, timeout: 30_000 });
+  if (!entry) return fail("El asiento cambió mientras lo editabas. Vuelve a abrirlo.", 409);
   return NextResponse.json({ entry: toEntry(entry), message: "Asiento actualizado correctamente" });
 }
 
@@ -173,6 +185,11 @@ export async function PATCH(request: Request) {
     if (entry.estado === "APROBADO") return fail("El asiento ya está aprobado", 422);
     if (entry.estado === "ANULADO") return fail("No se puede aprobar un asiento anulado", 422);
   }
-  await prisma.libroDiario.update({ where: { id }, data: { estado: accion === "aprobar" ? "APROBADO" : "ANULADO" } });
+  // Aprobar solo si sigue como se leyó: así un asiento anulado no vuelve a «aprobado».
+  const { count } = await prisma.libroDiario.updateMany({
+    where: { id, estado: accion === "aprobar" ? entry.estado : undefined },
+    data: { estado: accion === "aprobar" ? "APROBADO" : "ANULADO" },
+  });
+  if (count !== 1) return fail("El asiento cambió mientras lo aprobabas. Vuelve a abrirlo.", 409);
   return NextResponse.json({ message: accion === "aprobar" ? "Asiento aprobado correctamente" : "Asiento anulado correctamente" });
 }

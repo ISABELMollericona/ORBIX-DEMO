@@ -560,3 +560,11 @@
     flex: 1 0 100%;
   }
 }
+
+/* Editor de asientos en tablet: la columna de quitar línea quedaba 8px fuera. */
+@media (min-width: 768px) and (max-width: 1023.98px) and (pointer: coarse) {
+  main table.gf-asiento:not(#_) :is(th, td) {
+    padding-right: 4px;
+    padding-left: 4px;
+  }
+}

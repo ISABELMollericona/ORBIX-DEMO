@@ -166,6 +166,10 @@ export default function InventoryPage() {
             setNotice(message);
             setRefreshVersion((version) => version + 1);
           }}
+          onStale={() => {
+            setNotice("");
+            setRefreshVersion((version) => version + 1);
+          }}
         />
       )}
 
@@ -419,13 +423,17 @@ function InventoryAdjustmentForm({
   branchId,
   products,
   onSaved,
+  onStale,
 }: {
   branchId: string;
   products: InventoryProduct[];
   onSaved: (message: string) => void;
+  onStale: () => void;
 }) {
   const [productId, setProductId] = useState("");
   const [countedQuantity, setCountedQuantity] = useState("");
+  // Existencia que se mostraba al contar; si ya es otra, el servidor no aplica el ajuste.
+  const [seenQuantity, setSeenQuantity] = useState(0);
   const [reason, setReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -443,6 +451,7 @@ function InventoryAdjustmentForm({
           branchId: Number(branchId),
           productId: Number(productId),
           countedQuantity: Number(countedQuantity),
+          expectedQuantity: seenQuantity,
           reason,
         }),
       });
@@ -450,6 +459,12 @@ function InventoryAdjustmentForm({
         error?: string;
         adjustment?: { productName: string; previous: number; counted: number };
       };
+      if (response.status === 409) {
+        // Se vuelve a elegir el producto para contar contra la existencia actual.
+        setProductId("");
+        setCountedQuantity("");
+        onStale();
+      }
       if (!response.ok || !result.adjustment) {
         throw new Error(result.error || "No se pudo registrar el ajuste.");
       }
@@ -457,6 +472,7 @@ function InventoryAdjustmentForm({
         `Existencia de ${result.adjustment.productName} ajustada de ${result.adjustment.previous.toLocaleString("es-BO")} a ${result.adjustment.counted.toLocaleString("es-BO")}.`,
       );
       setReason("");
+      setSeenQuantity(result.adjustment.counted);
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : "No se pudo registrar el ajuste.");
     } finally {
@@ -480,6 +496,7 @@ function InventoryAdjustmentForm({
               setProductId(nextProductId);
               const nextProduct = products.find((product) => product.id === Number(nextProductId));
               setCountedQuantity(nextProduct ? String(nextProduct.disponible) : "");
+              setSeenQuantity(nextProduct?.disponible ?? 0);
             }} className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm">
               <option value="">Selecciona un producto</option>
               {products.map((product) => <option key={product.id} value={product.id}>{product.nombre}</option>)}

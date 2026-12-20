@@ -34,7 +34,7 @@ export type OrderSummary = {
   fechaPedido: string;
   estado: string;
   total: number;
-  detalles: Array<{ idProducto: number; producto: string; cantidad: number; precioUnitario: number }>;
+  detalles: Array<{ idProducto: number; producto: string; cantidad: number; precioUnitario: number; pendiente?: number }>;
 };
 export type Lot = { number: string; expiryDate: string; quantity: number };
 export type Line = {

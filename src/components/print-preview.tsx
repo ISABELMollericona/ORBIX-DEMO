@@ -4,6 +4,17 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { FileDown, Printer, X } from "lucide-react";
 import { desktopApi, desktopNotice, savedPrinter, savePrinterChoice, type PaperFormat } from "@/lib/desktop";
 
+// En teléfono y tablet la hoja se encoge para verse entera. El estilo es solo de pantalla: el papel no cambia.
+function fitSheet(frame: HTMLIFrameElement) {
+  const page = frame.contentDocument?.documentElement;
+  if (!page || !window.matchMedia("(max-width: 1023.98px) and (pointer: coarse)").matches) return;
+  const { scrollWidth, clientWidth } = page;
+  if (scrollWidth <= clientWidth + 1) return;
+  const style = frame.contentDocument!.createElement("style");
+  style.textContent = `@media screen { html { zoom: ${clientWidth / scrollWidth}; } }`;
+  frame.contentDocument!.head.append(style);
+}
+
 // Vista previa de impresión, como el modal chavixVista de CHAVIX.
 export function PrintPreview({ title, html, onClose }: { title: string; html: string; onClose: () => void }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
@@ -46,9 +57,9 @@ export function PrintPreview({ title, html, onClose }: { title: string; html: st
       <section role="dialog" aria-modal="true" aria-label={title} className="flex h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl">
         <header className="flex items-center justify-between bg-slate-800 px-4 py-2.5 text-white">
           <h2 className="text-sm font-bold uppercase">{title}</h2>
-          <button type="button" aria-label="Cerrar" onClick={onClose}><X size={18} /></button>
+          <button type="button" className="orbix-print-close" aria-label="Cerrar" onClick={onClose}><X size={18} /></button>
         </header>
-        <iframe ref={frameRef} title={title} srcDoc={html} className="min-h-0 flex-1 bg-white" />
+        <iframe ref={frameRef} title={title} srcDoc={html} onLoad={(event) => fitSheet(event.currentTarget)} className="min-h-0 flex-1 bg-white" />
         <footer className="flex flex-wrap justify-center gap-3 border-t border-slate-200 bg-slate-50 py-3">
           {desktop && (
             <select

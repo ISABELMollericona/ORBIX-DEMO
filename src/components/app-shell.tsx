@@ -788,11 +788,12 @@ export function AppShell({ children }: { children: ReactNode }) {
       <div className={`orbix-shell-body min-h-screen transition-[padding] duration-200 ${sidebarCollapsed ? "lg:pl-[76px]" : "lg:pl-[264px]"}`}>
         <header className="orbix-app-header orbix-window-header sticky top-0 z-20 flex h-[52px] items-center justify-between border-b px-4 sm:px-7">
           <div className="flex items-center gap-3">
-            {touchLayout !== "desktop" && (
-              <button type="button" className="orbix-menu-button" aria-label="Abrir menú" aria-expanded={mobileOpen} onClick={() => setMobileOpen(true)}>
-                <Menu size={22} aria-hidden="true" />
-              </button>
-            )}
+            {/* Con ratón y ventana angosta (< 1024px) el menú también se abre con este botón;
+                a partir de 1024px se oculta por CSS y la vista de computadora no cambia. */}
+            <button type="button" className="orbix-menu-button orbix-menu-button-auto" aria-label="Abrir menú" aria-expanded={mobileOpen} onClick={() => setMobileOpen(true)}>
+              <Menu size={22} aria-hidden="true" />
+            </button>
+
             <div className="orbix-header-breadcrumb" aria-label="Ubicación actual">
               <span className="orbix-header-module">ORBIX | {currentModule}</span>
             </div>

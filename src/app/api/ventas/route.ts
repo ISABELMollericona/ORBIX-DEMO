@@ -5,7 +5,7 @@ import { requirePermission } from "@/lib/require-permission";
 import { prisma } from "@/lib/prisma";
 import { BusySalesError, runSaleTransaction } from "@/lib/sale-transaction";
 import { createAutomaticJournalEntry, loadJournalContext, splitVat } from "@/lib/accounting";
-import { decrementBranchLotStocks, findBranchLotStocksByProduct } from "@/lib/inventory-lots";
+import { findBranchLotStocksByProduct, getBoliviaDateStartUtc, type BranchLotStock } from "@/lib/inventory-lots";
 
 class SaleError extends Error {
   constructor(
@@ -32,6 +32,26 @@ function getBoliviaDateValue(date: Date) {
   }).formatToParts(date);
   const part = (type: string) => parts.find((value) => value.type === type)?.value ?? "";
   return `${part("year")}-${part("month")}-${part("day")}`;
+}
+
+// Como decrementBranchLotStocks (primero lo que vence antes, sin vencidos), pero solo calcula:
+// los descuentos se guardan todos juntos, para que una venta grande no tarde.
+function takeFromLots(lots: BranchLotStock[], amount: Prisma.Decimal) {
+  const today = getBoliviaDateStartUtc();
+  const expiry = (item: BranchLotStock) => item.lote.fechaVencimiento?.getTime() ?? Number.MAX_SAFE_INTEGER;
+  const usable = lots
+    .filter((item) => item.lote.estado === "ACTIVO" && expiry(item) > today.getTime())
+    .sort((left, right) => expiry(left) - expiry(right) || left.lote.id - right.lote.id);
+  const portions: { stockLotId: number; idLote: number; numeroLote: string; fechaVencimiento: Date | null; cantidad: Prisma.Decimal }[] = [];
+  let remaining = amount;
+  for (const item of usable) {
+    if (remaining.lte(0)) break;
+    const available = new Prisma.Decimal(item.cantidad);
+    const cantidad = available.lt(remaining) ? available : remaining;
+    portions.push({ stockLotId: item.id, idLote: item.lote.id, numeroLote: item.lote.numeroLote, fechaVencimiento: item.lote.fechaVencimiento, cantidad });
+    remaining = remaining.minus(cantidad);
+  }
+  return { portions, remaining };
 }
 
 export async function POST(request: Request) {
@@ -211,11 +231,44 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "La fecha de vencimiento solo aplica a ventas a crédito." }, { status: 400 });
   }
 
+  // Marca del cobro: si la pantalla reintenta el mismo, se devuelve la venta ya guardada.
+  const requestId =
+    "requestId" in body && typeof body.requestId === "string" && /^[A-Za-z0-9-]{16,64}$/.test(body.requestId)
+      ? body.requestId
+      : null;
+
   try {
     // Configuración contable: se lee una vez, fuera de la transacción, para sus dos asientos.
     const journal = await loadJournalContext(prisma);
     const sale = await runSaleTransaction(
       async (transaction) => {
+        if (requestId) {
+          const record = await transaction.auditoriaSystem.findFirst({
+            where: {
+              tabla: "facturas",
+              accion: "CREAR_VENTA",
+              idUsuario: userId,
+              datosDespues: { path: ["envio"], equals: requestId },
+            },
+            select: { registroId: true },
+          });
+          const saved = record?.registroId
+            ? await transaction.factura.findUnique({
+                where: { id: record.registroId },
+                select: { id: true, fecha: true, montoTotal: true, cambio: true, metodoPago: true },
+              })
+            : null;
+          if (saved) {
+            return {
+              id: saved.id,
+              fecha: saved.fecha,
+              total: Number(saved.montoTotal),
+              cambio: Number(saved.cambio),
+              credit: saved.metodoPago === "CREDITO",
+            };
+          }
+        }
+
         const [user, cashier, customer] = await Promise.all([
           transaction.usuario.findFirst({
             where: { id: userId, estado: "ACTIVO" },
@@ -428,6 +481,10 @@ export async function POST(request: Request) {
           ? await findBranchLotStocksByProduct(transaction, stockedIds, cashier.sucursalId)
           : new Map<number, never[]>();
 
+        // El stock de todos los productos se descuenta al final en un solo viaje.
+        const stockDecrements: { id: number; quantity: Prisma.Decimal; name: string }[] = [];
+        const lotDecrements: { id: number; quantity: Prisma.Decimal; name: string }[] = [];
+
         for (const line of lineItems) {
           if (!line.product.controlInventario) continue;
 
@@ -457,15 +514,10 @@ export async function POST(request: Request) {
               ? quantity
               : untrackedAvailable;
           const lotDemand = quantity.minus(untrackedUsed);
-          const { portions: lotPortions, remaining: lotRemaining } =
-            lotDemand.gt(0)
-              ? await decrementBranchLotStocks(
-                  transaction,
-                  chosenLot ? trackedLots.filter((item) => item.lote.id === chosenLot) : trackedLots,
-                  lotDemand,
-                  { includeExpired: false },
-                )
-              : { portions: [], remaining: new Prisma.Decimal(0) };
+          const { portions: lotPortions, remaining: lotRemaining } = takeFromLots(
+            chosenLot ? trackedLots.filter((item) => item.lote.id === chosenLot) : trackedLots,
+            lotDemand,
+          );
           if (lotRemaining.gt(0)) {
             throw new SaleError(
               `El stock disponible en lotes vigentes es insuficiente para ${line.product.nombre}.`,
@@ -473,19 +525,9 @@ export async function POST(request: Request) {
             );
           }
 
-          const changed = await transaction.stock.updateMany({
-            where: {
-              id: stock.id,
-              cantidadDisponible: { gte: quantity },
-              stockTotal: { gte: quantity },
-            },
-            data: {
-              cantidadDisponible: { decrement: quantity },
-              stockTotal: { decrement: quantity },
-            },
-          });
-          if (changed.count !== 1) {
-            throw new SaleError(`Inventario insuficiente para ${line.product.nombre}.`, 409);
+          stockDecrements.push({ id: stock.id, quantity, name: line.product.nombre });
+          for (const part of lotPortions) {
+            lotDecrements.push({ id: part.stockLotId, quantity: part.cantidad, name: line.product.nombre });
           }
 
           const movementParts = [
@@ -536,6 +578,39 @@ export async function POST(request: Request) {
           }
         }
 
+        if (stockDecrements.length) {
+          const changed = await transaction.$queryRaw<{ id: number }[]>`
+            UPDATE "stock" AS s
+            SET "cantidad_disponible" = s."cantidad_disponible" - v.quantity,
+                "stock_total" = s."stock_total" - v.quantity
+            FROM (VALUES ${Prisma.join(
+              stockDecrements.map((item) => Prisma.sql`(${item.id}::int, ${item.quantity.toFixed(3)}::numeric)`),
+            )}) AS v(id, quantity)
+            WHERE s."id" = v.id AND s."cantidad_disponible" >= v.quantity AND s."stock_total" >= v.quantity
+            RETURNING s."id"`;
+          if (changed.length !== stockDecrements.length) {
+            const done = new Set(changed.map((row) => row.id));
+            const missing = stockDecrements.find((item) => !done.has(item.id));
+            throw new SaleError(`Inventario insuficiente para ${missing?.name ?? "uno de los productos"}.`, 409);
+          }
+        }
+
+        if (lotDecrements.length) {
+          const changed = await transaction.$queryRaw<{ id: number }[]>`
+            UPDATE "stock_lotes" AS s
+            SET "cantidad" = s."cantidad" - v.quantity
+            FROM (VALUES ${Prisma.join(
+              lotDecrements.map((item) => Prisma.sql`(${item.id}::int, ${item.quantity.toFixed(3)}::numeric)`),
+            )}) AS v(id, quantity)
+            WHERE s."id" = v.id AND s."cantidad" >= v.quantity
+            RETURNING s."id"`;
+          if (changed.length !== lotDecrements.length) {
+            const done = new Set(changed.map((row) => row.id));
+            const missing = lotDecrements.find((item) => !done.has(item.id));
+            throw new SaleError(`El stock del lote de ${missing?.name ?? "un producto"} cambió. Vuelve a cobrar.`, 409);
+          }
+        }
+
         await transaction.detalleFactura.createMany({ data: details });
         if (movements.length) await transaction.movimientoInventario.createMany({ data: movements });
 
@@ -563,6 +638,17 @@ export async function POST(request: Request) {
             cantidadVentas: { increment: 1 },
           },
         });
+        if (requestId) {
+          await transaction.auditoriaSystem.create({
+            data: {
+              tabla: "facturas",
+              accion: "CREAR_VENTA",
+              registroId: invoice.id,
+              idUsuario: userId,
+              datosDespues: { envio: requestId, total: netTotalCents / 100 },
+            },
+          });
+        }
 
         return {
           id: invoice.id,
@@ -572,6 +658,8 @@ export async function POST(request: Request) {
           credit: method === "CREDITO",
         };
       },
+      // Una venta grande necesita más tiempo que los 30 s habituales.
+      { timeout: 30_000 + quantities.size * 500 },
     );
 
     return NextResponse.json({ sale }, { status: 201 });

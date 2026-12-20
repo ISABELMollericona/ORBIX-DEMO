@@ -52,11 +52,14 @@ export function BranchPrices({ productId }: { productId?: number }) {
           prices: data.branches.map((branch) => ({
             branchId: branch.id,
             price: drafts[branch.id]?.trim() ? Number(drafts[branch.id]) : null,
+            // Lo que se mostraba al abrir: no se pisa un precio que otra persona cambió.
+            was: branch.price,
           })),
         }),
       });
       const result = (await response.json()) as { message?: string; error?: string };
       if (!response.ok) throw new Error(result.error);
+      setData({ ...data, branches: data.branches.map((branch) => ({ ...branch, price: drafts[branch.id]?.trim() ? Number(Number(drafts[branch.id]).toFixed(2)) : null })) });
       setMessage(result.message ?? "Guardado.");
     } catch (error) {
       setMessage(error instanceof Error && error.message ? error.message : "No se pudo guardar.");

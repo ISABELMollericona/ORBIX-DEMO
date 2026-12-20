@@ -82,13 +82,16 @@ export async function PATCH(request: Request) {
     }
   }
 
-  // Los datos que el formulario no muestra (granel, ubicación, peso…) se conservan.
-  const product = await prisma.producto.update({
-    where: { id: current.id },
-    data: parsed.data,
-    select: { id: true, nombre: true },
-  });
-  return NextResponse.json({ product });
+  // Solo se guarda si nadie cambió la ficha desde que se abrió (p. ej. el precio).
+  const version = typeof input.updatedAt === "string" ? new Date(input.updatedAt) : null;
+  const changed = version && !Number.isNaN(version.getTime())
+    // Los datos que el formulario no muestra (granel, ubicación, peso…) se conservan.
+    ? await prisma.producto.updateMany({ where: { id: current.id, updatedAt: version }, data: parsed.data })
+    : { count: 0 };
+  if (changed.count !== 1) {
+    return NextResponse.json({ error: "Otra persona modificó este producto mientras lo editabas. Cierra la ventana y vuelve a abrirlo para ver los datos actuales." }, { status: 409 });
+  }
+  return NextResponse.json({ product: { id: current.id, nombre: parsed.data.nombre } });
 }
 
 export async function DELETE(request: Request) {

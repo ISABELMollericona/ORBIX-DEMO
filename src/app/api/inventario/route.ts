@@ -4,6 +4,7 @@ import { getBranchAccess } from "@/lib/branch-access";
 import { requirePermission } from "@/lib/require-permission";
 import { prisma } from "@/lib/prisma";
 import { decrementBranchLotStocks, findBranchLotStocks } from "@/lib/inventory-lots";
+import { conflictMessage, isTransactionConflict, runInventoryTransaction } from "@/lib/inventory-transaction";
 
 class InventoryAdjustmentError extends Error {
   constructor(
@@ -19,6 +20,8 @@ type InventoryAdjustmentInput = {
   branchId: number;
   productId: number;
   countedQuantity: number;
+  // Existencia que la persona veía al contar.
+  expectedQuantity: number;
   reason: string;
 };
 
@@ -39,6 +42,9 @@ function isInventoryAdjustmentInput(value: unknown): value is InventoryAdjustmen
     value.countedQuantity >= 0 &&
     value.countedQuantity <= 1_000_000 &&
     Math.round(value.countedQuantity * 1_000) / 1_000 === value.countedQuantity &&
+    "expectedQuantity" in value &&
+    typeof value.expectedQuantity === "number" &&
+    Number.isFinite(value.expectedQuantity) &&
     "reason" in value &&
     typeof value.reason === "string" &&
     value.reason.trim().length >= 3 &&
@@ -79,7 +85,6 @@ export async function GET(request: Request) {
     prisma.producto.findMany({
       where: { estado: "ACTIVO", controlInventario: true },
       orderBy: { nombre: "asc" },
-      take: 1_000,
       select: {
         id: true,
         codigo: true,
@@ -160,11 +165,11 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Sucursal, producto, existencia y motivo son obligatorios." }, { status: 400 });
   }
 
-  const { branchId, productId, countedQuantity, reason } = body;
+  const { branchId, productId, countedQuantity, expectedQuantity, reason } = body;
   const branchAccess = await getBranchAccess(access.userId);
   if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
   try {
-    const adjustment = await prisma.$transaction(
+    const adjustment = await runInventoryTransaction(
       async (transaction) => {
         const [user, branch, product] = await Promise.all([
           transaction.usuario.findFirst({
@@ -197,6 +202,12 @@ export async function POST(request: Request) {
           (total, stock) => total.plus(stock.cantidadDisponible),
           new Prisma.Decimal(0),
         );
+        if (!previous.equals(new Prisma.Decimal(expectedQuantity.toFixed(3)))) {
+          throw new InventoryAdjustmentError(
+            `La existencia de ${product.nombre} cambió mientras contabas: ahora hay ${Number(previous).toLocaleString("es-BO")}. Revisa el conteo y vuelve a guardar.`,
+            409,
+          );
+        }
         const counted = new Prisma.Decimal(countedQuantity.toFixed(3));
         const difference = counted.minus(previous).abs();
         const adjustmentParts: Array<{
@@ -322,18 +333,13 @@ export async function POST(request: Request) {
           difference: Number(difference),
         };
       },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 10_000, timeout: 60_000 },
     );
     return NextResponse.json({ adjustment });
   } catch (error) {
     if (error instanceof InventoryAdjustmentError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
     }
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034") {
-      return NextResponse.json({
-        error: "El inventario cambió durante el ajuste. Recarga la página y vuelve a intentarlo.",
-      }, { status: 409 });
-    }
+    if (isTransactionConflict(error)) return NextResponse.json({ error: conflictMessage }, { status: 409 });
     throw error;
   }
 }

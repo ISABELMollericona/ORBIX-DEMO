@@ -4,6 +4,7 @@ import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
 import { decrementBranchLotStocks, findBranchLotStocks } from "@/lib/inventory-lots";
+import { conflictMessage, isTransactionConflict, runInventoryTransaction } from "@/lib/inventory-transaction";
 
 class TransferError extends Error {
   constructor(message: string, readonly status: number) {
@@ -25,7 +26,6 @@ export async function GET() {
     prisma.producto.findMany({
       where: { estado: "ACTIVO", controlInventario: true },
       orderBy: { nombre: "asc" },
-      take: 500,
       select: {
         id: true,
         nombre: true,
@@ -153,7 +153,7 @@ export async function POST(request: Request) {
       : null;
 
   try {
-    const transfer = await prisma.$transaction(
+    const transfer = await runInventoryTransaction(
       async (transaction) => {
         const [origin, destination, products] = await Promise.all([
           transaction.sucursal.findFirst({
@@ -292,13 +292,13 @@ export async function POST(request: Request) {
 
         return { id: created.id, codigo: code };
       },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 10_000, timeout: 60_000 },
     );
     return NextResponse.json({ transfer }, { status: 201 });
   } catch (error) {
     if (error instanceof TransferError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
     }
+    if (isTransactionConflict(error)) return NextResponse.json({ error: conflictMessage }, { status: 409 });
     throw error;
   }
 }
@@ -334,7 +334,7 @@ export async function PATCH(request: Request) {
   if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
 
   try {
-    await prisma.$transaction(
+    await runInventoryTransaction(
       async (transaction) => {
         const transfer = await transaction.traspaso.findFirst({
           where: { id: body.id as number, estado: "EN_TRANSITO" },
@@ -584,13 +584,13 @@ export async function PATCH(request: Request) {
         });
         if (updated.count !== 1) throw new TransferError("El traspaso ya fue procesado.", 409);
       },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 10_000, timeout: 60_000 },
     );
     return NextResponse.json({ ok: true, state: action === "RECIBIR" ? "RECIBIDO" : "CANCELADO" });
   } catch (error) {
     if (error instanceof TransferError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
     }
+    if (isTransactionConflict(error)) return NextResponse.json({ error: conflictMessage }, { status: 409 });
     throw error;
   }
 }

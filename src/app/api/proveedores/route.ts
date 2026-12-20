@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { requirePermission } from "@/lib/require-permission";
 import { prisma } from "@/lib/prisma";
+import { conflictMessage, isTransactionConflict, lockByName, runInventoryTransaction } from "@/lib/inventory-transaction";
 
 const documentPatterns: Record<string, RegExp> = {
   CI: /^[0-9]{7,10}$/,
@@ -18,6 +19,17 @@ function isValidDocument(type: string, value: string) {
   return pattern?.test(value) ?? false;
 }
 
+// «0» es el documento de los proveedores sin NIT registrado.
+function findByDocument(client: Prisma.TransactionClient, numeroDocumento: string) {
+  if (numeroDocumento === "0") return null;
+  return client.proveedor.findFirst({ where: { numeroDocumento }, select: { nombreFiscal: true, estado: true, id: true } });
+}
+
+function duplicateSupplier(supplier: { nombreFiscal: string; estado: string }) {
+  const inactive = supplier.estado === "ACTIVO" ? "" : " (está inactivo)";
+  return NextResponse.json({ error: `Ese documento ya está registrado: ${supplier.nombreFiscal}${inactive}.` }, { status: 409 });
+}
+
 export async function GET() {
   const access = await requirePermission("proveedores", "VER");
   if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
@@ -31,7 +43,6 @@ export async function GET() {
 
   const suppliers = await prisma.proveedor.findMany({
     orderBy: { nombreFiscal: "asc" },
-    take: 500,
     select: {
       id: true,
       tipoDocumento: true,
@@ -101,20 +112,30 @@ export async function POST(request: Request) {
   });
   if (!user) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
 
-  const supplier = await prisma.proveedor.create({
-    data: {
-      nombreFiscal: body.nombreFiscal.trim(),
-      tipoDocumento: body.tipoDocumento,
-      numeroDocumento: body.numeroDocumento.trim().toUpperCase(),
-      telefono,
-      email,
-      direccion,
-      contacto,
-      estado,
-    },
-    select: { id: true, nombreFiscal: true, estado: true },
-  });
-  return NextResponse.json({ supplier }, { status: 201 });
+  const data = {
+    nombreFiscal: body.nombreFiscal.trim(),
+    tipoDocumento: body.tipoDocumento,
+    numeroDocumento: body.numeroDocumento.trim().toUpperCase(),
+    telefono,
+    email,
+    direccion,
+    contacto,
+    estado,
+  };
+  try {
+    // Un alta a la vez: así el mismo documento no se guarda dos veces.
+    const result = await runInventoryTransaction(async (transaction) => {
+      await lockByName(transaction, "proveedores");
+      const existing = await findByDocument(transaction, data.numeroDocumento);
+      if (existing) return { existing };
+      return { supplier: await transaction.proveedor.create({ data, select: { id: true, nombreFiscal: true, estado: true } }) };
+    }, Prisma.TransactionIsolationLevel.ReadCommitted);
+    if ("existing" in result && result.existing) return duplicateSupplier(result.existing);
+    return NextResponse.json({ supplier: result.supplier }, { status: 201 });
+  } catch (error) {
+    if (isTransactionConflict(error)) return NextResponse.json({ error: conflictMessage }, { status: 409 });
+    throw error;
+  }
 }
 
 export async function PATCH(request: Request) {
@@ -188,6 +209,13 @@ export async function PATCH(request: Request) {
   }
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return NextResponse.json({ error: "El correo del proveedor no es válido." }, { status: 400 });
+  }
+  const current = await prisma.proveedor.findUnique({ where: { id: body.id }, select: { numeroDocumento: true } });
+  const documentNumber = body.numeroDocumento.trim().toUpperCase();
+  // Solo si cambia el documento: los repetidos de antes se pueden seguir editando.
+  if (current && current.numeroDocumento !== documentNumber) {
+    const existing = await findByDocument(prisma, documentNumber);
+    if (existing && existing.id !== body.id) return duplicateSupplier(existing);
   }
   try {
     const supplier = await prisma.proveedor.update({

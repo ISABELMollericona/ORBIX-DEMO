@@ -1,8 +1,10 @@
 import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { getBranchAccess } from "@/lib/branch-access";
+import { availableStock, brandNames } from "../lookups";
 import { getBranchPrices } from "@/lib/branch-prices";
 import { discardLot, MovementError, registerIncome, registerOutflow } from "@/lib/inventory-movements";
+import { conflictMessage, isTransactionConflict, runInventoryTransaction } from "@/lib/inventory-transaction";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
 
@@ -97,11 +99,10 @@ export async function GET(request: Request) {
   }
 
   if (params.get("vista") === "productos") {
-    const [products, lots] = await Promise.all([
+    const [products, lots, brands, stock, company, lastMovement] = await Promise.all([
       prisma.producto.findMany({
         where: { estado: "ACTIVO", controlInventario: true },
         orderBy: { nombre: "asc" },
-        take: 5_000,
         select: {
           id: true,
           nombre: true,
@@ -111,8 +112,7 @@ export async function GET(request: Request) {
           codigoBarras: true,
           precioVenta: true,
           precioCompra: true,
-          marca: { select: { nombre: true } },
-          stock: { where: { sucursalId: branchId }, select: { cantidadDisponible: true } },
+          idMarca: true,
         },
       }),
       prisma.lote.findMany({
@@ -126,10 +126,12 @@ export async function GET(request: Request) {
           stockLotes: { select: { cantidad: true } },
         },
       }),
+      brandNames(),
+      availableStock(branchId),
+      prisma.configuracion.findUnique({ where: { clave: "razon_social" }, select: { valor: true } }),
+      // Número «IN…» que le tocaría al próximo ingreso (el ingreso se identifica por el id de su movimiento).
+      prisma.movimientoInventario.aggregate({ _max: { id: true } }),
     ]);
-    const company = await prisma.configuracion.findUnique({ where: { clave: "razon_social" }, select: { valor: true } });
-    // Número «IN…» que le tocaría al próximo ingreso (el ingreso se identifica por el id de su movimiento).
-    const lastMovement = await prisma.movimientoInventario.aggregate({ _max: { id: true } });
     const prices = await getBranchPrices(branchId, products.map((product) => product.id));
     const lotsByProduct = new Map<number, { id: number; numeroLote: string; vencimiento: string; cantidad: number }[]>();
     for (const lot of lots) {
@@ -148,13 +150,13 @@ export async function GET(request: Request) {
       selectedBranchId: branchAccess.consolidated ? "todas" : branchId,
       nextNumber: (lastMovement._max.id ?? 0) + 1,
       products: products.map((product) => {
-        const existencia = product.stock.reduce((sum, row) => sum + Number(row.cantidadDisponible), 0);
+        const existencia = stock.get(product.id) ?? 0;
         const productLots = lotsByProduct.get(product.id) ?? [];
         const withoutLot = existencia - productLots.reduce((sum, lot) => sum + lot.cantidad, 0);
         return {
           id: product.id,
           nombre: product.nombre,
-          marca: product.marca?.nombre ?? "",
+          marca: (product.idMarca && brands.get(product.idMarca)) || "",
           codigoBarras: product.codigoBarras ?? "",
           codigo: product.codigo ?? "",
           ubicacion: product.ubicacion ?? "",
@@ -223,18 +225,11 @@ export async function POST(request: Request) {
 
   const run = async (work: (tx: Prisma.TransactionClient) => Promise<void>) => {
     try {
-      // Neon es remoto: el límite por defecto (5 s) no alcanza con varias líneas.
-      await prisma.$transaction(work, {
-        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
-        maxWait: 10_000,
-        timeout: 60_000,
-      });
+      await runInventoryTransaction(work);
       return null;
     } catch (error) {
       if (error instanceof MovementError) return fail(error.message, error.status);
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034") {
-        return fail("El inventario cambió durante la operación. Vuelve a intentarlo.", 409);
-      }
+      if (isTransactionConflict(error)) return fail(conflictMessage, 409);
       console.error("No se pudo registrar el movimiento de inventario.", error);
       return fail("No se pudo registrar el movimiento por un error interno.", 500);
     }

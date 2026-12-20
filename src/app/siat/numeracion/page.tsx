@@ -241,7 +241,7 @@ export default function SiatNumberingPage() {
       {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</p>}
       {success && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">{success}</p>}
 
-      <section className="grid gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm xl:grid-cols-[1fr_320px]">
+      <section className="grid gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm grid-cols-[minmax(0,1fr)] xl:grid-cols-[minmax(0,1fr)_320px]">
         <div className="gg-min0">
           <form onSubmit={applySearch} className="flex flex-col gap-2 sm:flex-row">
             <label className="relative flex-1"><Search size={15} className="absolute left-3 top-3 text-slate-400" /><input value={search} maxLength={100} onChange={(event) => setSearch(event.target.value)} placeholder="Número, cliente o NIT/CI" className="h-10 w-full rounded-xl border border-slate-200 pl-9 pr-3 text-sm" /></label>

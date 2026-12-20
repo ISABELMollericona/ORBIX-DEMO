@@ -1,11 +1,13 @@
 import { isIP } from "node:net";
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
+import { runLocked } from "@/lib/admin-lock";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
 
 const profilePrefix = "printer-profile:";
 const defaultKey = "printer-default-id";
+const printersLock = "orbix:impresoras";
 const profileIdPattern = /^[\da-f]{8}-[\da-f]{4}-[1-8][\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i;
 const connectionTypes = ["usb", "network", "serial"] as const;
 type ConnectionType = (typeof connectionTypes)[number];
@@ -252,7 +254,7 @@ export async function POST(request: Request) {
   };
 
   try {
-    await prisma.$transaction(async (transaction) => {
+    await runLocked(printersLock, async (transaction) => {
       const profiles = await transaction.configuracion.findMany({
         where: { clave: { startsWith: profilePrefix } },
         select: { clave: true, valor: true },
@@ -305,7 +307,7 @@ export async function DELETE(request: Request) {
   if (!isProfileId(id)) return NextResponse.json({ error: "El identificador de impresora no es válido." }, { status: 400 });
 
   const profileKey = `${profilePrefix}${id}`;
-  const deleted = await prisma.$transaction(async (transaction) => {
+  const deleted = await runLocked(printersLock, async (transaction) => {
     const profile = await transaction.configuracion.findUnique({ where: { clave: profileKey }, select: { id: true } });
     if (!profile) return false;
     const currentDefault = await transaction.configuracion.findUnique({

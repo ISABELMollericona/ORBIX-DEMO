@@ -1,6 +1,7 @@
 import bcrypt from "bcryptjs";
 import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
+import { closeSessionsQuery } from "@/lib/open-sessions";
 import { prisma } from "@/lib/prisma";
 import { activePermissions, canAssignRole, denied, getOperator, isLastActiveAdmin, recordAudit } from "@/lib/privileges";
 import { requirePermission } from "@/lib/require-permission";
@@ -57,6 +58,8 @@ export async function PATCH(request: Request, { params }: RouteContext) {
       data: { estado: input.estado },
       select: { id: true, estado: true },
     });
+    // Al desactivar, y también al reactivar, para que no revivan sesiones antiguas.
+    if (user.estado !== target.estado) await (await closeSessionsQuery(id))();
     await recordAudit(request, operator.id, "usuarios", "CAMBIAR_ESTADO_USUARIO", id, { estado: target.estado }, { estado: user.estado });
     return NextResponse.json({ user, message: user.estado === "ACTIVO" ? "Usuario activado" : "Usuario desactivado" });
   }
@@ -104,6 +107,7 @@ export async function PATCH(request: Request, { params }: RouteContext) {
       },
       select: { id: true, username: true, idRol: true, estado: true },
     });
+    if (password || user.estado !== target.estado) await (await closeSessionsQuery(id))();
     await recordAudit(request, operator.id, "usuarios", "EDITAR_USUARIO", id, { id_rol: target.idRol }, {
       username: user.username,
       id_rol: user.idRol,

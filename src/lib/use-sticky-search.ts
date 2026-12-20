@@ -7,10 +7,18 @@ const floatClass = "orbix-float-search";
 /** Alto máximo de una barra de búsqueda con sus filtros. */
 const maxBarHeight = 200;
 
+/** Lo que delata que el bloque ya es la pantalla entera (aunque sea baja porque la lista está vacía). */
+const notPartOfBar = '.orbix-modal-overlay, [aria-modal="true"], table, ul';
+
 /** El bloque que acompaña al buscador: se sube hasta que el padre ya contiene también la lista. */
 function findBar(input: HTMLElement, main: HTMLElement): HTMLElement | null {
   let bar: HTMLElement = input;
-  while (bar.parentElement && bar.parentElement !== main && bar.parentElement.offsetHeight <= maxBarHeight) {
+  while (
+    bar.parentElement &&
+    bar.parentElement !== main &&
+    bar.parentElement.offsetHeight <= maxBarHeight &&
+    !bar.parentElement.querySelector(notPartOfBar)
+  ) {
     bar = bar.parentElement;
   }
   return bar === input ? input.parentElement : bar;

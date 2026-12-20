@@ -21,7 +21,26 @@ type Movement = {
   estado: string;
 };
 
-// Ventas, compras y movimientos manuales del período, como en CHAVIX.
+// Parte de cada compra que no se pagó al registrarla (compras a crédito).
+async function purchaseCredit(sucursalId: number | { in: number[] }) {
+  const accounts = await prisma.cuentasPorPagar.findMany({ where: { idCompra: { not: null } }, select: { id: true, idCompra: true, monto: true, estado: true } });
+  const live = new Map(accounts.filter((account) => account.estado !== "ANULADA").map((account) => [account.idCompra!, Number(account.monto)]));
+  const purchases = await prisma.compra.findMany({
+    where: { sucursalId, estado: { not: "ANULADA" }, OR: [{ totalSaldo: { gt: 0 } }, { id: { in: accounts.map((account) => account.idCompra!) } }] },
+    select: { id: true, fechaFactura: true, totalPagar: true, totalSaldo: true },
+  });
+  const byPurchase = new Map(purchases.map((purchase) => [purchase.id, {
+    amount: Math.min(live.get(purchase.id) ?? Number(purchase.totalSaldo), Number(purchase.totalPagar)),
+    date: purchase.fechaFactura,
+  }]));
+  // Compra que pasó a contado (cuenta anulada): ya cuenta entera, sus pagos antiguos no se suman otra vez.
+  const voided = accounts
+    .filter((account) => account.estado === "ANULADA" && byPurchase.has(account.idCompra!))
+    .map((account) => `CXP#${account.id}`);
+  return { byPurchase, voided };
+}
+
+// Ventas, compras, cobros, pagos y movimientos manuales del período.
 export async function GET(request: Request) {
   const context = await financeContext("VER");
   if ("response" in context) return context.response;
@@ -40,12 +59,17 @@ export async function GET(request: Request) {
   const to = dayEnd(hasta)!;
   const fromDay = new Date(`${desde}T00:00:00.000Z`);
   const toDay = new Date(`${hasta}T00:00:00.000Z`);
-  const salesWhere = { sucursalId, estado: { not: "ANULADA" } };
+  // Flujo de caja es dinero: la venta a crédito entra cuando se cobra, y la compra por pagar sale cuando se paga.
+  const salesWhere = { sucursalId, estado: { not: "ANULADA" }, NOT: { metodoPago: "CREDITO" } };
   const purchasesWhere = { sucursalId, estado: { not: "ANULADA" } };
   const manualWhere = { sucursalId, estado: "ACTIVO" };
   const byUser = responsable ? { usuario: { is: { nombre: responsable } } } : {};
 
-  const [sales, purchases, manual, prevSales, prevPurchases, prevManual] = await Promise.all([
+  const names = Promise.all([userNames(), companyName()]);
+  const credit = await purchaseCredit(sucursalId);
+  const debtPayments = { sucursalId, OR: [{ tipo: "INGRESO", referencia: { startsWith: "CXC#" } }, { tipo: "EGRESO", referencia: { startsWith: "CXP#" }, NOT: { referencia: { in: credit.voided } } }] };
+
+  const [sales, purchases, manual, prevSales, prevPurchases, prevManual, settlements, prevSettlements] = await Promise.all([
     !tipo || tipo === "VENTA"
       ? prisma.factura.findMany({
           where: {
@@ -93,7 +117,25 @@ export async function GET(request: Request) {
       where: { ...manualWhere, fecha: { lt: fromDay } },
       _sum: { monto: true },
     }),
+    !tipo || tipo === "VENTA" || tipo === "COMPRA"
+      ? prisma.cobroIngreso.findMany({
+          where: {
+            ...debtPayments,
+            createdAt: { gte: from, lte: to },
+            ...(tipo ? { tipo: tipo === "VENTA" ? "INGRESO" : "EGRESO" } : {}),
+            ...(metodo ? { metodoPago: { contains: metodo, mode: "insensitive" as const } } : {}),
+          },
+        })
+      : [],
+    prisma.cobroIngreso.groupBy({
+      by: ["tipo"],
+      where: { ...debtPayments, createdAt: { lt: from } },
+      _sum: { monto: true },
+    }),
   ]);
+  const users = new Map((settlements.length
+    ? await prisma.usuario.findMany({ select: { id: true, nombre: true } })
+    : []).map((user) => [user.id, user.nombre]));
 
   const movimientos: Movement[] = [
     ...sales.map((sale) => ({
@@ -110,7 +152,23 @@ export async function GET(request: Request) {
       responsable: sale.usuario?.nombre ?? "",
       estado: "ACTIVO",
     })),
-    ...purchases.map((purchase) => ({
+    ...settlements
+      .map((row) => ({
+        id: row.id,
+        fecha: boliviaDay(row.createdAt),
+        tipoDocumento: row.tipo === "INGRESO" ? "Cobro" : "Pago",
+        nroDocumento: String(row.id),
+        nroFactura: null,
+        deudorAcreedor: "",
+        glosa: row.concepto,
+        metodoPago: row.metodoPago ?? "",
+        ingreso: row.tipo === "INGRESO" ? Number(row.monto) : 0,
+        salida: row.tipo === "EGRESO" ? Number(row.monto) : 0,
+        responsable: users.get(row.idUsuario ?? 0) ?? "",
+        estado: "ACTIVO",
+      }))
+      .filter((row) => !responsable || row.responsable === responsable),
+    ...purchases.filter((purchase) => Number(purchase.totalPagar) > (credit.byPurchase.get(purchase.id)?.amount ?? 0)).map((purchase) => ({
       id: purchase.id,
       fecha: purchase.fechaFactura ? boliviaDay(purchase.fechaFactura) : "",
       tipoDocumento: "Compra",
@@ -120,7 +178,7 @@ export async function GET(request: Request) {
       glosa: `COMPRA - ${purchase.glosa || purchase.razonSocial || ""}`,
       metodoPago: purchase.formaPago ?? "",
       ingreso: 0,
-      salida: Number(purchase.totalPagar),
+      salida: Number(purchase.totalPagar) - (credit.byPurchase.get(purchase.id)?.amount ?? 0),
       responsable: purchase.usuario?.nombre ?? "-",
       estado: "ACTIVO",
     })),
@@ -141,13 +199,17 @@ export async function GET(request: Request) {
   ].sort((a, b) => a.fecha.localeCompare(b.fecha));
 
   const previous = (kind: string) => Number(prevManual.find((row) => row.tipo === kind)?._sum.monto ?? 0);
+  const settled = (kind: string) => Number(prevSettlements.find((row) => row.tipo === kind)?._sum.monto ?? 0);
+  const prevCredit = [...credit.byPurchase.values()]
+    .filter((purchase) => purchase.date !== null && purchase.date < from)
+    .reduce((sum, purchase) => sum + purchase.amount, 0);
   const saldoAnterior =
-    Number(prevSales._sum.total ?? 0) + previous("INGRESO")
-    - Number(prevPurchases._sum.totalPagar ?? 0) - previous("SALIDA");
+    Number(prevSales._sum.total ?? 0) + previous("INGRESO") + settled("INGRESO")
+    - (Number(prevPurchases._sum.totalPagar ?? 0) - prevCredit) - previous("SALIDA") - settled("EGRESO");
   const totalIngreso = movimientos.reduce((sum, row) => sum + row.ingreso, 0);
   const totalSalida = movimientos.reduce((sum, row) => sum + row.salida, 0);
   const round = (value: number) => Math.round(value * 100) / 100;
-  const [responsables, empresa] = await Promise.all([userNames(), companyName()]);
+  const [responsables, empresa] = await names;
 
   return NextResponse.json({
     movimientos,
@@ -180,8 +242,7 @@ export async function POST(request: Request) {
   if (!paymentMethods.includes(metodoPago)) return fail("Seleccione el método de pago");
 
   const concepto = text(body.concepto);
-  const movement = await prisma.flujoCajaMovimiento.create({
-    data: {
+  const data = {
       tipo,
       fecha: new Date(`${fecha}T00:00:00.000Z`),
       nroDocumento: text(body.nroDocumento, 100) || null,
@@ -194,8 +255,18 @@ export async function POST(request: Request) {
       responsable: text(body.responsable) || null,
       sucursalId: context.branchId,
       idUsuario: context.userId,
-    },
-  });
+  };
+  // Un mismo envío repetido (doble clic o reintento) no se guarda dos veces.
+  const movement = await prisma.$transaction(async (transaction) => {
+    const key = JSON.stringify(data);
+    await transaction.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
+    const repeated = await transaction.flujoCajaMovimiento.findFirst({
+      where: { ...data, estado: "ACTIVO", createdAt: { gte: new Date(Date.now() - 60_000) } },
+      select: { id: true },
+    });
+    return repeated ? null : transaction.flujoCajaMovimiento.create({ data });
+  }, { maxWait: 10_000, timeout: 30_000 });
+  if (!movement) return fail("Este movimiento ya se registró hace un momento. Revisa la lista antes de repetirlo.", 409);
   await recordAudit(request, context.userId, "flujo_caja_movimientos", `${tipo}_MANUAL_CAJA`, movement.id, null, {
     monto, metodo_pago: metodoPago, concepto: concepto || null,
   });

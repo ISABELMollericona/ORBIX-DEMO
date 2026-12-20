@@ -1,5 +1,6 @@
 import bcrypt from "bcryptjs";
 import { NextResponse } from "next/server";
+import { closeSessionsQuery } from "@/lib/open-sessions";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/require-admin";
 
@@ -201,6 +202,7 @@ export async function POST(request: Request) {
       ]);
       return NextResponse.json({ ok: true, result: { action: body.action, sessionId: session.id } });
     }
+    const closeSessions = await closeSessionsQuery(body.userId as number);
     const result = await prisma.$transaction(async (transaction) => {
       const target = await transaction.usuario.findUnique({
         where: { id: body.userId as number },
@@ -250,6 +252,8 @@ export async function POST(request: Request) {
       });
       return { action: body.action, userId: target.id };
     });
+    // Cambio de estado o de contraseña: quien ya estaba dentro tiene que volver a entrar.
+    await closeSessions();
     return NextResponse.json({ ok: true, result });
   } catch (error) {
     if (error instanceof SecurityActionError) {

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { availableStock, brandNames } from "../lookups";
 import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
@@ -86,7 +87,7 @@ export async function GET(request: Request) {
   if (report !== "general" && report !== "es") return fail("Informe inválido.", 400);
 
   const category = id(params.get("categoria"));
-  const products = await prisma.producto.findMany({
+  const [products, brands, stock] = await Promise.all([prisma.producto.findMany({
     where: {
       controlInventario: true,
       ...(id(params.get("marca")) ? { idMarca: id(params.get("marca")) } : {}),
@@ -102,10 +103,9 @@ export async function GET(request: Request) {
       nombre: true,
       precioCompra: true,
       precioVenta: true,
-      marca: { select: { nombre: true } },
-      stock: { where: { sucursalId: branchId }, select: { cantidadDisponible: true } },
+      idMarca: true,
     },
-  });
+  }), brandNames(), availableStock(branchId)]);
   const onlyStock = params.get("soloStock") === "1";
   const filter = params.get("filtro");
   const rows = products
@@ -113,11 +113,11 @@ export async function GET(request: Request) {
       id: product.id,
       codigo: product.codigo ?? "",
       nombre: product.nombre,
-      marca: product.marca?.nombre ?? "",
+      marca: (product.idMarca && brands.get(product.idMarca)) || "",
       codigoBarras: product.codigoBarras ?? "",
       precioCompra: Number(product.precioCompra),
       precioVenta: Number(product.precioVenta),
-      stock: product.stock.reduce((sum, row) => sum + Number(row.cantidadDisponible), 0),
+      stock: stock.get(product.id) ?? 0,
     }))
     .filter((row) => !onlyStock || row.stock > 0)
     .filter((row) =>

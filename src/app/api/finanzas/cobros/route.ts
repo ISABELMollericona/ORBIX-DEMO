@@ -62,6 +62,8 @@ export async function POST(request: Request) {
   try {
     const collection = await prisma.$transaction(
       async (transaction) => {
+        // Los cobros de la misma cuenta hacen fila; los de cuentas distintas no se estorban.
+        await transaction.$queryRaw`SELECT id FROM cuentas_por_cobrar WHERE id = ${accountId} FOR UPDATE`;
         const account = await transaction.cuentasPorCobrar.findFirst({
           where: {
             id: accountId,
@@ -103,7 +105,9 @@ export async function POST(request: Request) {
             },
             select: { id: true },
           });
-          if (!cashier) {
+          // Se marca la caja para que un cierre simultáneo no la cierre sin contar este cobro.
+          const held = cashier && await transaction.$executeRaw`UPDATE caja_sesiones SET estado = estado WHERE id = ${cashier.id} AND estado = 'ABIERTA'`;
+          if (!held) {
             throw new CollectionError("Abre una caja en esta sucursal antes de cobrar en efectivo.", 409);
           }
         }
@@ -160,16 +164,16 @@ export async function POST(request: Request) {
           status: nextState,
         };
       },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, maxWait: 15_000, timeout: 30_000 },
     );
     return NextResponse.json({ collection }, { status: 201 });
   } catch (error) {
     if (error instanceof CollectionError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
     }
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034") {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && ["P2028", "P2034"].includes(error.code)) {
       return NextResponse.json({
-        error: "El saldo cambió durante el cobro. Actualiza la página e inténtalo otra vez.",
+        error: "Hay muchos cobros a la vez. El cobro no se guardó: inténtalo otra vez.",
       }, { status: 409 });
     }
     throw error;

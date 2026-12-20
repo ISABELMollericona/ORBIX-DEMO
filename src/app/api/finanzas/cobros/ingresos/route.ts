@@ -30,18 +30,27 @@ export async function POST(request: Request) {
   if (!monto) return fail("El monto debe ser mayor a cero");
   if (!paymentMethods.includes(medioPago)) return fail("Seleccione el medio de pago");
 
-  const cobro = await prisma.cobroRegistrado.create({
-    data: {
-      numeroFactura,
-      cliente,
-      monto,
-      medioPago,
-      referencia: text(body.referencia) || null,
-      observaciones: text(body.observaciones, 2000) || null,
-      idUsuario: context.userId,
-      sucursalId: context.branchId,
-    },
-  });
+  const data = {
+    numeroFactura,
+    cliente,
+    monto,
+    medioPago,
+    referencia: text(body.referencia) || null,
+    observaciones: text(body.observaciones, 2000) || null,
+    idUsuario: context.userId,
+    sucursalId: context.branchId,
+  };
+  // Un mismo envío repetido (doble clic o reintento) no se guarda dos veces.
+  const cobro = await prisma.$transaction(async (transaction) => {
+    const key = JSON.stringify(data);
+    await transaction.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
+    const repeated = await transaction.cobroRegistrado.findFirst({
+      where: { ...data, estado: "REGISTRADO", createdAt: { gte: new Date(Date.now() - 60_000) } },
+      select: { id: true },
+    });
+    return repeated ? null : transaction.cobroRegistrado.create({ data });
+  }, { maxWait: 10_000, timeout: 30_000 });
+  if (!cobro) return fail("Este cobro ya se registró hace un momento. Revisa la lista antes de repetirlo.", 409);
   await recordAudit(request, context.userId, "cobros_ingresos", "REGISTRAR_COBRO", cobro.id, null, {
     monto, medio_pago: medioPago, numero_factura: numeroFactura,
   });

@@ -125,6 +125,7 @@ export function ModuleToolbar({
         <button
           type="button"
           aria-label="Opciones"
+          data-toolbar-options
           aria-expanded={menuOpen}
           onClick={() => setMenuOpen((open) => !open)}
           className="grid size-8 place-items-center rounded text-slate-600 hover:bg-slate-100"

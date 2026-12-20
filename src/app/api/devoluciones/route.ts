@@ -3,6 +3,8 @@ import { NextResponse } from "next/server";
 import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
+import { cashOnHandCents, creditNoteReturns, paidShareCents, returnableByLine } from "@/lib/sale-money";
+import { BusySalesError, runMoneyTransaction } from "@/lib/sale-transaction";
 
 class ReturnError extends Error {
   constructor(message: string, readonly status: number) {
@@ -73,58 +75,37 @@ export async function GET() {
       },
     }),
   ]);
-  const activeReturns =
-    invoices.length === 0
-      ? []
-      : await prisma.devolucionVenta.findMany({
-          where: {
-            idFactura: { in: invoices.map((invoice) => invoice.id) },
-            estado: { in: ["PENDIENTE", "AUTORIZADA", "COMPLETADA"] },
-          },
-          select: {
-            idFactura: true,
-            idProducto: true,
-            idDetalleFactura: true,
-            cantidad: true,
-          },
-        });
-  const reservedByDetail = new Map<number, number>();
-  const legacyReservedByProduct = new Map<string, number>();
-  for (const item of activeReturns) {
-    if (item.idDetalleFactura !== null) {
-      reservedByDetail.set(
-        item.idDetalleFactura,
-        (reservedByDetail.get(item.idDetalleFactura) ?? 0) + Number(item.cantidad),
-      );
-    } else {
-      const key = `${item.idFactura}:${item.idProducto}`;
-      legacyReservedByProduct.set(
-        key,
-        (legacyReservedByProduct.get(key) ?? 0) + Number(item.cantidad),
-      );
-    }
+  const invoiceIds = invoices.map((invoice) => invoice.id);
+  const [activeReturns, noteReturns] = await Promise.all([
+    prisma.devolucionVenta.findMany({
+      where: {
+        idFactura: { in: invoiceIds },
+        idNotaCredito: null,
+        estado: { in: ["PENDIENTE", "AUTORIZADA", "COMPLETADA"] },
+      },
+      select: { idFactura: true, idProducto: true, idDetalleFactura: true, cantidad: true },
+    }),
+    creditNoteReturns(prisma, invoiceIds),
+  ]);
+  const returnedByInvoice = new Map<number, { idProducto: number; idDetalleFactura: number | null; cantidad: unknown }[]>();
+  for (const item of [...activeReturns, ...noteReturns]) {
+    returnedByInvoice.set(item.idFactura, [...(returnedByInvoice.get(item.idFactura) ?? []), item]);
   }
-  const legacyRemaining = new Map(legacyReservedByProduct);
 
   return NextResponse.json({
-    invoices: invoices.map((invoice) => ({
-      ...invoice,
-      montoTotal: Number(invoice.montoTotal),
-      detalles: invoice.detalles.map((detail) => {
-        const key = `${invoice.id}:${detail.idProducto}`;
-        const linkedReserved = reservedByDetail.get(detail.id) ?? 0;
-        const availableBeforeLegacy = Math.max(0, Number(detail.cantidad) - linkedReserved);
-        const legacyAvailable = legacyRemaining.get(key) ?? 0;
-        const legacyAssigned = Math.min(availableBeforeLegacy, legacyAvailable);
-        legacyRemaining.set(key, legacyAvailable - legacyAssigned);
-        return {
+    invoices: invoices.map((invoice) => {
+      const available = returnableByLine(invoice.detalles, returnedByInvoice.get(invoice.id) ?? []);
+      return {
+        ...invoice,
+        montoTotal: Number(invoice.montoTotal),
+        detalles: invoice.detalles.map((detail) => ({
           ...detail,
           cantidad: Number(detail.cantidad),
           precioUnitario: Number(detail.precioUnitario),
-          cantidadDisponible: availableBeforeLegacy - legacyAssigned,
-        };
-      }),
-    })),
+          cantidadDisponible: available.get(detail.id) ?? 0,
+        })),
+      };
+    }),
     returns: returns.map((item) => ({
       ...item,
       cantidad: Number(item.cantidad),
@@ -173,7 +154,7 @@ export async function POST(request: Request) {
       : null;
 
   try {
-    const returnRequest = await prisma.$transaction(
+    const returnRequest = await runMoneyTransaction(
       async (transaction) => {
         const invoice = await transaction.factura.findFirst({
           where: {
@@ -208,54 +189,25 @@ export async function POST(request: Request) {
           throw new ReturnError("Este producto se devuelve en unidades enteras.", 400);
         }
 
-        const [invoiceLines, productReturns, lineReturns, legacyReturns] = await Promise.all([
+        const [invoiceLines, returns, noteReturns] = await Promise.all([
           transaction.detalleFactura.findMany({
             where: { idFactura: invoice.id, idProducto: line.idProducto },
-            orderBy: { id: "asc" },
-            select: { id: true, cantidad: true },
+            select: { id: true, idProducto: true, cantidad: true },
           }),
-          transaction.devolucionVenta.aggregate({
+          transaction.devolucionVenta.findMany({
             where: {
               idFactura: invoice.id,
               idProducto: line.idProducto,
+              idNotaCredito: null,
               estado: { in: ["PENDIENTE", "AUTORIZADA", "COMPLETADA"] },
             },
-            _sum: { cantidad: true },
+            select: { idDetalleFactura: true, idProducto: true, cantidad: true },
           }),
-          transaction.devolucionVenta.aggregate({
-            where: {
-              idDetalleFactura: line.id,
-              estado: { in: ["PENDIENTE", "AUTORIZADA", "COMPLETADA"] },
-            },
-            _sum: { cantidad: true },
-          }),
-          transaction.devolucionVenta.aggregate({
-            where: {
-              idFactura: invoice.id,
-              idProducto: line.idProducto,
-              idDetalleFactura: null,
-              estado: { in: ["PENDIENTE", "AUTORIZADA", "COMPLETADA"] },
-            },
-            _sum: { cantidad: true },
-          }),
+          creditNoteReturns(transaction, [invoice.id]),
         ]);
-        let legacyRemaining = Number(legacyReturns._sum?.cantidad ?? 0);
-        let legacyForLine = 0;
-        for (const invoiceLine of invoiceLines) {
-          const reserved = Math.min(Number(invoiceLine.cantidad), legacyRemaining);
-          if (invoiceLine.id === line.id) legacyForLine = reserved;
-          legacyRemaining -= reserved;
-        }
-
-        const alreadyRequested = Number(productReturns._sum?.cantidad ?? 0);
-        const soldTotal = invoiceLines.reduce((sum, invoiceLine) => sum + Number(invoiceLine.cantidad), 0);
-        if (alreadyRequested + (body.quantity as number) > soldTotal) {
+        const available = returnableByLine(invoiceLines, [...returns, ...noteReturns]).get(line.id) ?? 0;
+        if (Math.round((body.quantity as number) * 1000) > Math.round(available * 1000)) {
           throw new ReturnError("La cantidad solicitada supera las unidades todavía disponibles para devolución.", 409);
-        }
-        const lineReserved =
-          Number(lineReturns._sum?.cantidad ?? 0) + legacyForLine;
-        if (lineReserved + (body.quantity as number) > Number(line.cantidad)) {
-          throw new ReturnError("La cantidad solicitada supera las unidades disponibles de este lote.", 409);
         }
 
         return transaction.devolucionVenta.create({
@@ -273,12 +225,14 @@ export async function POST(request: Request) {
           select: { id: true, idFactura: true, cantidad: true, estado: true },
         });
       },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     );
     return NextResponse.json({ returnRequest }, { status: 201 });
   } catch (error) {
     if (error instanceof ReturnError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    if (error instanceof BusySalesError) {
+      return NextResponse.json({ error: error.message }, { status: 409 });
     }
     throw error;
   }
@@ -320,7 +274,7 @@ export async function PATCH(request: Request) {
       : null;
 
   try {
-    const result = await prisma.$transaction(
+    const result = await runMoneyTransaction(
       async (transaction) => {
         const requestReturn = await transaction.devolucionVenta.findFirst({
           where: { id: body.id as number, estado: "PENDIENTE" },
@@ -332,6 +286,8 @@ export async function PATCH(request: Request) {
                 estado: true,
                 tipoVenta: true,
                 metodoPago: true,
+                montoTotal: true,
+                detalles: { select: { idProducto: true, cantidad: true, subtotal: true } },
               },
             },
             producto: { select: { id: true, nombre: true, controlInventario: true, granel: true } },
@@ -388,7 +344,7 @@ export async function PATCH(request: Request) {
             ? await transaction.cajaSesion.findFirst({
                 where: { idUsuario: access.userId, sucursalId: branchId, estado: "ABIERTA" },
                 orderBy: { fechaApertura: "desc" },
-                select: { id: true },
+                select: { id: true, sucursalId: true, montoApertura: true, bancoQrApertura: true, fechaApertura: true },
               })
             : null;
         if (requestReturn.factura.metodoPago === "EFECTIVO" && !cashier) {
@@ -427,69 +383,44 @@ export async function PATCH(request: Request) {
           throw new ReturnError("El producto no pertenece a la venta original.", 409);
         }
 
-        const [saleLines, productReturns, lineReturns, legacyReturns] = await Promise.all([
+        // Solo cuenta lo que ya se devolvió; las otras solicitudes pendientes todavía no salieron.
+        const [saleLines, previousReturns, noteReturns] = await Promise.all([
           transaction.detalleFactura.findMany({
             where: { idFactura: requestReturn.idFactura, idProducto: requestReturn.idProducto },
-            orderBy: { id: "asc" },
-            select: { id: true, cantidad: true },
+            select: { id: true, idProducto: true, cantidad: true },
           }),
-          transaction.devolucionVenta.aggregate({
+          transaction.devolucionVenta.findMany({
             where: {
               idFactura: requestReturn.idFactura,
-              idProducto: requestReturn.idProducto,
+              idNotaCredito: null,
               id: { not: requestReturn.id },
-              estado: { in: ["PENDIENTE", "AUTORIZADA", "COMPLETADA"] },
+              estado: { in: ["AUTORIZADA", "COMPLETADA"] },
             },
-            _sum: { cantidad: true },
+            select: { idDetalleFactura: true, idProducto: true, cantidad: true },
           }),
-          transaction.devolucionVenta.aggregate({
-            where: {
-              idDetalleFactura: saleLine.id,
-              id: { not: requestReturn.id },
-              estado: { in: ["PENDIENTE", "AUTORIZADA", "COMPLETADA"] },
-            },
-            _sum: { cantidad: true },
-          }),
-          transaction.devolucionVenta.aggregate({
-            where: {
-              idFactura: requestReturn.idFactura,
-              idProducto: requestReturn.idProducto,
-              idDetalleFactura: null,
-              id: { not: requestReturn.id },
-              estado: { in: ["PENDIENTE", "AUTORIZADA", "COMPLETADA"] },
-            },
-            _sum: { cantidad: true },
-          }),
+          creditNoteReturns(transaction, [requestReturn.idFactura]),
         ]);
         const returnQuantity = new Prisma.Decimal(requestReturn.cantidad);
         const returnQuantityNumber = Number(returnQuantity);
-        const soldTotal = saleLines.reduce((sum, line) => sum + Number(line.cantidad), 0);
-        if (Number(productReturns._sum?.cantidad ?? 0) + returnQuantityNumber > soldTotal) {
-          throw new ReturnError("La cantidad aprobada supera las unidades disponibles de la venta.", 409);
-        }
-        let legacyRemaining = Number(legacyReturns._sum?.cantidad ?? 0);
-        let legacyForLine = 0;
-        for (const line of saleLines) {
-          const reserved = Math.min(Number(line.cantidad), legacyRemaining);
-          if (line.id === saleLine.id) legacyForLine = reserved;
-          legacyRemaining -= reserved;
-        }
-        if (
-          Number(lineReturns._sum?.cantidad ?? 0) + legacyForLine + returnQuantityNumber >
-          Number(saleLine.cantidad)
-        ) {
-          throw new ReturnError("La cantidad aprobada supera las unidades disponibles del lote original.", 409);
+        const returnedBefore = [...previousReturns, ...noteReturns];
+        const available = returnableByLine(
+          saleLines,
+          returnedBefore.filter((item) => item.idProducto === requestReturn.idProducto),
+        ).get(saleLine.id) ?? 0;
+        if (Math.round(returnQuantityNumber * 1000) > Math.round(available * 1000)) {
+          throw new ReturnError("Esas unidades ya se devolvieron (por devolución o por nota de crédito).", 409);
         }
 
-        const refundCents =
-          Math.round(
-            Math.round(Number(saleLine.precioUnitario) * 100) *
-            Number(returnQuantity),
-          );
+        const refundCents = paidShareCents(requestReturn.factura, returnedBefore, [
+          { idProducto: requestReturn.idProducto, cantidad: returnQuantity },
+        ]);
         if (!Number.isSafeInteger(refundCents) || refundCents <= 0) {
           throw new ReturnError("El monto del reembolso no es válido.", 409);
         }
         const refund = new Prisma.Decimal((refundCents / 100).toFixed(2));
+        if (cashier && refundCents > (await cashOnHandCents(transaction, access.userId, cashier))) {
+          throw new ReturnError("No hay suficiente efectivo en caja para devolver el dinero.", 409);
+        }
         if (requestReturn.producto.controlInventario) {
           const lot = saleLine.idLote
             ? await transaction.lote.findFirst({
@@ -607,12 +538,14 @@ export async function PATCH(request: Request) {
         if (updated.count !== 1) throw new ReturnError("La solicitud ya fue procesada.", 409);
         return { state: "COMPLETADA", refund: Number(refund) };
       },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     );
     return NextResponse.json(result);
   } catch (error) {
     if (error instanceof ReturnError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    if (error instanceof BusySalesError) {
+      return NextResponse.json({ error: error.message }, { status: 409 });
     }
     throw error;
   }

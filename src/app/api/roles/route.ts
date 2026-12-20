@@ -1,4 +1,6 @@
+import type { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
+import { runLocked } from "@/lib/admin-lock";
 import { permissionCatalogBySlug, permissionCategories } from "@/lib/permission-catalog";
 import { prisma } from "@/lib/prisma";
 import { isDatabaseUnavailableError } from "@/lib/database-errors";
@@ -105,8 +107,10 @@ function parseRole(input: Record<string, unknown>) {
   return { data: { nombre, descripcion, estado: input.estado === 0 ? 0 : 1 } } as const;
 }
 
-async function nameTaken(nombre: string, exceptId?: number) {
-  return prisma.rol.findFirst({
+const rolesLock = "orbix:roles";
+
+async function nameTaken(transaction: Prisma.TransactionClient, nombre: string, exceptId?: number) {
+  return transaction.rol.findFirst({
     where: { nombre: { equals: nombre, mode: "insensitive" }, ...(exceptId ? { id: { not: exceptId } } : {}) },
     select: { id: true },
   });
@@ -119,13 +123,14 @@ export async function POST(request: Request) {
   if (!body) return NextResponse.json({ error: "Solicitud inválida." }, { status: 400 });
   const parsed = parseRole(body);
   if ("error" in parsed) return NextResponse.json({ error: parsed.error }, { status: 400 });
-  if (await nameTaken(parsed.data.nombre)) {
-    return NextResponse.json({ error: `Ya existe un rol con el nombre "${parsed.data.nombre}".` }, { status: 409 });
-  }
-  const role = await prisma.rol.create({
-    data: { ...parsed.data, esAdmin: false },
-    select: { id: true, nombre: true, estado: true },
+  const role = await runLocked(rolesLock, async (transaction) => {
+    if (await nameTaken(transaction, parsed.data.nombre)) return null;
+    return transaction.rol.create({
+      data: { ...parsed.data, esAdmin: false },
+      select: { id: true, nombre: true, estado: true },
+    });
   });
+  if (!role) return NextResponse.json({ error: `Ya existe un rol con el nombre "${parsed.data.nombre}".` }, { status: 409 });
   await recordAudit(request, access.userId, "roles", "CREAR_ROL", role.id, null, { nombre: role.nombre, estado: role.estado });
   return NextResponse.json({ role, message: "Rol creado correctamente" }, { status: 201 });
 }
@@ -158,9 +163,6 @@ export async function PATCH(request: Request) {
     } else {
       const parsed = parseRole(body);
       if ("error" in parsed) return NextResponse.json({ error: parsed.error }, { status: 400 });
-      if (await nameTaken(parsed.data.nombre, role.id)) {
-        return NextResponse.json({ error: `Ya existe un rol con el nombre "${parsed.data.nombre}".` }, { status: 409 });
-      }
       data = parsed.data;
     }
     // Nunca dejar el sistema sin un administrador que pueda entrar.
@@ -172,11 +174,15 @@ export async function PATCH(request: Request) {
         return NextResponse.json({ error: "No se puede desactivar al ultimo administrador activo." }, { status: 422 });
       }
     }
-    const updated = await prisma.rol.update({
-      where: { id: role.id },
-      data,
-      select: { id: true, nombre: true, estado: true },
+    const updated = await runLocked(rolesLock, async (transaction) => {
+      if (data.nombre && (await nameTaken(transaction, data.nombre, role.id))) return null;
+      return transaction.rol.update({
+        where: { id: role.id },
+        data,
+        select: { id: true, nombre: true, estado: true },
+      });
     });
+    if (!updated) return NextResponse.json({ error: `Ya existe un rol con el nombre "${data.nombre}".` }, { status: 409 });
     await recordAudit(
       request,
       operator.id,
@@ -206,7 +212,7 @@ export async function PATCH(request: Request) {
   // Solo se otorgan y retiran permisos que el propio operador posee.
   if (selected.some((id) => !operator.permissionIds.has(id))) return denied("No puedes otorgar permisos que no posees.");
 
-  const current = new Set(role.permisos.map(({ idPermiso }) => idPermiso));
+  let current = new Set(role.permisos.map(({ idPermiso }) => idPermiso));
   const added = selected.filter((id) => !current.has(id));
   const sensitive = active.filter(
     ({ id, accion, modulo }) => added.includes(id) && permissionCatalogBySlug.get(modulo.slug)?.actions[accion]?.sensitive,
@@ -219,14 +225,17 @@ export async function PATCH(request: Request) {
   }
 
   const editable = Array.from(operator.permissionIds);
-  await prisma.$transaction([
-    prisma.rolPermiso.deleteMany({ where: { idRol: role.id, idPermiso: { in: editable } } }),
-    prisma.rolPermiso.createMany({ data: selected.map((idPermiso) => ({ idRol: role.id, idPermiso })) }),
-  ]);
+  await runLocked(rolesLock, async (transaction) => {
+    // Otra pantalla pudo guardar mientras tanto: se compara con lo que hay ahora.
+    const now = await transaction.rolPermiso.findMany({ where: { idRol: role.id }, select: { idPermiso: true } });
+    current = new Set(now.map(({ idPermiso }) => idPermiso));
+    await transaction.rolPermiso.deleteMany({ where: { idRol: role.id, idPermiso: { in: editable } } });
+    await transaction.rolPermiso.createMany({ data: selected.map((idPermiso) => ({ idRol: role.id, idPermiso })) });
+  });
   await recordAudit(request, operator.id, "rol_permiso", "ASIGNAR_PERMISOS", role.id, null, {
     rol: role.nombre,
     total_permisos: selected.length,
-    ids_otorgados: added,
+    ids_otorgados: selected.filter((id) => !current.has(id)),
     ids_retirados: Array.from(current).filter((id) => operator.permissionIds.has(id) && !selected.includes(id)),
     sensibles_otorgados: sensitive.map(({ id }) => id),
   });

@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { requirePermission } from "@/lib/require-permission";
 import { prisma } from "@/lib/prisma";
+import { conflictMessage, isTransactionConflict, lockByName, runInventoryTransaction } from "@/lib/inventory-transaction";
 
 type CatalogEntity = "categoria" | "subcategoria" | "marca" | "unidad";
 type ImportError = { row: number; reason: string };
@@ -121,46 +122,34 @@ export async function POST(request: Request) {
     validRows.push({ row, key: duplicateKey });
   });
 
-  const existing = await findExisting(entity);
-  const newRows: typeof validRows = [];
-  for (const candidate of validRows) {
-    if (existing.has(candidate.key)) {
-      errors.push({ row: candidate.row, reason: "Ya existe un registro con ese nombre; se omitió." });
-    } else {
-      existing.add(candidate.key);
-      newRows.push(candidate);
-    }
-  }
-
-  if (!newRows.length) {
-    return NextResponse.json({
-      created: 0,
-      skipped: body.rows.length,
-      errors: errors.slice(0, 100),
-      additionalErrors: Math.max(0, errors.length - 100),
-    });
-  }
-
-  const acceptedRows = new Set(newRows.map((candidate) => candidate.key));
-  const allowedIndexes = validRows
-    .map((candidate, index) => acceptedRows.has(candidate.key) ? index : -1)
-    .filter((index) => index >= 0);
+  const invalidRows = errors.length;
   let created = 0;
-  if (entity === "categoria") {
-    created = (await prisma.categoria.createMany({
-      data: filterByIndexes(categoryRows, allowedIndexes),
-      skipDuplicates: true,
-    })).count;
-  } else if (entity === "subcategoria") {
-    created = (await prisma.subcategoria.createMany({
-      data: filterByIndexes(subcategoryRows, allowedIndexes),
-      skipDuplicates: true,
-    })).count;
-  } else {
-    created = (await prisma.marca.createMany({
-      data: filterByIndexes(brandRows, allowedIndexes),
-      skipDuplicates: true,
-    })).count;
+  try {
+    // Una importación a la vez, para que el mismo archivo no cree todo doble.
+    created = await runInventoryTransaction(async (transaction) => {
+      errors.length = invalidRows;
+      await lockByName(transaction, `catalogo:${entity}`);
+      const existing = await findExisting(transaction, entity);
+      const allowedIndexes: number[] = [];
+      validRows.forEach((candidate, index) => {
+        if (existing.has(candidate.key)) {
+          errors.push({ row: candidate.row, reason: "Ya existe un registro con ese nombre; se omitió." });
+        } else {
+          allowedIndexes.push(index);
+        }
+      });
+      if (!allowedIndexes.length) return 0;
+      if (entity === "categoria") {
+        return (await transaction.categoria.createMany({ data: filterByIndexes(categoryRows, allowedIndexes), skipDuplicates: true })).count;
+      }
+      if (entity === "subcategoria") {
+        return (await transaction.subcategoria.createMany({ data: filterByIndexes(subcategoryRows, allowedIndexes), skipDuplicates: true })).count;
+      }
+      return (await transaction.marca.createMany({ data: filterByIndexes(brandRows, allowedIndexes), skipDuplicates: true })).count;
+    }, Prisma.TransactionIsolationLevel.ReadCommitted);
+  } catch (error) {
+    if (isTransactionConflict(error)) return NextResponse.json({ error: conflictMessage }, { status: 409 });
+    throw error;
   }
 
   return NextResponse.json({
@@ -176,16 +165,16 @@ function filterByIndexes<T>(values: T[], allowedIndexes: number[]): T[] {
   return values.filter((_, index) => allowed.has(index));
 }
 
-async function findExisting(entity: CatalogEntity) {
+async function findExisting(client: Prisma.TransactionClient, entity: CatalogEntity) {
   if (entity === "categoria") {
-    const rows = await prisma.categoria.findMany({ select: { nombre: true } });
+    const rows = await client.categoria.findMany({ select: { nombre: true } });
     return new Set(rows.map((item) => normalize(item.nombre)));
   }
   if (entity === "subcategoria") {
-    const rows = await prisma.subcategoria.findMany({ select: { nombre: true, idCategoria: true } });
+    const rows = await client.subcategoria.findMany({ select: { nombre: true, idCategoria: true } });
     return new Set(rows.map((item) => `${item.idCategoria}:${normalize(item.nombre)}`));
   }
-  const rows = await prisma.marca.findMany({ select: { nombre: true } });
+  const rows = await client.marca.findMany({ select: { nombre: true } });
   return new Set(rows.map((item) => normalize(item.nombre)));
 }
 

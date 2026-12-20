@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
@@ -37,7 +38,6 @@ export async function GET(request: Request) {
         ...(search ? { usuario: { OR: [{ nombre: contains }, { apellidos: contains }] } } : {}),
       },
       orderBy: [{ fechaApertura: "desc" }, { id: "desc" }],
-      take: 500,
       include: { usuario: { select: { nombre: true, apellidos: true } } },
     });
     return NextResponse.json({
@@ -65,7 +65,6 @@ export async function GET(request: Request) {
         ...(search ? { OR: [{ nroNota: contains }, { facturaNo: contains }, { nombreRazonSocial: contains }, { nitCiCex: contains }] } : {}),
       },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      take: 500,
     });
     return NextResponse.json({
       branches,
@@ -85,7 +84,8 @@ export async function GET(request: Request) {
     });
   }
 
-  const invoices = await prisma.factura.findMany({
+  // Sin límite: los totales de cada informe salen de estas filas.
+  const invoiceQuery = {
     where: {
       sucursalId: { in: branchIds },
       fecha: range,
@@ -102,7 +102,6 @@ export async function GET(request: Request) {
         : {}),
     },
     orderBy: [{ fecha: "desc" }, { id: "desc" }],
-    take: 500,
     select: {
       id: true,
       numeroFactura: true,
@@ -126,14 +125,32 @@ export async function GET(request: Request) {
         },
       },
     },
-  });
+  } satisfies Prisma.FacturaFindManyArgs;
 
   if (report === "record-ventas") {
-    const products = new Map<number, { nombre: string; cantidad: number; monto: number }>();
+    // Se cuentan todas las ventas del período: la base suma los productos.
+    const emitted = { ...invoiceQuery.where, estado: "EMITIDA" };
+    const [sales, lines] = await Promise.all([
+      prisma.factura.findMany({
+        where: emitted,
+        orderBy: invoiceQuery.orderBy,
+        select: { fecha: true, idCliente: true, nombreCliente: true, nitCi: true, montoTotal: true },
+      }),
+      prisma.detalleFactura.groupBy({
+        by: ["idProducto"],
+        where: { factura: emitted },
+        _sum: { cantidad: true, subtotal: true },
+        orderBy: { _sum: { subtotal: "desc" } },
+        take: 10,
+      }),
+    ]);
+    const names = new Map((await prisma.producto.findMany({
+      where: { id: { in: lines.map((line) => line.idProducto) } },
+      select: { id: true, nombre: true },
+    })).map((product) => [product.id, product.nombre]));
     const customers = new Map<number, { nombre: string; nit: string; compras: number; monto: number }>();
     const days = new Map<string, { fecha: string; facturas: number; monto: number }>();
-    for (const invoice of invoices) {
-      if (invoice.estado !== "EMITIDA") continue;
+    for (const invoice of sales) {
       const total = Number(invoice.montoTotal);
       const fecha = boliviaDay.format(invoice.fecha);
       const day = days.get(fecha) ?? { fecha, facturas: 0, monto: 0 };
@@ -142,23 +159,20 @@ export async function GET(request: Request) {
         const customer = customers.get(invoice.idCliente) ?? { nombre: invoice.nombreCliente ?? "", nit: invoice.nitCi ?? "", compras: 0, monto: 0 };
         customers.set(invoice.idCliente, { ...customer, compras: customer.compras + 1, monto: customer.monto + total });
       }
-      for (const line of invoice.detalles) {
-        const product = products.get(line.idProducto) ?? { nombre: line.producto.nombre, cantidad: 0, monto: 0 };
-        products.set(line.idProducto, {
-          nombre: product.nombre,
-          cantidad: product.cantidad + Number(line.cantidad),
-          monto: product.monto + Number(line.subtotal),
-        });
-      }
     }
-    const top = <T extends { monto: number }>(items: Iterable<T>) => [...items].sort((a, b) => b.monto - a.monto).slice(0, 10);
     return NextResponse.json({
       branches,
-      products: top(products.values()),
-      customers: top(customers.values()),
+      products: lines.map((line) => ({
+        nombre: names.get(line.idProducto) ?? "",
+        cantidad: Number(line._sum.cantidad ?? 0),
+        monto: Number(line._sum.subtotal ?? 0),
+      })),
+      customers: [...customers.values()].sort((a, b) => b.monto - a.monto).slice(0, 10),
       days: [...days.values()].sort((a, b) => a.fecha.localeCompare(b.fecha)),
     });
   }
+
+  const invoices = await prisma.factura.findMany(invoiceQuery);
 
   const profitSetting = await prisma.configuracion.findUnique({ where: { clave: "reportes_utilidad_porcentaje" }, select: { valor: true } });
 
