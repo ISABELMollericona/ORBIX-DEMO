@@ -1,6 +1,7 @@
 "use client";
 
-import { desktopApi, printPage } from "@/lib/desktop";
+import { PrintPreview, tableReportHtml } from "@/components/print-preview";
+import { empresaActual, fetchEmpresaImpresion } from "@/lib/impresion/empresa-cliente";
 import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { loadColumnWidths, productColumnResizeKey, saveColumnWidths } from "@/lib/column-resize";
 import { useRouter } from "next/navigation";
@@ -10,6 +11,7 @@ import { ActionsMenu, type MenuItem } from "@/components/actions-menu";
 import { useRowContextMenu } from "@/components/row-context-menu";
 import { confirmDialog, toast } from "@/lib/notify";
 import { useTouchLayout } from "@/lib/use-touch-layout";
+import { unpackProducts, type PackedProducts } from "./packed-products";
 import { ProductForm } from "./product-form";
 import { ProductRow, productColumnText, productColumnValue, type Product, type ProductColumnKey } from "./product-row";
 
@@ -294,7 +296,7 @@ function buildImportRows(matrix: string[][]): { rows: Record<string, ImportValue
 }
 
 export function ProductsTable({
-  products,
+  products: packedProducts,
   categories,
   subcategories,
   brands,
@@ -305,7 +307,7 @@ export function ProductsTable({
   canDeactivate,
   initialEditProductId,
 }: {
-  products: Product[];
+  products: PackedProducts;
   categories: CatalogOption[];
   subcategories: Subcategory[];
   brands: CatalogOption[];
@@ -317,6 +319,7 @@ export function ProductsTable({
   initialEditProductId?: number;
 }) {
   const router = useRouter();
+  const products = useMemo(() => unpackProducts(packedProducts), [packedProducts]);
   const touchLayout = useTouchLayout();
   const [filtersOpen, setFiltersOpen] = useState(false);
   const gb = (name: string) => (touchLayout === "desktop" ? "" : ` ${name}`);
@@ -333,7 +336,7 @@ export function ProductsTable({
   const [columnWidthsLoaded, setColumnWidthsLoaded] = useState(false);
   const [deactivating, setDeactivating] = useState(false);
   const [actionError, setActionError] = useState("");
-  const [printCatalog, setPrintCatalog] = useState(false);
+  const [catalogHtml, setCatalogHtml] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [assigning, setAssigning] = useState(false);
   const columnsMenuRef = useRef<HTMLDetailsElement>(null);
@@ -429,16 +432,6 @@ export function ProductsTable({
   // Se envía al servidor cuando el usuario deja de arrastrar.
   const serverWidthsTimer = useRef<number | undefined>(undefined);
 
-  useEffect(() => {
-    if (!printCatalog) return;
-    const handleAfterPrint = () => setPrintCatalog(false);
-    window.addEventListener("afterprint", handleAfterPrint);
-    const frame = window.requestAnimationFrame(() => void printPage("letter", true).then(() => { if (desktopApi()) handleAfterPrint(); }));
-    return () => {
-      window.cancelAnimationFrame(frame);
-      window.removeEventListener("afterprint", handleAfterPrint);
-    };
-  }, [printCatalog]);
 
   function setProductColumnWidth(key: ProductColumnKey, width: number) {
     const nextWidths = { ...columnWidths, [key]: width };
@@ -510,6 +503,14 @@ export function ProductsTable({
     });
   }, [products, query, secondQuery, searchColumn, categoryFilter, subcategoryFilter, brandFilter, sort, touchLayout]);
 
+  function printCatalogReport() {
+    void fetchEmpresaImpresion().then((emp) => setCatalogHtml(tableReportHtml({
+      emp: emp ?? empresaActual(), company: emp?.razonSocial ?? "ORBIX", title: "Catálogo de productos",
+      headers: ["Código", "Nombre Comercial", "Nombre Genérico", "Marca", "Precio Compra", "Precio Venta"],
+      rows: filteredProducts.map((product) => (["codigo", "nombre", "nombreGenerico", "marca", "precioCompra", "precioVenta"] as const).map((key) => productColumnText(product, key))),
+      summary: [["Productos", String(filteredProducts.length)]],
+    })));
+  }
   const visibleProducts = filteredProducts.slice(0, shown);
   const remaining = filteredProducts.length - visibleProducts.length;
   const moreButton = (
@@ -727,7 +728,7 @@ export function ProductsTable({
       icon: <Download size={14} />,
       children: [
         { label: "Excel (XLSX)", icon: <FileSpreadsheet size={14} />, onSelect: () => void exportXlsx() },
-        { label: "PDF", icon: <FileText size={14} />, onSelect: () => setPrintCatalog(true) },
+        { label: "PDF", icon: <FileText size={14} />, onSelect: () => printCatalogReport() },
       ],
     },
     ...(canCreate
@@ -1047,55 +1048,7 @@ export function ProductsTable({
       {touchLayout === "mobile" && canCreate && (
         <button type="button" className="orbix-fab" onClick={() => setCreating(true)}><Plus size={20} aria-hidden="true" /> Agregar nuevo</button>
       )}
-      {printCatalog && (
-        <div className="products-print-document">
-          <h1>Catálogo de Productos</h1>
-          <p>Generado: {new Date().toLocaleString("es-BO")} — {filteredProducts.length} producto(s)</p>
-          <table>
-            <thead>
-              <tr>{["Código", "Nombre Comercial", "Nombre Genérico", "Marca", "Precio Compra", "Precio Venta"].map((header) => <th key={header}>{header}</th>)}</tr>
-            </thead>
-            <tbody>
-              {filteredProducts.map((product) => (
-                <tr key={product.id}>
-                  {(["codigo", "nombre", "nombreGenerico", "marca", "precioCompra", "precioVenta"] as const).map((key) => <td key={key}>{productColumnText(product, key)}</td>)}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      <style>{`
-        .products-print-document { display: none; }
-        @media print {
-          @page { size: landscape; margin: 10mm; }
-          body * { visibility: hidden !important; }
-          .products-print-document, .products-print-document * { visibility: visible !important; }
-          .products-print-document {
-            display: block !important;
-            position: absolute;
-            inset: 0;
-            width: 100%;
-            color: #25313b;
-            font: 10px Arial, sans-serif;
-          }
-          .products-print-document h1 { margin: 0 0 5px; font-size: 18px; }
-          .products-print-document p { margin: 0 0 10px; color: #64748b; }
-          .products-print-document table { width: 100%; border-collapse: collapse; }
-          .products-print-document th, .products-print-document td {
-            border: 1px solid #cbd5e1;
-            padding: 4px;
-            text-align: left;
-            vertical-align: top;
-          }
-          .products-print-document th {
-            background: var(--orbix-brand);
-            color: white;
-            text-transform: uppercase;
-          }
-          .products-print-document tr:nth-child(even) { background: color-mix(in srgb, var(--orbix-brand) 3%, white); }
-        }
-      `}</style>
+      {catalogHtml && <PrintPreview title="Catálogo de productos" html={catalogHtml} onClose={() => setCatalogHtml(null)} />}
       {productContextMenu.contextMenu}
       {creating && <ProductForm onClose={() => setCreating(false)} onSaved={() => router.refresh()} />}
       {editingProductId !== null && (

@@ -677,3 +677,22 @@
     min-height: 44px;
   }
 }
+
+/* ───────── Listas vacías: que nunca quede un hueco en blanco sin explicación ───────── */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  /* El aviso de la tabla se centraba sobre todas las columnas y quedaba fuera de la pantalla. */
+  .products-screen .products-grid-scroll tbody td[colspan] {
+    padding-left: 16px;
+    text-align: left;
+  }
+
+  /* Unidades de medida (tablet): sin resultados quedaba solo la cabecera. */
+  .products-screen section div.overflow-auto:has(> table > tbody:empty)::after {
+    content: "Sin resultados.";
+    display: block;
+    padding: 24px 16px;
+    color: #64748b;
+    font-size: 13px;
+    text-align: center;
+  }
+}

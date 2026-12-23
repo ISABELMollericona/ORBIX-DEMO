@@ -8,6 +8,9 @@ import { ModalDialog } from "@/components/modal-dialog";
 import { ProductDetailsDialog } from "@/components/product-details-dialog";
 import { ProductEditDialogLauncher } from "@/components/product-edit-dialog-launcher";
 import { useRowContextMenu } from "@/components/row-context-menu";
+import { PrintPreview } from "@/components/print-preview";
+import { empresaActual, fetchEmpresaImpresion } from "@/lib/impresion/empresa-cliente";
+import { quotePrintHtml } from "./quote-print";
 import { useTouchLayout } from "@/lib/use-touch-layout";
 
 type Branch = { id: number; nombre: string };
@@ -86,6 +89,7 @@ export function QuoteWorkspace() {
   const [deliveryLocation, setDeliveryLocation] = useState("");
   const [quoteToPrint, setQuoteToPrint] = useState<Quote | null>(null);
   const [editingProductId, setEditingProductId] = useState<number | null>(null);
+  const [quoteHtml, setQuoteHtml] = useState<string | null>(null);
   const [quotePrintFormat, setQuotePrintFormat] = useState<"letter" | "thermal">("letter");
   const [ticketWidthMm, setTicketWidthMm] = useState<58 | 80>(80);
   const [ticketHorizontalOffsetMm, setTicketHorizontalOffsetMm] = useState(0);
@@ -295,6 +299,10 @@ export function QuoteWorkspace() {
   }
 
   function printQuote(quote: Quote, format: "letter" | "thermal") {
+    if (format === "letter") {
+      void fetchEmpresaImpresion().then((emp) => setQuoteHtml(quotePrintHtml(quote, emp ?? empresaActual())));
+      return;
+    }
     setQuotePrintFormat(format);
     setQuoteToPrint(quote);
     window.setTimeout(() => void printPage(format), 50);
@@ -977,6 +985,7 @@ export function QuoteWorkspace() {
           <p className="mt-8 border-t border-slate-200 pt-3 text-xs text-slate-500">Cotización sujeta a disponibilidad de stock. Precios en Bolivianos (Bs). No constituye factura.</p>
         </article>
       )}
+      {quoteHtml && <PrintPreview title="Cotización" html={quoteHtml} onClose={() => setQuoteHtml(null)} />}
       {preview && (
         <ModalDialog title="Cotización" description={`${preview.nroCotizacion ?? `COT-${preview.id}`} · ${preview.nombreCliente ?? "Consumidor final"}`} size="lg" scrollable onClose={() => setPreview(null)}>
           <table className="w-full text-left text-xs">

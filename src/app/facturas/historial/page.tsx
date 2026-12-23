@@ -1,6 +1,9 @@
 "use client";
 
-import { desktopApi, printPage, shareWhatsappDocument } from "@/lib/desktop";
+import { desktopApi, shareWhatsappDocument } from "@/lib/desktop";
+import { PrintPreview } from "@/components/print-preview";
+import { empresaActual, fetchEmpresaImpresion } from "@/lib/impresion/empresa-cliente";
+import { comprobanteCartaHtml } from "@/lib/impresion/ventas-carta";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import {
   ChevronLeft,
@@ -41,6 +44,8 @@ type Invoice = {
 };
 type InvoiceDetail = Invoice & {
   tipoDocumento: string | null;
+  leyenda: string | null;
+  nitInvalido: boolean;
   total: number;
   descuento: number;
   montoPago: number;
@@ -64,6 +69,7 @@ type InvoiceDetail = Invoice & {
     precioUnitario: number;
     subtotal: number;
     esBonificacion: boolean;
+    descuentoValor: number | null;
     producto: { nombre: string; codigo: string | null };
     lote: { numeroLote: string; fechaVencimiento: string | null } | null;
   }>;
@@ -127,6 +133,7 @@ export default function InvoiceHistoryPage() {
   const [detail, setDetail] = useState<InvoiceDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailModalOpen, setDetailModalOpen] = useState(false);
+  const [printHtml, setPrintHtml] = useState<string | null>(null);
   const [cancelTarget, setCancelTarget] = useState<Invoice | null>(null);
   const [cancelReason, setCancelReason] = useState("");
   const [cancelError, setCancelError] = useState("");
@@ -247,8 +254,8 @@ export default function InvoiceHistoryPage() {
       ? detail
       : await loadInvoiceDetail(selectedInvoiceId);
     if (!invoice) return;
-    setDetailModalOpen(true);
-    window.setTimeout(() => void printPage(), 100);
+    const emp = (await fetchEmpresaImpresion()) ?? empresaActual();
+    setPrintHtml(comprobanteCartaHtml(invoice, emp));
   }
 
   function openCancel() {
@@ -384,20 +391,6 @@ export default function InvoiceHistoryPage() {
 
   return (
     <>
-      <style jsx global>{`
-        @media print {
-          body * { visibility: hidden !important; }
-          .invoice-print, .invoice-print * { visibility: visible !important; }
-          .invoice-print {
-            position: fixed !important;
-            inset: 0 !important;
-            width: 100% !important;
-            padding: 24px !important;
-            background: white !important;
-            color: #0f172a !important;
-          }
-        }
-      `}</style>
       <div className="space-y-4 ga-root">
         <header className="flex flex-wrap items-end justify-between gap-3">
           <div>
@@ -785,7 +778,7 @@ export default function InvoiceHistoryPage() {
                   <LoaderCircle size={16} className="animate-spin" /> Cargando detalle…
                 </div>
               ) : detail ? (
-                <article className="invoice-print space-y-4 p-4">
+                <article className="space-y-4 p-4">
                   <div className="grid gap-x-6 gap-y-2 sm:grid-cols-3">
                     <p className="text-xs"><span className="text-slate-500">Fecha:</span> {dateTime.format(new Date(detail.fecha))}</p>
                     <p className="text-xs"><span className="text-slate-500">Cliente:</span> {detail.nombreCliente ?? "Consumidor final"}</p>
@@ -884,6 +877,7 @@ export default function InvoiceHistoryPage() {
             </form>
           </div>
         )}
+      {printHtml && <PrintPreview title={detail?.numeroFactura ?? "Comprobante"} html={printHtml} onClose={() => setPrintHtml(null)} />}
       </div>
     </>
   );

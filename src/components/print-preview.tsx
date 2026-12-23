@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { FileDown, Printer, X } from "lucide-react";
+import { datosHtml, esc, informeCartaHtml, fechaBo, notaHtml, tablaHtml, type EmpresaCarta } from "@/lib/impresion/informe-carta";
+import { empresaActual } from "@/lib/impresion/empresa-cliente";
 import { desktopApi, desktopNotice, savedPrinter, savePrinterChoice, type PaperFormat } from "@/lib/desktop";
 
 // En teléfono y tablet la hoja se encoge para verse entera. El estilo es solo de pantalla: el papel no cambia.
@@ -19,8 +21,8 @@ function fitSheet(frame: HTMLIFrameElement) {
 export function PrintPreview({ title, html, onClose }: { title: string; html: string; onClose: () => void }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const desktop = useSyncExternalStore(() => () => {}, () => desktopApi() !== null, () => false);
-  const format: PaperFormat = /size:\s*letter/i.test(html) ? "letter" : "thermal";
-  const options = { formato: format, landscape: /size:[^;}]*landscape/i.test(html) };
+  const format: PaperFormat = /size:\s*(letter|8\.5in 11in|11in 8\.5in)/i.test(html) ? "letter" : "thermal";
+  const options = { formato: format, landscape: /size:\s*(11in 8\.5in|[^;}]*landscape)/i.test(html) };
   const [printers, setPrinters] = useState<{ name: string; isDefault: boolean }[]>([]);
   const [printer, setPrinter] = useState("");
 
@@ -88,42 +90,53 @@ export function PrintPreview({ title, html, onClose }: { title: string; html: st
 }
 
 export function escapeHtml(value: unknown) {
-  return String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!);
+  return esc(value);
 }
 
-// Informe tabular en hoja carta, con la misma estructura que generarVentanaImpresionCompras de CHAVIX.
+const numeric = (value: string | number) => /^\s*(Bs\.?\s*)?-?\d[\d.,]*\s*%?\s*$/.test(String(value));
+
+/**
+ * Ancho de cada columna (en %) según lo que lleva: reparte en proporción al texto más largo (con tope),
+ * para que códigos y cantidades no ocupen lo mismo que las descripciones.
+ */
+export function columnWidths(headers: string[], rows: Array<Array<string | number>>) {
+  const weight = headers.map((header, index) => {
+    const longest = rows.slice(0, 200).reduce((max, row) => Math.max(max, String(row[index] ?? "").length), 0);
+    return Math.min(Math.max(longest, header.length * 0.8, 5), 34);
+  });
+  const total = weight.reduce((sum, value) => sum + value, 0);
+  const raw = weight.map((value) => Math.max(5, (value / total) * 100));
+  const scale = 100 / raw.reduce((sum, value) => sum + value, 0);
+  return raw.map((value) => Math.round(value * scale * 10) / 10);
+}
+
+// Informe tabular en hoja carta con el diseño de la factura (base compartida lib/impresion/informe-carta).
 export function tableReportHtml(options: {
   company: string;
   title: string;
   headers: string[];
   rows: Array<Array<string | number>>;
   summary: Array<[string, string]>;
+  subtitle?: string;
+  emp?: EmpresaCarta;
 }) {
-  const now = new Date();
-  const date = now.toLocaleDateString("es-BO", { year: "numeric", month: "long", day: "numeric" });
-  const time = now.toLocaleTimeString("es-BO", { hour: "2-digit", minute: "2-digit" });
+  const emp = options.emp ?? empresaActual(options.company);
   const wide = options.headers.length >= 8;
-  const cell = (value: string | number) =>
-    `<td${/^\s*-?\d[\d.,]*\s*$/.test(String(value)) ? ' style="text-align:right"' : ""}>${escapeHtml(value)}</td>`;
-  return `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><title>${escapeHtml(options.title)}</title><style>
-*{margin:0;padding:0;box-sizing:border-box}
-th,td{overflow-wrap:break-word}th{white-space:nowrap}thead{display:table-header-group}tr{page-break-inside:avoid}
-body{font-family:'Segoe UI',Arial,sans-serif;font-size:11px;width:100%;max-width:${wide ? "277mm" : "210mm"};margin:0 auto;padding:8mm 6mm;color:#000}
-.header{display:flex;justify-content:space-between;margin-bottom:12px;padding-bottom:8px;border-bottom:2px solid #003366}
-.empresa{font-size:18px;font-weight:bold;color:#003366}.sub{font-size:11px;color:#666}.fecha{text-align:right;font-size:10px;color:#666}
-.titulo{font-size:15px;font-weight:bold;text-align:center;color:#003366;margin:10px 0 8px;text-transform:uppercase;letter-spacing:1px}
-.resumen{background:#f5f7fa;border:1px solid #dce3ea;border-radius:4px;padding:8px 12px;margin-bottom:10px;display:grid;grid-template-columns:repeat(3,1fr);gap:4px 16px}
-.item{display:flex;justify-content:space-between;font-size:10px}.item b{color:#003366}
-table{width:100%;border-collapse:collapse}thead{background:#003366;color:#fff}th{padding:6px 8px;text-align:left;font-size:10px}
-td{padding:5px 8px;font-size:10px;border-bottom:1px solid #eee}
-.pie{margin-top:20px;text-align:center;font-size:9px;color:#999;border-top:1px solid #ddd;padding-top:8px}
-@page{size:letter ${wide ? "landscape" : "portrait"};margin:10mm}@media print{body{padding:0;-webkit-print-color-adjust:exact;print-color-adjust:exact}}
-</style></head><body>
-<div class="header"><div><div class="empresa">${escapeHtml(options.company)}</div><div class="sub">Sistema de Gestión</div></div><div class="fecha"><div>${date}</div><div>${time}</div></div></div>
-<div class="titulo">${escapeHtml(options.title)}</div>
-<div class="resumen">${options.summary.map(([label, value]) => `<div class="item"><span>${escapeHtml(label)}</span><b>${escapeHtml(value)}</b></div>`).join("")}</div>
-<table><thead><tr>${options.headers.map((header) => `<th>${escapeHtml(header)}</th>`).join("")}</tr></thead>
-<tbody>${options.rows.map((row) => `<tr>${row.map(cell).join("")}</tr>`).join("")}</tbody></table>
-<div class="pie">Total: ${options.rows.length} registro(s) | Generado por Sistema ORBIX | ${date} ${time}</div>
-</body></html>`;
+  const widths = columnWidths(options.headers, options.rows);
+  const columnas = options.headers.map((titulo, index) => ({
+    titulo, ancho: widths[index],
+    align: (options.rows.length > 0 && options.rows.every((row) => row[index] === "" || row[index] == null || numeric(row[index])) ? "r" : "l") as "r" | "l",
+  }));
+  const summary = options.summary.map(([label, value]): [string, string] => [label.endsWith(":") ? label : `${label}:`, value]);
+  const half = Math.ceil(summary.length / 2);
+  return informeCartaHtml({
+    emp: { ...emp, ...(emp.razonSocial ? {} : { razonSocial: options.company, nombre: options.company }) },
+    titulo: options.title, subtitulo: options.subtitle, horizontal: wide,
+    identificacion: [["FECHA:", fechaBo(new Date(), { soloFecha: true })]],
+    cuerpo: [
+      options.summary.length ? datosHtml({ izq: summary.slice(0, half), der: summary.slice(half), compacto: true }) : "",
+      tablaHtml({ columnas, filas: options.rows, vacio: "Sin registros", marcaAgua: emp.fondoCarta || emp.logo }),
+      notaHtml(`Total: ${options.rows.length} registro(s)`),
+    ],
+  });
 }

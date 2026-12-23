@@ -363,7 +363,7 @@ export default function PurchaseReportsPage() {
               </div>
             </div>
 
-            <div className="gc-rep-scroll min-h-0 flex-1 overflow-auto">
+            <div className="gc-rep-scroll min-h-0 flex-1 overflow-auto" data-loading={activeReport && !results[activeReport] ? "" : undefined}>
               <table className="spreadsheet-grid w-full border-collapse text-xs text-slate-700">
                 <thead className="sticky top-0 bg-[var(--orbix-brand)] uppercase text-white">
                   <tr>{table.headers.map((header) => <th key={header} className="whitespace-nowrap border border-white/30 px-2 py-1.5">{header}</th>)}</tr>

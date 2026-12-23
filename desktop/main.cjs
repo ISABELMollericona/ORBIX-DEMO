@@ -3,7 +3,8 @@ const path = require('path');
 const fs = require('fs');
 const net = require('net');
 
-const { validateLicense } = require('./license.cjs');
+const { validateLicense, generateFingerprint } = require('./license.cjs');
+const licenseRequest = require('./license-solicitud.cjs');
 const { configurarImpresion } = require('./printing.cjs');
 
 const APP_ID = 'com.innovasoft.orbix';
@@ -152,6 +153,12 @@ ipcMain.on('maximize', () => {
 });
 ipcMain.on('close', () => mainWindow?.close());
 
+// Lectura previa de orbix.env solo para el interruptor de licencia.
+function parseEnvFile() {
+  const file = path.join(app.getPath('userData'), 'orbix.env');
+  return fs.existsSync(file) ? parseEnv(fs.readFileSync(file, 'utf8')) : {};
+}
+
 function checkLicense() {
   let result;
   try {
@@ -182,6 +189,47 @@ function checkLicense() {
   return true;
 }
 
+// ── Pantalla de licencia: botón «Solicitar licencia» (solo si el interruptor está encendido) ──
+function askLicenseKey(message) {
+  return new Promise((resolve) => {
+    const escape = (text) => String(text).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const page = `<meta charset="utf-8"><title>Licencia de ORBIX</title><body style="font:14px Segoe UI,sans-serif;margin:24px;color:#222">
+<h3 style="margin:0 0 8px">Licencia de ORBIX</h3><p id="m" style="margin:0 0 18px">${escape(message)}</p>
+<button id="b" onclick="this.disabled=true;this.textContent='Enviando…';document.title='solicitar'" style="padding:10px 20px">Solicitar licencia</button>
+<button onclick="document.title='salir'" style="padding:10px 20px">Salir</button>`;
+    const win = new BrowserWindow({ width: 460, height: 260, resizable: false, minimizable: false, autoHideMenuBar: true, title: 'Licencia de ORBIX' });
+    let answered = false;
+    const finish = (value) => { if (answered) return; answered = true; resolve(value); if (!win.isDestroyed()) win.destroy(); };
+    // La página responde cambiando su título (los data: URL no admiten #fragmentos).
+    win.webContents.on('page-title-updated', (event, title) => {
+      if (title === 'solicitar') finish(true);
+      else if (title === 'salir') finish(false);
+    });
+    win.on('closed', () => finish(false));
+    void win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(page)}`);
+  });
+}
+
+async function checkRequestedLicense(env) {
+  // Apagada: ni se lee la huella del equipo (tarda y, si falla, no dejaría abrir ORBIX).
+  if (!licenseRequest.isActive(env)) return true;
+  let result;
+  try {
+    result = await licenseRequest.checkLicense({
+      directory: app.getPath('userData'), env, fingerprint: generateFingerprint(), ask: askLicenseKey, version: app.getVersion(),
+    });
+  } catch (error) {
+    result = { ok: false, message: error.message };
+  }
+  if (!result.ok) {
+    dialog.showMessageBoxSync({
+      type: 'error', title: 'Licencia', message: 'ORBIX no tiene licencia en este equipo.',
+      detail: result.message, buttons: ['Cerrar'],
+    });
+  }
+  return result.ok;
+}
+
 app.setName('ORBIX');
 if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
 
@@ -195,9 +243,12 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.whenReady().then(async () => {
-    if (!checkLicense()) return app.exit(1);
+    const licenseOn = licenseRequest.isActive(parseEnvFile());
+    if (licenseOn && !checkLicense()) return app.exit(1);
     const env = loadConfig();
     if (!env) return app.exit(0);
+    if (!(await checkRequestedLicense(env))) return app.exit(1);
+    validatingLicense = false;
     try {
       createWindow(await startServer(env));
     } catch (error) {
@@ -208,4 +259,6 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 app.on('will-quit', () => server?.kill());
-app.on('window-all-closed', () => app.quit());
+// Mientras se valida la licencia pueden cerrarse y abrirse ventanas de activación sin salir.
+let validatingLicense = true;
+app.on('window-all-closed', () => { if (!validatingLicense) app.quit(); });

@@ -1,4 +1,6 @@
 import { escapeHtml } from "@/components/print-preview";
+import { datosHtml, f2, informeCartaHtml, tablaHtml, totalesHtml, type EmpresaCarta } from "@/lib/impresion/informe-carta";
+import { empresaActual } from "@/lib/impresion/empresa-cliente";
 
 export type PrintOrder = {
   number: string;
@@ -30,22 +32,25 @@ ${order.lines.map((line) => `<div class="row"><span>${line.quantity}</span><span
 <div class="c" style="margin-top:35px"><span style="border-top:1px solid #000;padding-top:3px">Firma / Sello</span></div>
 </body></html>`;
   }
-  const party = (label: string, data: PrintOrder["company"]) =>
-    `<div class="party"><b>${label}</b><div><strong>${orNA(data.name)}</strong></div><div>NIT: ${orNA(data.nit)}</div><div>Dirección: ${orNA(data.address)}</div><div>Teléfono: ${orNA(data.phone)}</div></div>`;
-  return `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><title>Pedido de compra</title><style>
-*{margin:0;padding:0;box-sizing:border-box}body{font-family:'Segoe UI',Arial,sans-serif;font-size:12px;color:#2c3e50;padding:10mm}
-.header{display:flex;justify-content:space-between;border-bottom:3px solid #2c3e50;padding-bottom:10px}h1{font-size:19px}.doc{text-align:right}.doc b{font-size:15px}
-.parties{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:14px 0}table{width:100%;border-collapse:collapse}th{background:#2c3e50;color:#fff;padding:6px;text-align:left}
-td{border-bottom:1px solid #ddd;padding:6px}.n{text-align:right}.totals{margin-top:12px;text-align:right}.footer{margin-top:30px;text-align:center;color:#999;font-size:10px}
-@page{size:letter;margin:10mm}@media print{body{padding:0;-webkit-print-color-adjust:exact;print-color-adjust:exact}}
-</style></head><body>
-<div class="header"><div><h1>${e(order.company.name)}</h1><p>NIT: ${orNA(order.company.nit)}</p><p>Teléfono: ${orNA(order.company.phone)}</p><p>Dirección: ${orNA(order.company.address)}</p></div>
-<div class="doc"><b>PEDIDO DE COMPRA</b><div>#${e(order.number)}</div><div>${date}</div></div></div>
-<div class="parties">${party("PROVEEDOR:", order.supplier)}${party("EMPRESA COMPRADORA:", order.company)}</div>
-<table><thead><tr><th>Ítem</th><th>Producto</th><th class="n">Cantidad</th><th class="n">Precio Unit.</th><th class="n">Subtotal</th></tr></thead><tbody>
-${order.lines.map((line, index) => `<tr><td>${index + 1}</td><td><strong>${e(line.name)}</strong></td><td class="n">${line.quantity.toFixed(2)}</td><td class="n">${money(line.unitCost)}</td><td class="n"><strong>${money(line.quantity * line.unitCost)}</strong></td></tr>`).join("")}
-</tbody></table>
-<div class="totals"><p>Subtotal: ${money(subtotal)}</p><p><strong>TOTAL PEDIDO: ${money(subtotal)}</strong></p></div>
-<div class="footer">Formato: Hoja Carta · Generado por ORBIX SISTEMA DE FACTURACIÓN</div>
-</body></html>`;
+  const base = empresaActual(order.company.name);
+  const emp: EmpresaCarta = {
+    ...base,
+    razonSocial: order.company.name || base.razonSocial, nombre: order.company.name || base.nombre,
+    nit: order.company.nit || base.nit, direccion: order.company.address || base.direccion, telefono: order.company.phone || base.telefono,
+  };
+  return informeCartaHtml({
+    emp, titulo: "PEDIDO DE COMPRA", identificacion: [["PEDIDO N°:", order.number]],
+    cuerpo: [
+      datosHtml({
+        izq: [["PROVEEDOR:", order.supplier.name || "N/A"], ["NIT:", order.supplier.nit || "N/A"]],
+        der: [["FECHA:", date], ["TELÉFONO:", order.supplier.phone || "N/A"], ["DIRECCIÓN:", order.supplier.address || "N/A"]],
+      }),
+      tablaHtml({
+        columnas: [{ titulo: "Ítem", ancho: 8, align: "c" }, { titulo: "Producto", ancho: 44, align: "l" }, { titulo: "Cantidad", ancho: 12, align: "c" }, { titulo: "Precio unit.", ancho: 17, align: "r" }, { titulo: "Subtotal", ancho: 19, align: "r" }],
+        filas: order.lines.map((line, index) => [index + 1, line.name, f2(line.quantity), f2(line.unitCost), f2(line.quantity * line.unitCost)]),
+        marcaAgua: emp.fondoCarta || emp.logo,
+      }),
+      totalesHtml([["TOTAL PEDIDO:", money(subtotal), { grande: true }]]),
+    ],
+  });
 }

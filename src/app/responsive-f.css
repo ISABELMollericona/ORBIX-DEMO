@@ -568,3 +568,17 @@
     padding-left: 4px;
   }
 }
+
+/* 22-dic · Listas vacías o filtradas: sin caja alta en blanco (Flujo de caja). */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  main div:has(> table.gf-cards) {
+    min-height: 0;
+  }
+}
+
+/* 22-dic · Conciliación en tablet: el quinto filtro quedaba solo, a media fila. */
+@media (min-width: 768px) and (max-width: 1023.98px) and (pointer: coarse) {
+  main div.grid.lg\:grid-cols-5 > label:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}

@@ -5,6 +5,7 @@ import { Boxes, ClipboardCheck, Eye, MoreVertical, PackageSearch, Pencil } from 
 import { ProductDetailsDialog, type ProductDetailField } from "@/components/product-details-dialog";
 import { ProductEditDialogLauncher } from "@/components/product-edit-dialog-launcher";
 import { useRowContextMenu } from "@/components/row-context-menu";
+import { useShowMore } from "@/components/show-more";
 import { useTouchLayout } from "@/lib/use-touch-layout";
 
 type Branch = { id: number; nombre: string };
@@ -69,6 +70,9 @@ export default function InventoryPage() {
       onSelect: () => setDetailsTarget(target),
     },
   ]);
+
+  const productList = useShowMore(products, { resetKey: branchId });
+  const movementList = useShowMore(movements, { resetKey: branchId, desktop: 25 });
 
   useEffect(() => {
     let active = true;
@@ -199,7 +203,7 @@ export default function InventoryPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {products.map((product) => {
+                {productList.visible.map((product) => {
                   const low = product.disponible <= product.minimo;
                   return (
                     <tr
@@ -252,7 +256,7 @@ export default function InventoryPage() {
           </div>
           {touchLayout === "mobile" && (
             <ul className="gd-cards">
-              {products.map((product) => {
+              {productList.visible.map((product) => {
                 const low = product.disponible <= product.minimo;
                 return (
                   <li key={product.id} className="gd-card">
@@ -300,6 +304,7 @@ export default function InventoryPage() {
               })}
             </ul>
           )}
+          {productList.moreButton}
         </section>
       ) : (
         <section className="rounded-2xl border border-slate-200 bg-white px-5 py-12 text-center shadow-sm">
@@ -335,7 +340,7 @@ export default function InventoryPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {movements.map((movement) => (
+                {movementList.visible.map((movement) => (
                   <tr
                     key={movement.id}
                     onContextMenu={(event) => inventoryContextMenu.openContextMenu(event, {
@@ -367,7 +372,7 @@ export default function InventoryPage() {
           </div>
           {touchLayout === "mobile" && (
             <ul className="gd-cards">
-              {movements.map((movement) => (
+              {movementList.visible.map((movement) => (
                 <li key={movement.id} className="gd-card">
                   <div className="gd-card-head">
                     <div className="gd-card-title">
@@ -391,6 +396,7 @@ export default function InventoryPage() {
               ))}
             </ul>
           )}
+          {movementList.moreButton}
           </>
         ) : (
           <p className="px-5 py-8 text-center text-sm text-slate-500">Todavía no hay movimientos registrados para esta sucursal.</p>

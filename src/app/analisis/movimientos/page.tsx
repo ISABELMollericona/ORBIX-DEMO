@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Download, RotateCw } from "lucide-react";
 import { BranchViewSelect } from "@/components/branch-view-select";
+import { useShowMore } from "@/components/show-more";
 import { exportXlsx } from "@/lib/export-xlsx";
 import { toast } from "@/lib/notify";
 import { useTouchLayout } from "@/lib/use-touch-layout";
@@ -73,6 +74,9 @@ export default function InventoryMovementsPage() {
   const [page, setPage] = useState(1);
   const [version, setVersion] = useState(0);
 
+  // En el celular las 50 tarjetas de la página se muestran por tandas.
+  const movementList = useShowMore(data?.movements ?? [], { resetKey: JSON.stringify([filters, view, page]) });
+
   // La búsqueda se aplica al dejar de escribir, como en CHAVIX.
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -142,7 +146,7 @@ export default function InventoryMovementsPage() {
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         {mobile && (
           <div className="ge-cards">
-            {data?.movements.map((item) => (
+            {movementList.visible.map((item) => (
               <article key={item.id} className="ge-card">
                 <header>
                   <strong>{item.producto}<small>{formatDate(item.createdAt)} · {item.usuario}</small></strong>
@@ -167,7 +171,7 @@ export default function InventoryMovementsPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {data?.movements.map((item) => (
+              {movementList.visible.map((item) => (
                 <tr key={item.id}>
                   <td className="whitespace-nowrap px-4 py-2.5">{formatDate(item.createdAt)}</td>
                   <td className="px-4 py-2.5"><span className={`inline-block rounded-sm px-2 py-0.5 text-xs font-semibold text-black ${badgeColors[item.tipo] ?? ""}`}>{typeName(item.tipo)}</span></td>
@@ -189,6 +193,7 @@ export default function InventoryMovementsPage() {
         ) : data.movements.length === 0 && (
           <p className="px-5 py-10 text-center text-sm text-slate-500">No hay registros</p>
         )}
+        {movementList.moreButton}
       </section>
 
       <footer className="flex flex-wrap items-center justify-between gap-3 text-sm text-slate-600">

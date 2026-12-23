@@ -785,3 +785,17 @@
     flex-basis: 100%;
   }
 }
+
+/* Tablet: la cotización llega hasta abajo en vez de dejar la parte inferior en blanco. */
+@media (min-width: 768px) and (max-width: 1023.98px) and (pointer: coarse) {
+  main .gd-quote {
+    min-height: calc(100dvh - 116px);
+  }
+}
+
+/* Cotizaciones en celular: el aviso de lista vacía no queda tapado por los totales. */
+@media (max-width: 767.98px) and (pointer: coarse) {
+  main .gd-line-cards .gd-empty {
+    padding: 8px 12px;
+  }
+}

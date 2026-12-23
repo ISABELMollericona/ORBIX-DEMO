@@ -357,6 +357,11 @@
     min-height: 44px;
   }
 
+  /* La caja del selector de rol ocupa toda la tarjeta (quedaba un hueco a la derecha). */
+  .gg-perm-head > div:first-child {
+    flex: 1 1 100%;
+  }
+
   .gg-perm-head select {
     width: 100%;
     min-width: 0;
@@ -526,18 +531,21 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  /* Dos campos por fila; el que queda solo ocupa toda la fila (no media en blanco). */
   .orbix-config-card-body {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    display: flex;
+    flex-wrap: wrap;
     column-gap: 24px;
   }
 
   .orbix-config-card-body > :where(.orbix-config-field) {
     min-width: 0;
+    flex: 1 1 320px;
   }
 
   .orbix-config-card-body > :not(.orbix-config-field) {
-    grid-column: 1 / -1;
+    min-width: 0;
+    flex: 1 1 100%;
   }
 
   .orbix-config-field-label {
@@ -787,6 +795,41 @@
   }
 }
 
+/* ===== Administración (22-dic): zonas de toque ===== */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  /* Configuraciones: interruptores y casillas. */
+  .orbix-config-scroll label:has(> input[type="checkbox"]) {
+    min-height: 44px;
+  }
+
+  /* Usuarios, roles y sucursales: botones de solo icono. */
+  :is(.users-table-scroll, .gg-roles-table, .gg-branch-table) button.size-8,
+  :is([aria-labelledby="user-modal-title"], [aria-labelledby="role-modal-title"], [aria-labelledby^="branch-"]) button[aria-label^="Cerrar"] {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  /* Nuevo rol: en teléfono horizontal quedaba cortada y sin poder desplazarse. */
+  .orbix-modal[aria-labelledby="role-modal-title"] {
+    max-height: calc(100dvh - 32px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
+
+/* Auditoría en tablet: los nombres largos bajan de línea y no hay que arrastrar la tabla. */
+@media screen and (min-width: 768px) and (max-width: 1023.98px) and (pointer: coarse) {
+  .gg-audit-section table td {
+    overflow-wrap: anywhere;
+  }
+
+  /* Sucursales: con los botones de 44px la tabla se pasaba 9px a 768px. */
+  main .gg-branch-table table :is(th, td) {
+    padding-right: 3px !important;
+    padding-left: 3px !important;
+  }
+}
+
 /* Tablet: las mismas casillas grandes que en celular. */
 @media (min-width: 768px) and (max-width: 1023.98px) and (pointer: coarse) {
   .gg-check {
@@ -797,5 +840,66 @@
     width: 22px;
     height: 22px;
     flex-shrink: 0;
+  }
+}
+
+/* ===== 22-dic · tablet: barras que dejaban un botón solo en otra línea ===== */
+@media (min-width: 768px) and (max-width: 1023.98px) and (pointer: coarse) {
+  /* Usuarios: buscador, filtros y «Nuevo usuario» se reparten el ancho. */
+  main #panel-usuarios > div:first-child > * {
+    min-width: 0;
+    flex: 1 1 130px;
+  }
+
+  main #panel-usuarios > div:first-child > label {
+    flex: 2 1 190px;
+  }
+
+  main #panel-usuarios > div:first-child > button {
+    flex: 1 0 auto;
+    justify-content: center;
+  }
+
+  /* Análisis de movimientos: «Limpiar» quedaba solo. */
+  main div:has(> input[aria-label="Buscar producto"]):has(> input[type="date"]) > * {
+    min-width: 0;
+    flex: 1 1 130px;
+  }
+
+  main div:has(> input[aria-label="Buscar producto"]):has(> input[type="date"]) > input[aria-label="Buscar producto"] {
+    flex: 2 1 160px;
+  }
+
+  main div:has(> input[aria-label="Buscar producto"]):has(> input[type="date"]) > button {
+    flex: 1 0 auto;
+  }
+
+  /* Sucursales: los dos botones del encabezado en una fila; el título baja de línea. */
+  main header > .gg-actions {
+    flex-shrink: 0;
+  }
+
+  /* Análisis: «Exportar» quedaba solo bajo los otros botones. */
+  main header[class*="sm:flex-row"] > h1 + div.flex {
+    flex-shrink: 0;
+  }
+
+  /* Homologación SIAT: la columna de 340px empujaba la tabla fuera de la pantalla. */
+  main .gg-table-wrap table th {
+    min-width: 0;
+  }
+}
+
+/* Auditoría en tablet: fechas, filtros y «Limpiar» en una sola fila. */
+@media (min-width: 768px) and (max-width: 1023.98px) and (pointer: coarse) {
+  main .gg-audit-head ~ .gg-filters-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) auto;
+  }
+
+  main .gg-audit-head ~ .gg-filters-grid > * {
+    width: 100%;
+    min-width: 0;
+    grid-column: auto;
   }
 }

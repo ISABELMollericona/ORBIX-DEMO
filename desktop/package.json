@@ -15,7 +15,7 @@
     "productName": "ORBIX",
     "electronVersion": "36.9.5",
     "npmRebuild": false,
-    "files": ["main.cjs", "preload.cjs", "printing.cjs", "license.cjs", "package.json"],
+    "files": ["main.cjs", "preload.cjs", "printing.cjs", "license.cjs", "license-solicitud.cjs", "licencia-servidor.json", "package.json"],
     "directories": {
       "output": "release",
       "buildResources": "build"

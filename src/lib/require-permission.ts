@@ -1,6 +1,5 @@
-import { getCurrentUserId } from "@/lib/current-user";
+import { getCurrentIdentity } from "@/lib/current-user";
 import { resolvePermission } from "@/lib/permission-catalog";
-import { prisma } from "@/lib/prisma";
 import { databaseUnavailableMessage, isDatabaseUnavailableError } from "@/lib/database-errors";
 
 export async function requirePermission(moduleSlug: string | readonly string[], action: string) {
@@ -16,35 +15,14 @@ export async function requirePermission(moduleSlug: string | readonly string[], 
   }
 
   try {
-    const userId = await getCurrentUserId();
-    if (!userId) return { error: "No autorizado.", status: 401 } as const;
+    const identity = await getCurrentIdentity();
+    if (!identity) return { error: "No autorizado.", status: 401 } as const;
 
-    const user = await prisma.usuario.findFirst({
-      where: { id: userId, estado: "ACTIVO", rol: { estado: 1 } },
-      select: {
-        id: true,
-        rol: {
-          select: {
-            esAdmin: true,
-            permisos: {
-              where: {
-                OR: pairs.map(([slug, accion]) => ({
-                  permiso: { accion, estado: 1, modulo: { slug, estado: 1 } },
-                })),
-              },
-              select: { idPermiso: true },
-              take: 1,
-            },
-          },
-        },
-      },
-    });
-
-    if (!user) return { error: "Usuario inactivo.", status: 401 } as const;
-    if (!user.rol.esAdmin && user.rol.permisos.length === 0) {
+    if (!identity.userActive || !identity.roleActive) return { error: "Usuario inactivo.", status: 401 } as const;
+    if (!identity.esAdmin && !pairs.some(([slug, accion]) => identity.permissions.has(`${slug}:${accion}`))) {
       return { error: "No tienes permiso para realizar esta acción.", status: 403 } as const;
     }
-    return { userId: user.id } as const;
+    return { userId: identity.userId } as const;
   } catch (error) {
     if (!isDatabaseUnavailableError(error)) throw error;
     console.error("No se pudo verificar el permiso por una falla de conexión con la base de datos.", error);

@@ -450,7 +450,7 @@ export default function PurchaseOrdersPage() {
             </table>
             {touchLayout !== "desktop" && (
               <div className="gc-cards">
-                {lines.length === 0 && <p className="gc-empty">Sin artículos. Toca un producto en la pestaña Productos.</p>}
+                {lines.length === 0 && <p className="gc-empty">Sin artículos. Toca un producto en {touchLayout === "tablet" ? "la lista de productos" : "la pestaña Productos"}.</p>}
                 {lines.map((line) => {
                   const product = productsById.get(Number(line.productId));
                   const setQty = (value: number) => updateLine(line.key, { quantity: String(Math.max(1, Math.trunc(value) || 1)) });

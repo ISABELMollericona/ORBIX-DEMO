@@ -1,5 +1,4 @@
-import { getCurrentUserId } from "@/lib/current-user";
-import { prisma } from "@/lib/prisma";
+import { getCurrentIdentity } from "@/lib/current-user";
 import { databaseUnavailableMessage, isDatabaseUnavailableError } from "@/lib/database-errors";
 
 export async function requireAdmin() {
@@ -8,16 +7,11 @@ export async function requireAdmin() {
   }
 
   try {
-    const userId = await getCurrentUserId();
-    if (!userId) return { error: "No autorizado.", status: 401 } as const;
-
-    const user = await prisma.usuario.findFirst({
-      where: { id: userId, estado: "ACTIVO" },
-      select: { id: true, rol: { select: { esAdmin: true } } },
-    });
-    if (!user) return { error: "Usuario inactivo.", status: 401 } as const;
-    if (!user.rol.esAdmin) return { error: "Se requieren permisos de administrador.", status: 403 } as const;
-    return { user } as const;
+    const identity = await getCurrentIdentity();
+    if (!identity) return { error: "No autorizado.", status: 401 } as const;
+    if (!identity.userActive) return { error: "Usuario inactivo.", status: 401 } as const;
+    if (!identity.esAdmin) return { error: "Se requieren permisos de administrador.", status: 403 } as const;
+    return { user: { id: identity.userId, rol: { esAdmin: identity.esAdmin } } } as const;
   } catch (error) {
     if (!isDatabaseUnavailableError(error)) throw error;
     console.error("No se pudo verificar el acceso de administrador por una falla de conexión con la base de datos.", error);

@@ -47,4 +47,4 @@ function validateLicense(directory) {
   return { valid, isFirstRun: false, fingerprint };
 }
 
-module.exports = { validateLicense };
+module.exports = { validateLicense, generateFingerprint };

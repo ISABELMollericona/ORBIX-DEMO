@@ -368,6 +368,7 @@ model Lote {
   movimientos     MovimientoInventario[]
 
   @@index([sucursalId])
+  @@index([idProducto, sucursalId])
   @@map("lotes")
 }
 
@@ -381,6 +382,8 @@ model Stock {
   producto Producto  @relation(fields: [idProducto], references: [id])
   sucursal Sucursal? @relation(fields: [sucursalId], references: [id])
 
+  @@index([idProducto, sucursalId])
+  @@index([sucursalId])
   @@map("stock")
 }
 
@@ -391,6 +394,7 @@ model StockLote {
 
   lote Lote @relation(fields: [idLote], references: [id])
 
+  @@index([idLote])
   @@map("stock_lotes")
 }
 
@@ -419,6 +423,8 @@ model MovimientoInventario {
   usuario  Usuario? @relation(fields: [idUsuario], references: [id])
   lote     Lote?    @relation(fields: [idLote], references: [id])
 
+  @@index([idProducto, createdAt])
+  @@index([sucursalId, createdAt])
   @@map("movimientos_inventario")
 }
 
@@ -500,6 +506,7 @@ model Compra {
   detalles           DetalleCompra[]
   movimientoBancario MovimientoBancario?
 
+  @@index([sucursalId, createdAt])
   @@map("compras")
 }
 
@@ -519,6 +526,8 @@ model DetalleCompra {
   producto Producto @relation(fields: [idProducto], references: [id])
   lote     Lote?    @relation(fields: [idLote], references: [id])
 
+  @@index([idCompra])
+  @@index([idProducto])
   @@map("detalle_compras")
 }
 
@@ -592,6 +601,10 @@ model Factura {
   notasCredito       NotaCreditoDebito[]
   movimientoBancario MovimientoBancario?
 
+  @@index([sucursalId, fecha])
+  @@index([fecha])
+  @@index([idCajaSesion])
+  @@index([idCliente])
   @@map("facturas")
 }
 
@@ -613,6 +626,8 @@ model DetalleFactura {
   lote         Lote?             @relation(fields: [idLote], references: [id])
   devoluciones DevolucionVenta[]
 
+  @@index([idFactura])
+  @@index([idProducto])
   @@map("detalle_factura")
 }
 
@@ -646,6 +661,7 @@ model DevolucionVenta {
   usuarioRegistra Usuario?        @relation("RegistraDevolucion", fields: [idUsuarioRegistra], references: [id])
   usuarioAutoriza Usuario?        @relation("AutorizaDevolucion", fields: [idUsuarioAutoriza], references: [id])
 
+  @@index([idFactura])
   @@map("devoluciones_ventas")
 }
 
@@ -815,6 +831,8 @@ model CajaSesion {
   sucursal Sucursal? @relation(fields: [sucursalId], references: [id])
   facturas Factura[]
 
+  @@index([idUsuario, estado])
+  @@index([sucursalId, fechaApertura])
   @@map("caja_sesiones")
 }
 

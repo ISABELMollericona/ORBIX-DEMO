@@ -638,3 +638,45 @@
     padding-left: 10px;
   }
 }
+
+/* Reportes avanzados, «Exportar Reporte»: en la hoja inferior los botones quedaban pegados al borde. */
+@media screen and (max-width: 767.98px) and (pointer: coarse) {
+  .ga-dashboard-root .orbix-modal-overlay section.orbix-modal {
+    padding-bottom: calc(1.25rem + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* ───────── Huecos en blanco (Ventas y Reportes avanzados) ───────── */
+@media screen and (max-width: 1023.98px) and (pointer: coarse) {
+  /* Sin resultados o cargando: la lista vacía ocupaba toda la altura y el aviso quedaba al fondo. */
+  .touch-pos .touch-pos-products:empty,
+  .touch-pos .touch-pos-lines:empty {
+    display: none;
+  }
+
+  /* Carrito vacío: el aviso queda centrado y el total sigue abajo. */
+  .touch-pos .touch-pos-cart > .touch-pos-empty {
+    display: grid;
+    flex: 1 0 auto;
+    place-content: center;
+  }
+}
+
+@media screen and (min-width: 768px) and (max-width: 1023.98px) and (pointer: coarse) {
+  /* Buscador del POS: «Cant.» caía solo en una tercera fila. */
+  .touch-pos .touch-pos-search {
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.4fr) minmax(0, 0.8fr);
+  }
+
+  /* Reportes avanzados: la tercera tarjeta dejaba media fila vacía. */
+  .ga-dashboard-root .gf-report-grid > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}
+
+@media screen and (min-width: 768px) and (max-width: 1023.98px) and (max-height: 500px) and (pointer: coarse) {
+  /* Tablet baja u horizontal: el código de barras completa la fila. */
+  .touch-pos .touch-pos-search > .touch-pos-barcode {
+    grid-column: span 2;
+  }
+}

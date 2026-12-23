@@ -1584,3 +1584,57 @@
     overflow: visible;
   }
 }
+
+/* ═════════ Listas vacías: aviso en lugar de un hueco en blanco ═════════ */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  /* Proveedores (tablet): la tabla guardaba 256 px en blanco aunque no hubiera filas. */
+  .gc-sup-table {
+    min-height: 0;
+  }
+
+  /* Informes: sin filas quedaba un recuadro blanco de 220 px. */
+  .gc-rep-scroll:not(:has(tbody tr)) {
+    min-height: 0;
+  }
+
+  .gc-sup-table:not(:has(tbody tr)):not(:has(> p))::after,
+  .gc-rep-scroll:not(:has(tbody tr))::after,
+  .gc-ped-top > div.overflow-auto:not(:has(tbody tr)):not(:has(> p))::after,
+  .gc-panel > div.overflow-auto:not(:has(tbody tr))::after {
+    display: block;
+    padding: 24px 16px;
+    color: #64748b;
+    font-size: 13px;
+    text-align: center;
+  }
+
+  .gc-sup-table:not(:has(tbody tr)):not(:has(> p))::after {
+    content: "No hay proveedores para mostrar.";
+  }
+
+  .gc-rep-scroll:not(:has(tbody tr))::after {
+    content: "No hay registros para mostrar.";
+  }
+
+  .gc-ped-top > div.overflow-auto:not(:has(tbody tr)):not(:has(> p))::after {
+    content: "No hay productos para mostrar.";
+  }
+
+  .gc-panel > div.overflow-auto:not(:has(tbody tr))::after {
+    content: "No hay resultados.";
+  }
+}
+
+/* Celular grande acostado: la compra sin artículos dejaba 300 px en blanco. */
+@media (min-width: 768px) and (max-width: 1023.98px) and (max-height: 500px) and (pointer: coarse) {
+  .gc-lines:not(:has(.gc-card)) {
+    min-height: 96px;
+  }
+}
+
+/* Informes de compras: mientras carga no se anuncia que no hay registros. */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  .gc-rep-scroll[data-loading]:not(:has(tbody tr))::after {
+    content: "Cargando…";
+  }
+}

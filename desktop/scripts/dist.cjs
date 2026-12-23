@@ -12,6 +12,14 @@ const server = path.join(desktop, 'server');
 
 const run = (args, options = {}) => execFileSync(process.execPath, args, { stdio: 'inherit', cwd: root, ...options });
 
+// 0. Dirección del servidor de licencias (solo se usa si el interruptor LICENCIA_ACTIVA se enciende).
+const baked = path.join(desktop, 'licencia-servidor.json');
+fs.rmSync(baked, { force: true });
+if (process.env.LICENCIA_URL) {
+  fs.writeFileSync(baked, JSON.stringify({ url: process.env.LICENCIA_URL }));
+  console.log('Dirección del servidor de licencias incluida en este instalador.');
+}
+
 // 1. Compilar la aplicación (next build puede tocar tsconfig.json: se restaura).
 const tsconfig = path.join(root, 'tsconfig.json');
 const original = fs.readFileSync(tsconfig);

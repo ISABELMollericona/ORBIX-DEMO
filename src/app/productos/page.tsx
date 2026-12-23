@@ -4,6 +4,7 @@ import { availableStock } from "@/app/api/inventario/lookups";
 import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
+import { packProducts } from "./packed-products";
 import { ProductsTable } from "./products-table";
 import type { Product } from "./product-row";
 
@@ -55,8 +56,14 @@ export default async function ProductosPage({
         loadProducts(),
         prisma.unidadMedida.findMany({ select: { id: true, nombre: true, abreviatura: true } }),
       ]);
+      // Las existencias esperan solo a saber la sucursal, no a los catálogos.
+      const branchAccessQuery = getBranchAccess(access.userId);
+      const stockQuery = branchAccessQuery.then((found) => {
+        if (!found) return new Map<number, number>();
+        return availableStock({ in: stockBranchIds(found, branchFilter) });
+      });
       const [branchAccess, availableCategories, availableSubcategories, availableBrands, availableSinCodes, createAccess, editAccess, deleteAccess] = await Promise.all([
-        getBranchAccess(access.userId),
+        branchAccessQuery,
         prisma.categoria.findMany({
           orderBy: { nombre: "asc" },
           select: { id: true, nombre: true, estado: true },
@@ -82,10 +89,7 @@ export default async function ProductosPage({
       const label = (branch: (typeof branchAccess.branches)[number]) =>
         `${branch.nombre}${branch.tipo === "ALMACEN" ? " (almacén)" : ` (Suc ${branch.codigoSin ?? 0})`}`;
       const otherBranches = branchAccess.branches.filter(({ id }) => id !== selectedBranch?.id);
-      const requested = branchFilter && /^\d+$/.test(branchFilter) ? Number(branchFilter) : null;
-      const filterValue = requested === 0 && branchAccess.isAdmin
-        ? 0
-        : otherBranches.some(({ id }) => id === requested) ? requested : null;
+      const filterValue = branchViewFilter(branchAccess, branchFilter);
       if (selectedBranch && otherBranches.length) {
         viewBar = {
           current: label(selectedBranch),
@@ -97,14 +101,10 @@ export default async function ProductosPage({
         };
       }
       if (viewBar && branchAccess.consolidated) viewBar.current = "Todas (consolidado)";
-      const stockBranches = filterValue === 0 || (filterValue === null && branchAccess.consolidated)
-        ? branchAccess.branchIds
-        : filterValue !== null ? [filterValue] : selectedBranch ? [selectedBranch.id] : [];
-
       const sinNames = new Map(availableSinCodes.map((item) => [item.codigoProducto, item.descripcion.trim()]));
       const [[availableProducts, units], stock] = await Promise.all([
         productsQuery,
-        availableStock({ in: stockBranches }),
+        stockQuery,
       ]);
       // Un mismo objeto por marca, subcategoría y unidad: así viaja una sola vez al navegador.
       const brandById = new Map(availableBrands.map((brand) => [brand.id, { nombre: brand.nombre }]));
@@ -159,7 +159,7 @@ export default async function ProductosPage({
             </p>
           )}
           <ProductsTable
-            products={products}
+            products={packProducts(products)}
             categories={categories}
             subcategories={subcategories}
             brands={brands}
@@ -174,6 +174,22 @@ export default async function ProductosPage({
       )}
     </div>
   );
+}
+
+type Access = NonNullable<Awaited<ReturnType<typeof getBranchAccess>>>;
+
+// «Ver datos de»: 0 es todas las sucursales (solo administradores); null, la sucursal elegida.
+function branchViewFilter(access: Access, branchFilter: string | undefined) {
+  const requested = branchFilter && /^\d+$/.test(branchFilter) ? Number(branchFilter) : null;
+  if (requested === 0 && access.isAdmin) return 0;
+  return requested !== access.selectedBranchId && access.branches.some(({ id }) => id === requested) ? requested : null;
+}
+
+function stockBranchIds(access: Access, branchFilter: string | undefined) {
+  const filter = branchViewFilter(access, branchFilter);
+  if (filter === 0 || (filter === null && access.consolidated)) return access.branchIds;
+  if (filter !== null) return [filter];
+  return access.selectedBranchId === null ? [] : [access.selectedBranchId];
 }
 
 function loadProducts() {

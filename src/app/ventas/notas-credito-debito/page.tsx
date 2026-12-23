@@ -1,6 +1,8 @@
 "use client";
 
-import { printPage } from "@/lib/desktop";
+import { PrintPreview } from "@/components/print-preview";
+import { empresaActual, fetchEmpresaImpresion } from "@/lib/impresion/empresa-cliente";
+import { notePrintHtml } from "./note-print";
 import { useCallback, useEffect, useState } from "react";
 import { useTouchLayout } from "@/lib/use-touch-layout";
 import { stackLabels } from "@/app/reportes/stack-labels";
@@ -72,6 +74,7 @@ export default function CreditDebitNotesPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [printHtml, setPrintHtml] = useState<string | null>(null);
 
   useEffect(() => {
     let current = true;
@@ -264,7 +267,13 @@ export default function CreditDebitNotesPage() {
 
   function printNote() {
     setMenuOpen(false);
-    window.setTimeout(() => void printPage(), 50);
+    const line = (item: Item, subtotal = item.subtotal, quantity = item.cantidad) => ({ nombre: item.nombre, marca: item.marca, unidad: item.unidad, cantidad: quantity, precio: item.precio, descuento: item.descuento, subtotal, vencimiento: item.vencimiento });
+    void fetchEmpresaImpresion().then((emp) => setPrintHtml(notePrintHtml({
+      notaNo: header.notaNo, facturaNo: header.facturaNo, nit: header.nit, nombre: header.nombre, fechaFactura: header.fechaFactura, fechaNota: header.fechaNota, glosa: header.glosa,
+      original: items.map((item) => line(item)), originalTotals: totals,
+      devolucion: returns.map((item) => line(item, savedId === null ? returnSubtotal(item) : item.subtotal, Number(item.devolver || 0))),
+      devolucionImporte: amount, devolucionDescuento: appliedDiscount, devolucionTotal: returnTotal,
+    }, emp ?? empresaActual())));
   }
 
   function changePeriod(periodo: string) {
@@ -343,15 +352,8 @@ export default function CreditDebitNotesPage() {
 
   return (
     <>
-      <style jsx global>{`
-        @media print {
-          body * { visibility: hidden !important; }
-          .note-print, .note-print * { visibility: visible !important; }
-          .note-print { position: absolute !important; inset: 0 auto auto 0 !important; width: 100% !important; }
-          .note-no-print { display: none !important; }
-        }
-      `}</style>
       <h1 className="sr-only">Notas de crédito / débito</h1>
+      {printHtml && <PrintPreview title="Nota de crédito / débito" html={printHtml} onClose={() => setPrintHtml(null)} />}
       <div className="flex items-start gap-3 ga-root ga-notes-root">
         <section className="note-print min-w-0 flex-1 space-y-3 rounded-lg border border-slate-300 bg-white p-3">
           <div className="note-no-print flex items-center justify-end gap-3 text-xs text-slate-600">

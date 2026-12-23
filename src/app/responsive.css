@@ -1292,3 +1292,79 @@
     display: none;
   }
 }
+
+/* ═════════ Cabecera: módulo y sucursal completos (sin «…») ═════════ */
+@media screen and (max-width: 1023.98px) and (pointer: coarse) {
+  .orbix-app-header .orbix-branch-name {
+    overflow: visible;
+    overflow-wrap: anywhere;
+    text-overflow: clip;
+    white-space: normal;
+  }
+}
+
+/* Celular: el nombre usa las líneas que necesite; se quita el rótulo «Sucursal» para que entren. */
+@media screen and (max-width: 767.98px) and (pointer: coarse) {
+  .orbix-app-header {
+    gap: 8px;
+    padding-right: 12px;
+    padding-left: 12px;
+  }
+
+  .orbix-app-header > div {
+    gap: 8px;
+  }
+
+  .orbix-app-header .orbix-header-module {
+    overflow-wrap: anywhere;
+    -webkit-line-clamp: 3;
+  }
+
+  .orbix-app-header .orbix-branch-label {
+    display: none;
+  }
+
+  .orbix-app-header .orbix-branch-trigger {
+    width: 170px;
+  }
+}
+
+/* Celular angosto: además se quitan el icono de la sucursal y la inicial del usuario. */
+@media screen and (max-width: 399.98px) and (pointer: coarse) {
+  .orbix-app-header .orbix-header-module {
+    font-size: 11px;
+    line-height: 1.15;
+    -webkit-line-clamp: 4;
+  }
+
+  .orbix-app-header .orbix-branch-trigger {
+    width: 128px;
+    gap: 4px;
+    padding-left: 8px;
+  }
+
+  .orbix-app-header .orbix-branch-name {
+    font-size: 11px;
+  }
+
+  .orbix-app-header .orbix-branch-icon,
+  .orbix-app-header > div:last-child > span.rounded-full {
+    display: none;
+  }
+}
+
+/* Tablet: el selector se ensancha con nombres largos y, si el título no entra, baja de línea. */
+@media screen and (min-width: 768px) and (max-width: 1023.98px) and (pointer: coarse) {
+  .orbix-app-header .orbix-header-module {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+  }
+
+  .orbix-app-header .orbix-branch-trigger {
+    width: auto;
+    min-width: 190px;
+    max-width: 300px;
+  }
+}

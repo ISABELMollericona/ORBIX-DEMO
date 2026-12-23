@@ -1,8 +1,13 @@
 import { cookies } from "next/headers";
+import { cache } from "react";
 import { sessionCookieName, verifySession } from "@/lib/session";
-import { prisma } from "@/lib/prisma";
+import { loadSessionIdentity } from "@/lib/session-identity";
 
-export async function getCurrentUserId() {
+// Sesión, usuario, rol y permisos salen en una sola consulta; al dibujar una pantalla
+// que pregunta por varios permisos, se consulta una sola vez.
+const identityOf = cache(loadSessionIdentity);
+
+export async function getCurrentIdentity() {
   const cookieStore = await cookies();
   const token = cookieStore.get(sessionCookieName)?.value;
   if (!token) return null;
@@ -12,9 +17,9 @@ export async function getCurrentUserId() {
 
   const userId = Number(session.sub);
   if (!Number.isSafeInteger(userId) || userId <= 0) return null;
-  const stored = await prisma.sesionUsuario.findFirst({
-    where: { id: session.sid, usuarioId: userId, activa: true, expiresAt: { gt: new Date() }, revokedAt: null },
-    select: { id: true },
-  });
-  return stored ? userId : null;
+  return identityOf(userId, session.sid);
+}
+
+export async function getCurrentUserId() {
+  return (await getCurrentIdentity())?.userId ?? null;
 }

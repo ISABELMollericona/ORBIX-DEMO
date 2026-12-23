@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, RefreshCw } from "lucide-react";
+import { useShowMore } from "@/components/show-more";
 import { useTouchLayout } from "@/lib/use-touch-layout";
 
 type Branch = { id: number; nombre: string };
@@ -60,6 +61,7 @@ export default function ReorderSuggestionsPage() {
       const sugerido = Math.max(0, product.cantidadPedido - product.disponible);
       return { ...product, sugerido, costoEstimado: sugerido * product.precioCompra };
     });
+  const suggestionList = useShowMore(suggested, { resetKey: branchId });
   const estimatedTotal = suggested.reduce((total, product) => total + product.costoEstimado, 0);
 
   return (
@@ -97,7 +99,7 @@ export default function ReorderSuggestionsPage() {
                 <tr><th className="px-5 py-3 font-medium">Producto</th><th className="px-5 py-3 text-right font-medium">Disponible</th><th className="px-5 py-3 text-right font-medium">Mínimo</th><th className="px-5 py-3 text-right font-medium">Reponer al mínimo</th></tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {suggested.map((product) => (
+                {suggestionList.visible.map((product) => (
                   <tr key={product.id}>
                     <td className="px-5 py-3.5"><span className="block font-medium text-slate-800">{product.nombre}</span><span className="text-xs text-slate-500">{product.codigoBarras || product.codigo || "Sin código"}</span></td>
                     <td className="px-5 py-3.5 text-right tabular-nums text-slate-700">{product.disponible.toLocaleString("es-BO")}</td>
@@ -109,7 +111,7 @@ export default function ReorderSuggestionsPage() {
             </table>
             {touchLayout === "mobile" && (
               <div className="gc-cards">
-                {suggested.map((product) => (
+                {suggestionList.visible.map((product) => (
                   <article key={product.id} className="gc-card">
                     <header className="gc-card-head">
                       <div>
@@ -126,6 +128,7 @@ export default function ReorderSuggestionsPage() {
                 ))}
               </div>
             )}
+            {suggestionList.moreButton}
           </div>
         ) : <p className="px-5 py-10 text-center text-sm text-slate-500">No hay productos por debajo de su mínimo en esta sucursal.</p>}
       </section>

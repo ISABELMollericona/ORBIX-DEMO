@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import { AlertTriangle, Eye, Hash, Search } from "lucide-react";
+import { useShowMore } from "@/components/show-more";
 import { useTouchLayout } from "@/lib/use-touch-layout";
 
 type Branch = { id: number; nombre: string };
@@ -139,6 +140,8 @@ export default function SiatNumberingPage() {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
 
+  const invoiceList = useShowMore(data?.invoices ?? [], { resetKey: String(onlyEditable), desktop: 50 });
+
   async function loadNumbering() {
     const params = new URLSearchParams();
     if (search.trim()) params.set("buscar", search.trim());
@@ -253,7 +256,7 @@ export default function SiatNumberingPage() {
             {loading ? <p className="py-10 text-center text-sm text-slate-500">Cargando facturas…</p> : (data?.invoices.length ?? 0) === 0 ? <p className="py-10 text-center text-sm text-slate-500">No hay facturas para numerar.</p> : (
               <table className="w-full min-w-[760px] text-left text-sm">
                 <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-3 py-3 font-medium">Seleccionar</th><th className="px-3 py-3 font-medium">Número</th><th className="px-3 py-3 font-medium">Fecha / sucursal</th><th className="px-3 py-3 font-medium">Estado SIAT</th><th className="px-3 py-3 text-right font-medium">Monto</th></tr></thead>
-                <tbody className="divide-y divide-slate-100">{data!.invoices.map((invoice) => (
+                <tbody className="divide-y divide-slate-100">{invoiceList.visible.map((invoice) => (
                   <tr key={invoice.id}>
                     <td className="px-3 py-3"><input type="checkbox" disabled={!invoice.editable} checked={selected.includes(invoice.id)} onChange={() => toggleInvoice(invoice.id)} className="size-4 accent-emerald-700 disabled:opacity-40" /></td>
                     <td className="px-3 py-3"><span className="block font-semibold text-slate-800">{invoice.number ?? `Factura #${invoice.id}`}</span><span className="text-xs text-slate-500">{invoice.customer ?? "Consumidor final"}</span></td>
@@ -267,7 +270,7 @@ export default function SiatNumberingPage() {
           </div>
           {touchLayout === "mobile" && !loading && (data?.invoices.length ?? 0) > 0 && (
             <div className="gg-card-list">
-              {data!.invoices.map((invoice) => (
+              {invoiceList.visible.map((invoice) => (
                 <article key={invoice.id} className={`gg-card ${invoice.editable ? "" : "gg-card-off"}`}>
                   <div className="gg-card-head">
                     <h2>{invoice.number ?? `Factura #${invoice.id}`}</h2>
@@ -284,6 +287,7 @@ export default function SiatNumberingPage() {
               ))}
             </div>
           )}
+          {!loading && invoiceList.moreButton}
         </div>
 
         {touchLayout !== "mobile" && <aside className="space-y-3 rounded-2xl bg-slate-50 p-4">

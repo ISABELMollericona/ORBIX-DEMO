@@ -53,6 +53,23 @@ con alias técnico y sin reutilizar su contraseña.
 El catálogo de origen procede de un sistema farmacéutico; los campos especializados
 de farmacia no se convierten en equivalentes de supermercado automáticamente.
 
+Para sustituir el catálogo actual por un catálogo inicial de supermercado y
+librería, ejecuta:
+
+```bash
+npm run db:replace-supermarket
+```
+
+El reemplazo desactiva los productos y catálogos anteriores, pero conserva los
+registros históricos para no romper facturas, compras, movimientos o lotes.
+
+Para asignar una existencia inicial de 100 unidades a cada producto activo en
+todas las sucursales y almacenes activos:
+
+```bash
+npm run db:add-supermarket-stock
+```
+
 6. Carga el catálogo de módulos y permisos:
 
    ```bash

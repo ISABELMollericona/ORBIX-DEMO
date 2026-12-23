@@ -16,10 +16,11 @@ export type AccessibleBranch = {
 };
 
 export async function getBranchAccess(userId: number) {
-  const [user, activeBranches, memberships, modeSetting] = await Promise.all([
-    prisma.usuario.findFirst({
-      where: { id: userId, estado: "ACTIVO", rol: { estado: 1 } },
-      select: { id: true, rol: { select: { esAdmin: true } } },
+  const [role, activeBranches, memberships, modeSetting] = await Promise.all([
+    // Desde el rol, para que sea una sola consulta.
+    prisma.rol.findFirst({
+      where: { estado: 1, usuarios: { some: { id: userId, estado: "ACTIVO" } } },
+      select: { esAdmin: true },
     }),
     prisma.sucursal.findMany({
       where: { estado: 1 },
@@ -35,10 +36,10 @@ export async function getBranchAccess(userId: number) {
       select: { valor: true },
     }),
   ]);
-  if (!user) return null;
+  if (!role) return null;
 
   const mode: BranchAccessMode = modeSetting?.valor === "libre" ? "libre" : "asignacion";
-  const isAdmin = user.rol.esAdmin;
+  const isAdmin = role.esAdmin;
   const assignedIds = new Set(memberships.map(({ sucursalId }) => sucursalId));
   let branches = mode === "libre" || isAdmin
     ? activeBranches

@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { BarChart3, Check, CirclePlus, Download, Eye, Receipt, RotateCcw, X } from "lucide-react";
-import { PrintPreview, escapeHtml } from "@/components/print-preview";
+import { PrintPreview } from "@/components/print-preview";
+import { fechaBo, informeCartaHtml, seccionHtml, tablaHtml } from "@/lib/impresion/informe-carta";
+import { empresaActual } from "@/lib/impresion/empresa-cliente";
 import { exportXlsx } from "@/lib/export-xlsx";
 import { toast } from "@/lib/notify";
 import {
@@ -113,17 +115,19 @@ export default function PettyCashPage() {
 
   function report() {
     const number = (value: number) => value.toLocaleString("es-BO", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    const table = (head: string[], body: (string | number)[][]) =>
-      `<table><thead><tr>${head.map((item, index) => `<th${index ? ' class="r"' : ""}>${item}</th>`).join("")}</tr></thead><tbody>${
-        body.length
-          ? body.map((row) => `<tr>${row.map((item, index) => `<td${index ? ' class="r"' : ""}>${escapeHtml(item)}</td>`).join("")}</tr>`).join("")
-          : `<tr><td colspan="${head.length}" style="text-align:center;color:#888">Sin registros en el período</td></tr>`
-      }</tbody></table>`;
-    setPreview(`<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><title>Reporte Caja Chica</title><style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:"Segoe UI",Arial,sans-serif;font-size:11px;color:#111;width:100%;max-width:210mm;margin:0 auto;padding:10mm 8mm}h1{font-size:16px;color:#1a2836;border-bottom:2px solid #1a2836;padding-bottom:6px;margin-bottom:4px}.sub{color:#666;font-size:10px;margin-bottom:12px}h2{font-size:12px;color:#1a2836;margin:14px 0 6px;text-transform:uppercase}table{width:100%;border-collapse:collapse}thead{display:table-header-group}tr{page-break-inside:avoid}th{background:#1a2836;color:#fff;text-align:left;padding:5px 8px;font-size:10px}td{padding:5px 8px;border-bottom:1px solid #e5e9ef}.r{text-align:right}tbody tr:nth-child(even) td{background:#f7f9fc}@page{size:letter;margin:10mm}@media print{body{padding:0}}</style></head><body>
-<h1>Reporte de Caja Chica</h1><div class="sub">Período: ${escapeHtml(filters.desde || "...")} al ${escapeHtml(filters.hasta || "...")} &nbsp;|&nbsp; Impreso: ${new Date().toLocaleString("es-BO")} &nbsp;|&nbsp; Montos en Bs</div>
-<h2>Resumen por estado</h2>${table(["Estado", "Solicitudes", "Solicitado", "Gastado"], (data?.porEstado ?? []).map((row) => [row.estado, row.cantidad, number(row.solicitado), number(row.gastado)]))}
-<h2>Resumen por usuario</h2>${table(["Usuario", "Solicitudes", "Solicitado", "Gastado"], (data?.porUsuario ?? []).map((row) => [row.nombre, row.cantidad, number(row.solicitado), number(row.gastado)]))}
-</body></html>`);
+    const table = (head: string[], body: (string | number)[][], widths: number[]) =>
+      tablaHtml({ columnas: head.map((titulo, index) => ({ titulo, ancho: widths[index], align: index ? "r" as const : "l" as const })), filas: body, vacio: "Sin registros en el período" });
+    const emp = empresaActual();
+    setPreview(informeCartaHtml({
+      emp, titulo: "Reporte de Caja Chica", subtitulo: `Período: ${filters.desde || "..."} al ${filters.hasta || "..."} · Montos en Bs`,
+      identificacion: [["FECHA:", fechaBo(new Date(), { soloFecha: true })]],
+      cuerpo: [
+        seccionHtml("Resumen por estado"),
+        table(["Estado", "Solicitudes", "Solicitado", "Gastado"], (data?.porEstado ?? []).map((row) => [row.estado, row.cantidad, number(row.solicitado), number(row.gastado)]), [34, 18, 24, 24]),
+        seccionHtml("Resumen por usuario"),
+        table(["Usuario", "Solicitudes", "Solicitado", "Gastado"], (data?.porUsuario ?? []).map((row) => [row.nombre, row.cantidad, number(row.solicitado), number(row.gastado)]), [34, 18, 24, 24]),
+      ],
+    }));
   }
 
   const dialogTitle = { solicitar: "Solicitar Fondo de Caja Chica", aprobar: "Aprobar Solicitud", rechazar: "Rechazar Solicitud", gasto: "Registrar Gasto" };

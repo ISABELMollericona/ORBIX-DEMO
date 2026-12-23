@@ -3,6 +3,7 @@ import { isDatabaseUnavailableError } from "@/lib/database-errors";
 import { errorPage } from "@/lib/forbidden-page";
 import { pageModules } from "@/lib/page-access";
 import { prisma } from "@/lib/prisma";
+import { loadUserIdentity } from "@/lib/session-identity";
 
 const cookieName = "orbix_session";
 
@@ -56,22 +57,9 @@ async function sessionUserId(token: string, secret: string) {
 }
 
 async function canViewPage(userId: number, modules: string[]) {
-  const user = await prisma.usuario.findFirst({
-    where: { id: userId, estado: "ACTIVO", rol: { estado: 1 } },
-    select: {
-      rol: {
-        select: {
-          esAdmin: true,
-          permisos: {
-            where: { permiso: { accion: "VER", estado: 1, modulo: { slug: { in: modules }, estado: 1 } } },
-            select: { idPermiso: true },
-            take: 1,
-          },
-        },
-      },
-    },
-  });
-  return Boolean(user && (user.rol.esAdmin || user.rol.permisos.length > 0));
+  const identity = await loadUserIdentity(userId);
+  if (!identity?.userActive || !identity.roleActive) return false;
+  return identity.esAdmin || modules.some((slug) => identity.permissions.has(`${slug}:VER`));
 }
 
 function htmlError(code: 403 | 503, message: string) {
@@ -89,8 +77,8 @@ async function blockedByConsolidatedView(request: NextRequest, userId: number) {
   if (request.cookies.get("orbix-sucursal-id")?.value !== "0") return false;
   if (!branchBoundWrites.test(request.nextUrl.pathname)) return false;
   // Solo un administrador puede estar en consolidado; la cookie de otra sesión no bloquea.
-  const user = await prisma.usuario.findFirst({ where: { id: userId }, select: { rol: { select: { esAdmin: true } } } });
-  return Boolean(user?.rol.esAdmin);
+  const adminRole = await prisma.rol.findFirst({ where: { esAdmin: true, usuarios: { some: { id: userId } } }, select: { id: true } });
+  return Boolean(adminRole);
 }
 
 export async function proxy(request: NextRequest) {

@@ -12,6 +12,8 @@
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
     "db:seed:permissions": "node --env-file=.env scripts/seed-permissions.mjs",
+    "db:replace-supermarket": "node --env-file=.env scripts/replace-supermarket-catalog.mjs",
+    "db:add-supermarket-stock": "node --env-file=.env scripts/add-supermarket-stock.mjs",
     "db:migrate:legacy": "node scripts/migrate-legacy-core.mjs",
     "db:migrate:legacy:live": "node --env-file=.env scripts/migrate-legacy-core.mjs --live"
   },

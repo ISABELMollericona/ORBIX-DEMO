@@ -81,11 +81,8 @@ export async function GET(request: Request) {
   const desde = params.get("desde") ?? "";
   const hasta = params.get("hasta") ?? "";
 
-  const [user, session, branchAccess] = await Promise.all([
-    prisma.usuario.findFirst({
-      where: { id: userId, estado: "ACTIVO" },
-      select: { id: true },
-    }),
+  // requirePermission ya comprobó que el usuario está activo.
+  const [session, branchAccess] = await Promise.all([
     prisma.cajaSesion.findFirst({
       where: { idUsuario: userId, estado: "ABIERTA" },
       orderBy: { fechaApertura: "desc" },
@@ -100,7 +97,7 @@ export async function GET(request: Request) {
     }),
     getBranchAccess(userId),
   ]);
-  if (!user || !branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
+  if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
   const branches = branchAccess.branches.map(({ id, nombre }) => ({ id, nombre }));
 
   const [saleRows, cashMovements, history] = await Promise.all([
@@ -144,8 +141,16 @@ export async function GET(request: Request) {
         bancoQrCierre: true,
         usuario: { select: { nombre: true, apellidos: true } },
         sucursal: { select: { nombre: true } },
-        facturas: { select: { montoTotal: true, estado: true, metodoPago: true, montoTransferencia: true } },
       },
+    }).then(async (sessions) => {
+      // Solo se necesita el total vendido: se suma en la base en vez de traer cada venta.
+      const sums = await prisma.factura.groupBy({
+        by: ["idCajaSesion"],
+        where: { idCajaSesion: { in: sessions.map(({ id }) => id) }, NOT: { estado: { startsWith: "ANULADA" } } },
+        _sum: { montoTotal: true },
+      });
+      const soldBySession = new Map(sums.map((row) => [row.idCajaSesion, cents(row._sum.montoTotal) / 100]));
+      return sessions.map((item) => ({ ...item, totalVendido: soldBySession.get(item.id) ?? 0 }));
     }),
   ]);
   const totals = totalsOf(saleRows);
@@ -194,7 +199,7 @@ export async function GET(request: Request) {
       fechaApertura: item.fechaApertura,
       fechaCierre: item.fechaCierre,
       montoApertura: Number(item.montoApertura),
-      totalVentas: totalsOf(item.facturas).total / 100,
+      totalVentas: item.totalVendido,
       efectivoCierre: Number(item.efectivoCierre ?? 0),
       bancoQrCierre: Number(item.bancoQrCierre ?? 0),
     })),

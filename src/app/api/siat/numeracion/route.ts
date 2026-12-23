@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { runLocked } from "@/lib/admin-lock";
 import { getBranchAccess } from "@/lib/branch-access";
@@ -30,7 +31,13 @@ export async function GET(request: Request) {
     return NextResponse.json({ branches, invoices: [], lastNumber: null, nextNumber: null });
   }
 
-  const rows = await prisma.factura.findMany({
+  // El último número se calcula en la base: traer todos los comprobantes era lo más lento.
+  const lastNumberQuery = prisma.$queryRaw<Array<{ last: bigint | null }>>`
+    SELECT max(substring("numero_factura" from 3)::bigint) AS last
+    FROM "facturas"
+    WHERE "sucursal_id" IN (${Prisma.join(branchIds)}) AND "numero_factura" ~ '^F-[0-9]{1,10}$'`;
+
+  const rowsQuery = prisma.factura.findMany({
     where: {
       sucursalId: { in: branchIds },
       ...(search
@@ -59,6 +66,7 @@ export async function GET(request: Request) {
       siatFactura: { select: { estado: true } },
     },
   });
+  const [rows, [used]] = await Promise.all([rowsQuery, lastNumberQuery]);
 
   const invoices = rows
     .map((row) => {
@@ -80,16 +88,7 @@ export async function GET(request: Request) {
     })
     .filter((row) => !onlyEditable || row.editable);
 
-  const usedNumbers = await prisma.factura.findMany({
-    where: { sucursalId: { in: branchIds }, numeroFactura: { startsWith: "F-" } },
-    select: { numeroFactura: true },
-  });
-  const numericSuffixes = usedNumbers
-    .map((row) => /^F-(\d{1,10})$/i.exec(row.numeroFactura ?? ""))
-    .filter((match): match is RegExpExecArray => match !== null)
-    .map((match) => Number(match[1]))
-    .filter((number) => Number.isSafeInteger(number));
-  const lastNumber = numericSuffixes.length ? Math.max(...numericSuffixes) : null;
+  const lastNumber = used.last === null ? null : Number(used.last);
   return NextResponse.json({ branches, invoices, lastNumber, nextNumber: lastNumber === null ? 1 : lastNumber + 1 });
 }
 

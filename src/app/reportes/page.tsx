@@ -1,6 +1,8 @@
 "use client";
 
-import { printPage } from "@/lib/desktop";
+import { PrintPreview } from "@/components/print-preview";
+import { empresaActual, fetchEmpresaImpresion } from "@/lib/impresion/empresa-cliente";
+import { datosHtml, f2, informeCartaHtml, notaHtml, totalesHtml, fechaBo } from "@/lib/impresion/informe-carta";
 import { useEffect, useState, type ReactNode } from "react";
 import { useTouchLayout } from "@/lib/use-touch-layout";
 import { stackLabels } from "@/app/reportes/stack-labels";
@@ -103,6 +105,7 @@ export default function SalesReportsPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [printing, setPrinting] = useState<CashRow | null>(null);
+  const [cashHtml, setCashHtml] = useState<string | null>(null);
   const touch = useTouchLayout() !== "desktop";
 
   useEffect(() => {
@@ -128,9 +131,26 @@ export default function SalesReportsPage() {
 
   useEffect(() => {
     if (!printing) return;
-    let timeout = 0;
-    void printPage().then(() => { timeout = window.setTimeout(() => setPrinting(null), 500); });
-    return () => window.clearTimeout(timeout);
+    let current = true;
+    void fetchEmpresaImpresion().then((emp) => {
+      if (!current) return;
+      setCashHtml(informeCartaHtml({
+        emp: emp ?? empresaActual(), titulo: "ARQUEO / CIERRE DE CAJA", identificacion: [["ARQUEO N°:", String(printing.id)]],
+        cuerpo: [
+          datosHtml({
+            izq: [["USUARIO/RESP. VENTAS:", printing.usuario], ["FECHA APERTURA:", `${day(printing.fechaApertura)} ${hour(printing.fechaApertura)}`], ["FECHA CIERRE:", `${day(printing.fechaCierre)} ${hour(printing.fechaCierre)}`]],
+            der: [["IMPRESO:", fechaBo(new Date())]],
+          }),
+          totalesHtml([
+            ["TOTAL DESCUENTO", "Bs. " + f2(printing.descuento)], ["VENTA CONTADO", "Bs. " + f2(printing.ventaContado)], ["TOTAL INGRESOS", "Bs. " + f2(printing.ingresos)],
+            ["TOTAL DECLARADO", "Bs. " + f2(printing.declarado)], ["DIFERENCIA", "Bs. " + f2(printing.diferencia), { grande: true }],
+          ]),
+          notaHtml(printing.observacion || "-", "Observación:"),
+        ],
+      }));
+      setPrinting(null);
+    });
+    return () => { current = false; };
   }, [printing]);
 
   function openTab(id: ReportId) {
@@ -170,13 +190,6 @@ export default function SalesReportsPage() {
 
   return (
     <>
-      <style jsx global>{`
-        @media print {
-          body * { visibility: hidden !important; }
-          .cash-print, .cash-print * { visibility: visible !important; }
-          .cash-print { display: block !important; position: fixed !important; inset: 0 !important; padding: 24px !important; }
-        }
-      `}</style>
       <div className="flex min-h-[calc(100vh-180px)] flex-col overflow-hidden rounded-lg border border-slate-300 bg-white shadow-sm ga-root ga-report-root">
         <header className="flex items-center gap-2 bg-[var(--orbix-brand)] px-4 py-2.5 text-white">
           <FileText size={18} />
@@ -280,20 +293,7 @@ export default function SalesReportsPage() {
           </>
         )}
       </div>
-      {printing && (
-        <div className="cash-print hidden bg-white text-sm text-slate-900">
-          <h2 className="text-base font-semibold">arqueo/cierre de caja #{printing.id}</h2>
-          <p>Usuario/Resp Ventas: {printing.usuario}</p>
-          <p>Fecha Apertura: {day(printing.fechaApertura)} {hour(printing.fechaApertura)}</p>
-          <p>Fecha Cierre: {day(printing.fechaCierre)} {hour(printing.fechaCierre)}</p>
-          <p>Total Descuento: {printing.descuento.toFixed(2)}</p>
-          <p>T.Venta Contado: {printing.ventaContado.toFixed(2)}</p>
-          <p>Total Ingresos: {printing.ingresos.toFixed(2)}</p>
-          <p>Total Declarado: {printing.declarado.toFixed(2)}</p>
-          <p>Diferencia: {printing.diferencia.toFixed(2)}</p>
-          <p>Observación: {printing.observacion || "-"}</p>
-        </div>
-      )}
+      {cashHtml && <PrintPreview title="Arqueo / cierre de caja" html={cashHtml} onClose={() => setCashHtml(null)} />}
     </>
   );
 }
