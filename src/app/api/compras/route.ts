@@ -388,6 +388,11 @@ export async function POST(request: Request) {
       "controlCode" in body && typeof body.controlCode === "string"
         ? body.controlCode.trim().slice(0, 100) || "0"
         : "0",
+    conFactura: "withInvoice" in body && body.withInvoice === true,
+    nroDocProveedor:
+      "supplierDocumentNumber" in body && typeof body.supplierDocumentNumber === "string"
+        ? body.supplierDocumentNumber.trim().slice(0, 100) || null
+        : null,
   };
   if (
     ("authorizationCode" in body && body.authorizationCode !== null && typeof body.authorizationCode !== "string") ||

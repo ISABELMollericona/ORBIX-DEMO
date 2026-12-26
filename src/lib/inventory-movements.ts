@@ -105,6 +105,9 @@ export async function registerIncome(
     expiry: string | null;
     document: string | null;
     note: string | null;
+    /** Fecha y tipo de cambio que muestra el formulario. */
+    date: Date | null;
+    exchange: number | null;
   },
 ) {
   const amount = new Prisma.Decimal(input.quantity);
@@ -167,6 +170,8 @@ export async function registerIncome(
       numeroLote: input.lotNumber?.trim() || null,
       fechaVencimientoLote: expiry,
       sucursalId: input.branchId,
+      fechaDocumento: input.date,
+      tipoCambio: input.exchange,
     },
   });
 }
@@ -185,6 +190,12 @@ type OutflowInput = {
   movementId: number | null;
   /** Precio de compra escrito en la salida; sin él vale el del producto. */
   unitCost: number | null;
+  date: Date | null;
+  exchange: number | null;
+  salePrice: number | null;
+  /** Columnas «T.Compra» y «T.Venta», tal como se escribieron. */
+  unitCostConverted: number | null;
+  salePriceConverted: number | null;
 };
 
 export async function registerOutflow(tx: Tx, input: OutflowInput) {
@@ -277,6 +288,11 @@ export async function registerOutflow(tx: Tx, input: OutflowInput) {
       numeroLote: portion.lot?.numeroLote ?? null,
       fechaVencimientoLote: portion.lot?.fechaVencimiento ?? null,
       sucursalId: input.branchId,
+      fechaDocumento: input.date,
+      tipoCambio: input.exchange,
+      precioVenta: input.salePrice,
+      precioCompraTc: input.unitCostConverted,
+      precioVentaTc: input.salePriceConverted,
     };
     if (reuse) {
       await tx.movimientoInventario.update({ where: { id: reuse }, data });

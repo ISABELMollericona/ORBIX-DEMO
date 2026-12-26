@@ -410,6 +410,8 @@ export async function PUT(
           nroDuiDim: "customsDocument" in body && typeof body.customsDocument === "string" ? body.customsDocument.trim().slice(0, 100) || "0" : purchase.nroDuiDim,
           glosa: "observation" in body && typeof body.observation === "string" ? body.observation.trim().slice(0, 500) || null : purchase.glosa,
           codigoControl: "controlCode" in body && typeof body.controlCode === "string" ? body.controlCode.trim().slice(0, 100) || "0" : purchase.codigoControl,
+          conFactura: "withInvoice" in body && typeof body.withInvoice === "boolean" ? body.withInvoice : purchase.conFactura,
+          nroDocProveedor: "supplierDocumentNumber" in body && typeof body.supplierDocumentNumber === "string" ? body.supplierDocumentNumber.trim().slice(0, 100) || null : purchase.nroDocProveedor,
           importeTotal: subtotal,
           subTotal: subtotal,
           descuento: new Prisma.Decimal((discountCents / 100).toFixed(2)),

@@ -15,6 +15,9 @@ export type PaymentResult = {
   customerDocument: string;
   cash: number;
   qr: number;
+  /** Importes escritos en dólares (ya sumados en Bs dentro de cash y qr). */
+  cashUsd: number;
+  qrUsd: number;
 };
 
 const amount = (value: string) => Number(value.replace(",", ".")) || 0;
@@ -183,6 +186,8 @@ export function PaymentDialog({
       customerDocument: selected?.nitCi ?? "",
       cash,
       qr,
+      cashUsd: round(amount(cashUsd)),
+      qrUsd: round(amount(qrUsd)),
     });
   }
 

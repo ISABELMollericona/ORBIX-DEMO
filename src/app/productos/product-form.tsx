@@ -25,6 +25,7 @@ type FormData = {
     codigoProductoSin: number | null;
     idMarca: number | null;
     idSubcategoria: number | null;
+    idCategoria: number | null;
     idUnidadMedida: number | null;
     controlInventario: boolean;
     favorito: boolean;
@@ -73,7 +74,7 @@ function toValues(data: FormData): Values {
     presentacion: text(product.presentacion),
     codigoProductoSin: text(product.codigoProductoSin),
     idMarca: text(product.idMarca),
-    idCategoria: text(data.subcategories.find((item) => item.id === product.idSubcategoria)?.idCategoria ?? null),
+    idCategoria: text(data.subcategories.find((item) => item.id === product.idSubcategoria)?.idCategoria ?? product.idCategoria),
     idSubcategoria: text(product.idSubcategoria),
     idUnidadMedida: text(product.idUnidadMedida),
     controlInventario: product.controlInventario,
@@ -186,6 +187,7 @@ export function ProductForm({ productId, onClose, onSaved }: { productId?: numbe
           codigoProductoSin: number(values.codigoProductoSin),
           idMarca: number(values.idMarca),
           idSubcategoria: number(values.idSubcategoria),
+          idCategoria: number(values.idCategoria),
           idUnidadMedida: number(values.idUnidadMedida),
           controlInventario: values.controlInventario,
           favorito: values.favorito,

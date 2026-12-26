@@ -49,6 +49,8 @@ type PurchaseDetail = {
   nroDuiDim: string | null;
   glosa: string | null;
   codigoControl: string | null;
+  conFactura: boolean | null;
+  nroDocProveedor: string | null;
   descuento: number;
   giftCard: number;
   moneda: string;
@@ -368,6 +370,8 @@ export default function PurchasesPage() {
           invoiceDate: form.invoiceDate,
           authorizationCode: form.authorizationCode,
           customsDocument: form.customsDocument,
+          withInvoice: form.invoiceChecked,
+          supplierDocumentNumber: form.supplierDocument,
           observation: form.observation,
           controlCode: form.controlCode,
           discount: round(discount),
@@ -420,6 +424,8 @@ export default function PurchasesPage() {
       invoiceDate: detail.fechaFactura?.slice(0, 10) ?? today(),
       authorizationCode: detail.codigoAutorizacion ?? "",
       customsDocument: detail.nroDuiDim ?? "0",
+      invoiceChecked: detail.conFactura ?? false,
+      supplierDocument: detail.nroDocProveedor ?? "",
       observation: detail.glosa ?? "",
       controlCode: detail.codigoControl ?? "0",
       discount: convert(detail.descuento).toFixed(2),

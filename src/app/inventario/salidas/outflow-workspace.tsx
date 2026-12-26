@@ -56,6 +56,11 @@ type Movement = {
   fechaVencimientoLote: string | null;
   items?: number;
   costoUnitario: number | null;
+  fechaDocumento: string | null;
+  precioVenta: number | null;
+  tipoCambio: number | null;
+  precioCompraTc: number | null;
+  precioVentaTc: number | null;
   producto: { nombre: string; precioVenta: number; precioCompra: number };
 };
 
@@ -101,7 +106,9 @@ export function OutflowWorkspace() {
   const [documentNumber, setDocumentNumber] = useState("");
   // Documento tal como está guardado, para no cambiarlo al volver a guardar.
   const [savedDocument, setSavedDocument] = useState("");
-  const [rate, setRate] = useState("6.96");
+  const [rate, setRate] = useState("");
+  // El de Configuraciones; al abrir una salida se muestra el que se guardó con ella.
+  const [configuredRate, setConfiguredRate] = useState("");
   const [barcode, setBarcode] = useState("");
   const [lines, setLines] = useState<Line[]>([]);
   const [editing, setEditing] = useState<{ createdAt: string; locked: boolean } | null>(null);
@@ -131,6 +138,9 @@ export function OutflowWorkspace() {
       setProducts(result.products ?? []);
       setBranches(result.branches ?? []);
       setCompany(result.company ?? "ORBIX");
+      const configured = Number(result.tipoCambio ?? 1).toFixed(2);
+      setConfiguredRate(configured);
+      setRate((current) => current || configured);
       setView((current) => current || String(result.selectedBranchId ?? ""));
       setError("");
     } catch (loadError) {
@@ -183,6 +193,7 @@ export function OutflowWorkspace() {
     setSavedDocument("");
     setNote("");
     setDate(today());
+    setRate(configuredRate);
     setEditing(null);
   }
 
@@ -269,6 +280,8 @@ export function OutflowWorkspace() {
           tipoDocumento: documentType,
           documento: reference,
           observacion: note,
+          fecha: date || null,
+          tipoCambio: number(rate) || null,
           lineas: lines.map((line) => ({
             productId: line.productId,
             cantidad: number(line.cantidad),
@@ -276,6 +289,9 @@ export function OutflowWorkspace() {
             sinLote: line.lote === "SIN_LOTE",
             movimientoId: line.movementId,
             costo: line.compra.trim() === "" ? null : number(line.compra),
+            venta: line.venta.trim() === "" ? null : number(line.venta),
+            costoTc: line.compraTc.trim() === "" ? null : number(line.compraTc),
+            ventaTc: line.ventaTc.trim() === "" ? null : number(line.ventaTc),
           })),
         }),
       });
@@ -306,7 +322,10 @@ export function OutflowWorkspace() {
     setNote(first.observacion ?? "");
     setSavedDocument(first.documentoReferencia ?? "");
     setDocumentNumber((first.documentoReferencia ?? "").replace(/^SA-?/i, ""));
-    setDate(new Intl.DateTimeFormat("en-CA", { timeZone: "America/La_Paz" }).format(new Date(first.createdAt)));
+    setDate(first.fechaDocumento ?? new Intl.DateTimeFormat("en-CA", { timeZone: "America/La_Paz" }).format(new Date(first.createdAt)));
+    const savedRate = first.tipoCambio?.toFixed(2) ?? configuredRate;
+    setRate(savedRate);
+    const exchange = number(savedRate) || 1;
     setLines(movements.map((movement) => {
       const product = products.find((item) => item.id === movement.idProducto);
       const lots = product?.lotes ?? [];
@@ -318,9 +337,9 @@ export function OutflowWorkspace() {
         nombre: movement.producto.nombre,
         cantidad: String(movement.cantidad),
         compra: (movement.costoUnitario ?? movement.producto.precioCompra).toFixed(2),
-        compraTc: ((movement.costoUnitario ?? movement.producto.precioCompra) * (number(rate) || 1)).toFixed(2),
-        venta: movement.producto.precioVenta.toFixed(2),
-        ventaTc: (movement.producto.precioVenta * (number(rate) || 1)).toFixed(2),
+        compraTc: (movement.precioCompraTc ?? (movement.costoUnitario ?? movement.producto.precioCompra) * exchange).toFixed(2),
+        venta: (movement.precioVenta ?? movement.producto.precioVenta).toFixed(2),
+        ventaTc: (movement.precioVentaTc ?? (movement.precioVenta ?? movement.producto.precioVenta) * exchange).toFixed(2),
         existencia: product?.existencia ?? 0,
         lotes: [...lots, ...saved],
         // Lo que ya salió sin lote vuelve a contar como disponible sin lote al editar.
@@ -651,7 +670,7 @@ export function OutflowWorkspace() {
                       {shownHistory.map((movement) => (
                         <tr key={movement.id} tabIndex={0} {...(mobile ? { onClick: () => { void openMovement(movement.id); setMtab("lineas"); } } : {})} onContextMenu={(event) => productMenu.open(event, products.find((product) => product.id === movement.idProducto))} title="Doble clic para ver el detalle" onDoubleClick={() => void openMovement(movement.id)} onKeyDown={(event) => { if (event.key === "Enter") void openMovement(movement.id); }} className="cursor-pointer hover:bg-emerald-50">
                           <td className={td}>{movement.tipoDocumento || capitalize(movement.motivo)}</td>
-                          <td className={td}>{dateTime(movement.createdAt)}</td>
+                          <td className={td}>{movement.fechaDocumento ? shortDay(movement.fechaDocumento) : dateTime(movement.createdAt)}</td>
                           <td className={td}>
                             {movement.observacion}
                             {(movement.items ?? 1) > 1 && <small className="text-slate-400"> ({movement.items} productos)</small>}

@@ -216,6 +216,7 @@ model Categoria {
   estado          String  @default("ACTIVO")
 
   subcategorias Subcategoria[]
+  productos     Producto[]
 
   @@map("categorias")
 }
@@ -290,6 +291,7 @@ model Producto {
   mostrarEnTienda     Boolean  @default(true) @map("mostrar_en_tienda")
   estado              String   @default("ACTIVO")
   idSubcategoria      Int?     @map("id_subcategoria")
+  idCategoria         Int?     @map("id_categoria")
   idMarca             Int?     @map("id_marca")
   idUnidadMedida      Int?     @map("id_unidad_medida")
   peso                Decimal? @db.Decimal(10, 3)
@@ -300,6 +302,7 @@ model Producto {
   updatedAt           DateTime @updatedAt @map("updated_at")
 
   subcategoria      Subcategoria?            @relation(fields: [idSubcategoria], references: [id])
+  categoria         Categoria?               @relation(fields: [idCategoria], references: [id])
   marca             Marca?                   @relation(fields: [idMarca], references: [id])
   unidadMedida      UnidadMedida?            @relation(fields: [idUnidadMedida], references: [id])
   detallesFactura   DetalleFactura[]
@@ -420,6 +423,11 @@ model MovimientoInventario {
   numeroLote           String?   @map("numero_lote")
   fechaVencimientoLote DateTime? @map("fecha_vencimiento_lote")
   sucursalId           Int?      @map("sucursal_id")
+  fechaDocumento       DateTime? @map("fecha_documento") @db.Date
+  precioVenta          Decimal?  @map("precio_venta") @db.Decimal(12, 2)
+  tipoCambio           Decimal?  @map("tipo_cambio") @db.Decimal(10, 4)
+  precioCompraTc       Decimal?  @map("precio_compra_tc") @db.Decimal(14, 2)
+  precioVentaTc        Decimal?  @map("precio_venta_tc") @db.Decimal(14, 2)
   createdAt            DateTime  @default(now()) @map("created_at")
   updatedAt            DateTime  @updatedAt @map("updated_at")
 
@@ -478,6 +486,8 @@ model Compra {
   nroDuiDim          String?   @map("nro_dui_dim")
   glosa              String?
   codigoControl      String?   @map("codigo_control")
+  conFactura         Boolean?  @map("con_factura")
+  nroDocProveedor    String?   @map("nro_doc_proveedor")
   importeTotal       Decimal   @default(0) @map("importe_total") @db.Decimal(12, 2)
   descuento          Decimal   @default(0) @db.Decimal(12, 2)
   giftCard           Decimal   @default(0) @map("gift_card") @db.Decimal(12, 2)
@@ -580,6 +590,9 @@ model Factura {
   montoTarjeta       Decimal? @map("monto_tarjeta") @db.Decimal(12, 2)
   montoTransferencia Decimal? @map("monto_transferencia") @db.Decimal(12, 2)
   montoDeposito      Decimal? @map("monto_deposito") @db.Decimal(12, 2)
+  montoEfectivoUsd   Decimal? @map("monto_efectivo_usd") @db.Decimal(12, 2)
+  montoQrUsd         Decimal? @map("monto_qr_usd") @db.Decimal(12, 2)
+  tipoCambio         Decimal? @map("tipo_cambio") @db.Decimal(10, 4)
   moneda             String   @default("BOB")
   estado             String   @default("EMITIDA") // EMITIDA, ANULADA, PENDIENTE_SIAT
   tipoVenta          String   @default("FACTURA") @map("tipo_venta") // FACTURA, NOTA_VENTA

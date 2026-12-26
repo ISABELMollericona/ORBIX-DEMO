@@ -57,7 +57,7 @@ export async function PATCH(request: Request) {
   const current = await prisma.producto.findUnique({
     where: { id: input.productId as number },
     select: {
-      id: true, codigo: true, codigoBarras: true, controlInventario: true, idSubcategoria: true,
+      id: true, codigo: true, codigoBarras: true, controlInventario: true, idSubcategoria: true, idCategoria: true,
       idMarca: true, idUnidadMedida: true, codigoProductoSin: true, codigoActividadSin: true,
     },
   });
@@ -123,6 +123,7 @@ type CurrentProduct = {
   codigo: string | null;
   codigoBarras: string | null;
   idSubcategoria: number | null;
+  idCategoria: number | null;
   idMarca: number | null;
   idUnidadMedida: number | null;
   codigoProductoSin: number | null;
@@ -178,24 +179,34 @@ async function parseProduct(input: Record<string, unknown>, current: CurrentProd
   const idMarca = id("idMarca");
   const idSubcategoria = id("idSubcategoria");
   const idUnidadMedida = id("idUnidadMedida");
+  const idCategoria = id("idCategoria");
   const codigoProductoSin = id("codigoProductoSin");
   if (!idMarca) errors.push("Debes seleccionar una Marca");
 
   // Una relación nueva debe estar activa; al editar se puede conservar la que ya tenía.
-  const [brand, subcategory, unit, sin] = await Promise.all([
+  const [brand, subcategory, unit, sin, category] = await Promise.all([
     idMarca && idMarca !== current?.idMarca ? prisma.marca.findFirst({ where: { id: idMarca, estado: { in: ["ACTIVO", "1"] } } }) : true,
     idSubcategoria && idSubcategoria !== current?.idSubcategoria
       ? prisma.subcategoria.findFirst({ where: { id: idSubcategoria, estado: { in: ["ACTIVO", "1"] }, categoria: { estado: { in: ["ACTIVO", "1"] } } } })
-      : true,
+      : null,
     idUnidadMedida && idUnidadMedida !== current?.idUnidadMedida
       ? prisma.unidadMedida.findFirst({ where: { id: idUnidadMedida, estado: { in: ["ACTIVO", "1"] } } })
       : true,
     codigoProductoSin && codigoProductoSin !== current?.codigoProductoSin
       ? prisma.siatProductoServicio.findFirst({ where: { codigoProducto: codigoProductoSin } })
       : null,
+    // Con subcategoría manda su categoría; sola, se guarda la elegida.
+    idSubcategoria
+      ? prisma.subcategoria.findUnique({ where: { id: idSubcategoria }, select: { idCategoria: true } })
+      : idCategoria && idCategoria !== current?.idCategoria
+        ? prisma.categoria.findFirst({ where: { id: idCategoria, estado: { in: ["ACTIVO", "1"] } }, select: { id: true } })
+        : null,
   ]);
+  if (!idSubcategoria && idCategoria && idCategoria !== current?.idCategoria && !category) {
+    errors.push("La categoría seleccionada está inactiva.");
+  }
   if (!brand) errors.push("La marca seleccionada está inactiva.");
-  if (!subcategory) errors.push("La subcategoría seleccionada o su categoría está inactiva.");
+  if (idSubcategoria && idSubcategoria !== current?.idSubcategoria && !subcategory) errors.push("La subcategoría seleccionada o su categoría está inactiva.");
   if (!unit) errors.push("La unidad de medida seleccionada está inactiva.");
   if (errors.length) return { errors };
 
@@ -217,6 +228,7 @@ async function parseProduct(input: Record<string, unknown>, current: CurrentProd
         : sin?.codigoActividad ?? current?.codigoActividadSin ?? null,
       idMarca,
       idSubcategoria,
+      idCategoria: idSubcategoria ? (category && "idCategoria" in category ? category.idCategoria : null) : idCategoria,
       idUnidadMedida,
       cantMinInventario,
       cantMaxInventario,

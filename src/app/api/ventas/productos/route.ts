@@ -100,6 +100,9 @@ export async function GET(request: Request) {
       subcategoria: {
         select: { nombre: true, categoria: { select: { nombre: true } } },
       },
+      categoria: {
+        select: { nombre: true },
+      },
       stock: {
         where: { sucursalId: cashier.sucursalId },
         select: { cantidadDisponible: true },
@@ -129,7 +132,7 @@ export async function GET(request: Request) {
       nombreGenerico: product.nombreGenerico,
       presentacion: product.presentacion,
       marca: product.marca?.nombre ?? null,
-      categoria: product.subcategoria?.categoria?.nombre ?? null,
+      categoria: product.subcategoria?.categoria?.nombre ?? product.categoria?.nombre ?? null,
       subcategoria: product.subcategoria?.nombre ?? null,
       disponible: product.stock.reduce(
         (total, stock) => total + Number(stock.cantidadDisponible),

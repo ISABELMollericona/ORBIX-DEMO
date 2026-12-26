@@ -112,11 +112,17 @@ export default async function ProductosPage({
         item.id,
         { nombre: item.nombre, idCategoria: item.categoria.id, categoria: { nombre: item.categoria.nombre } },
       ]));
+      // Productos con categoría y sin subcategoría.
+      const categoryOnly = new Map(availableCategories.map((item) => [
+        item.id,
+        { nombre: null, idCategoria: item.id, categoria: { nombre: item.nombre } },
+      ]));
       const unitById = new Map(units.map(({ id, ...unit }) => [id, unit]));
-      products = availableProducts.map(({ idUnidadMedida, ...product }) => ({
+      products = availableProducts.map(({ idUnidadMedida, idCategoria, ...product }) => ({
         ...product,
         marca: (product.idMarca && brandById.get(product.idMarca)) || null,
-        subcategoria: (product.idSubcategoria && subcategoryById.get(product.idSubcategoria)) || null,
+        subcategoria: (product.idSubcategoria && subcategoryById.get(product.idSubcategoria))
+          || (idCategoria && categoryOnly.get(idCategoria)) || null,
         unidadMedida: (idUnidadMedida && unitById.get(idUnidadMedida)) || null,
         precioCompra: Number(product.precioCompra),
         precioVenta: Number(product.precioVenta),
@@ -210,6 +216,7 @@ function loadProducts() {
       cantMinInventario: true,
       cantMaxInventario: true,
       idSubcategoria: true,
+      idCategoria: true,
       idMarca: true,
       estado: true,
       createdAt: true,

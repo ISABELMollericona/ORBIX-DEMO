@@ -27,7 +27,7 @@ export async function GET(request: Request) {
           where: { id: productId },
           select: {
             codigo: true, codigoBarras: true, nombre: true, nombreGenerico: true, presentacion: true,
-            codigoProductoSin: true, idMarca: true, idSubcategoria: true, idUnidadMedida: true,
+            codigoProductoSin: true, idMarca: true, idSubcategoria: true, idCategoria: true, idUnidadMedida: true,
             controlInventario: true, favorito: true, soloCompra: true, mostrarEnTienda: true,
             precioCompra: true, precioVenta: true, margenUtilidad: true, updatedAt: true,
             cantMinInventario: true, cantMaxInventario: true, tiempoSinMovimiento: true, alertaCaducidadDias: true,

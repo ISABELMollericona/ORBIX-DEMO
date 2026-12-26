@@ -50,7 +50,7 @@ export type Product = {
   perecedero: boolean;
   controlInventario: boolean;
   disponible: number;
-  subcategoria: { nombre: string; idCategoria: number; categoria: { nombre: string } } | null;
+  subcategoria: { nombre: string | null; idCategoria: number; categoria: { nombre: string } } | null;
   marca: { nombre: string } | null;
   unidadMedida: { nombre: string; abreviatura: string | null } | null;
 };

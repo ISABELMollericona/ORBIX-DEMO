@@ -148,6 +148,11 @@ export async function POST(request: Request) {
   let paid: number;
   let cashReceivedCents = 0;
   let qrReceivedCents = 0;
+  const received = (value: unknown, max: number) =>
+    typeof value === "number" && value > 0 && value <= max ? Math.round(value * 10_000) / 10_000 : null;
+  const cashUsd = paymentBreakdownProvided && "cashUsd" in body ? received(body.cashUsd, 1_000_000) : null;
+  const qrUsd = paymentBreakdownProvided && "qrUsd" in body ? received(body.qrUsd, 1_000_000) : null;
+  const usdRate = "exchangeRate" in body ? received(body.exchangeRate, 10_000) : null;
   if (paymentBreakdownProvided) {
     const rawCash = "cashAmount" in body ? body.cashAmount : undefined;
     const rawQr = "qrAmount" in body ? body.qrAmount : undefined;
@@ -403,6 +408,10 @@ export async function POST(request: Request) {
               : method === "TRANSFERENCIA"
                 ? paidAmount
                 : null,
+            // Lo escrito en dólares y el tipo de cambio con que se convirtió.
+            montoEfectivoUsd: cashUsd || null,
+            montoQrUsd: qrUsd || null,
+            tipoCambio: cashUsd || qrUsd ? usdRate : null,
             estado: "EMITIDA",
             tipoVenta: "NOTA_VENTA",
             idUsuario: userId,

@@ -32,16 +32,20 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: `La importación admite hasta ${maxRows} filas por archivo.` }, { status: 400 });
   }
 
-  const [subcategories, brands, units] = await Promise.all([
+  const [subcategories, brands, units, categories] = await Promise.all([
     prisma.subcategoria.findMany({
       where: { estado: "ACTIVO", categoria: { estado: "ACTIVO" } },
-      select: { id: true, nombre: true, categoria: { select: { nombre: true } } },
+      select: { id: true, nombre: true, idCategoria: true, categoria: { select: { nombre: true } } },
     }),
     prisma.marca.findMany({
       where: { estado: "ACTIVO" },
       select: { id: true, nombre: true },
     }),
     prisma.unidadMedida.findMany({
+      where: { estado: "ACTIVO" },
+      select: { id: true, nombre: true },
+    }),
+    prisma.categoria.findMany({
       where: { estado: "ACTIVO" },
       select: { id: true, nombre: true },
     }),
@@ -156,6 +160,9 @@ export async function POST(request: Request) {
           (!categoryName || sameName(item.categoria.nombre, categoryName)),
         )
       : [];
+    const matchedCategories = categoryName && !subcategoryName
+      ? categories.filter((item) => sameName(item.nombre, categoryName))
+      : [];
     const matchedBrands = brandName
       ? brands.filter((item) => sameName(item.nombre, brandName))
       : [];
@@ -164,7 +171,7 @@ export async function POST(request: Request) {
       : [];
     if (
       (subcategoryName && matchedSubcategories.length !== 1) ||
-      (categoryName && !subcategoryName) ||
+      (categoryName && !subcategoryName && matchedCategories.length !== 1) ||
       (brandName && matchedBrands.length !== 1) ||
       (unitName && matchedUnits.length !== 1)
     ) {
@@ -189,6 +196,7 @@ export async function POST(request: Request) {
       precioVenta: new Prisma.Decimal(salePrice.toFixed(2)),
       margenUtilidad: new Prisma.Decimal(margin.toFixed(2)),
       idSubcategoria: matchedSubcategories[0]?.id ?? null,
+      idCategoria: matchedSubcategories[0]?.idCategoria ?? matchedCategories[0]?.id ?? null,
       idMarca: matchedBrands[0]?.id ?? null,
       idUnidadMedida: matchedUnits[0]?.id ?? null,
       granel: getOptionalBoolean(value.granel) ?? false,

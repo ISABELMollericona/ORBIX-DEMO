@@ -26,6 +26,13 @@ const dayStart = (day: string) => new Date(`${day}T00:00:00.000-04:00`);
 const dayEnd = (day: string) => new Date(`${day}T23:59:59.999-04:00`);
 const text = (value: unknown, max: number) => (typeof value === "string" ? value.trim().slice(0, max) : "") || null;
 const positiveId = (value: unknown) => (typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : null);
+const amount = (value: unknown, max: number) => (typeof value === "number" && value >= 0 && value <= max ? value : null);
+const calendarDay = (value: unknown) => {
+  if (typeof value !== "string" || !isDay(value)) return null;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(value) ? date : null;
+};
+const optional = (value: Prisma.Decimal | null) => (value === null ? null : Number(value));
 
 const movementSelect = {
   id: true,
@@ -40,6 +47,11 @@ const movementSelect = {
   numeroLote: true,
   fechaVencimientoLote: true,
   costoUnitario: true,
+  fechaDocumento: true,
+  precioVenta: true,
+  tipoCambio: true,
+  precioCompraTc: true,
+  precioVentaTc: true,
   idProducto: true,
   sucursalId: true,
   producto: { select: { nombre: true, precioVenta: true, precioCompra: true } },
@@ -47,7 +59,7 @@ const movementSelect = {
 
 type Row = Prisma.MovimientoInventarioGetPayload<{ select: typeof movementSelect }>;
 
-const serialize = (row: Row) => ({ ...row, cantidad: Number(row.cantidad), costoUnitario: row.costoUnitario === null ? null : Number(row.costoUnitario), producto: {
+const serialize = (row: Row) => ({ ...row, cantidad: Number(row.cantidad), costoUnitario: optional(row.costoUnitario), fechaDocumento: row.fechaDocumento?.toISOString().slice(0, 10) ?? null, precioVenta: optional(row.precioVenta), tipoCambio: optional(row.tipoCambio), precioCompraTc: optional(row.precioCompraTc), precioVentaTc: optional(row.precioVentaTc), producto: {
   nombre: row.producto.nombre,
   precioVenta: Number(row.producto.precioVenta),
   precioCompra: Number(row.producto.precioCompra),
@@ -100,7 +112,7 @@ export async function GET(request: Request) {
   }
 
   if (params.get("vista") === "productos") {
-    const [products, lots, brands, stock, company, lastMovement] = await Promise.all([
+    const [products, lots, brands, stock, company, lastMovement, rate] = await Promise.all([
       prisma.producto.findMany({
         where: { estado: "ACTIVO", controlInventario: true },
         orderBy: { nombre: "asc" },
@@ -132,6 +144,7 @@ export async function GET(request: Request) {
       prisma.configuracion.findUnique({ where: { clave: "razon_social" }, select: { valor: true } }),
       // Número «IN…» que le tocaría al próximo ingreso (el ingreso se identifica por el id de su movimiento).
       prisma.movimientoInventario.aggregate({ _max: { id: true } }),
+      prisma.configuracion.findUnique({ where: { clave: "siat_tipo_cambio" }, select: { valor: true } }),
     ]);
     const prices = await getBranchPrices(branchId, products.map((product) => product.id));
     const lotsByProduct = new Map<number, { id: number; numeroLote: string; vencimiento: string; cantidad: number }[]>();
@@ -147,6 +160,7 @@ export async function GET(request: Request) {
     }
     return NextResponse.json({
       company: company?.valor || "ORBIX",
+      tipoCambio: Number(rate?.valor) > 0 ? Number(rate?.valor) : 1,
       branches,
       selectedBranchId: branchAccess.consolidated ? "todas" : branchId,
       nextNumber: (lastMovement._max.id ?? 0) + 1,
@@ -179,8 +193,12 @@ export async function GET(request: Request) {
     where: {
       tipo: type,
       sucursalId: scope,
+      // Vale la fecha elegida en el formulario; los movimientos sin ella usan la de registro.
       ...(isDay(from) || isDay(to)
-        ? { createdAt: { ...(isDay(from) ? { gte: dayStart(from) } : {}), ...(isDay(to) ? { lte: dayEnd(to) } : {}) } }
+        ? { OR: [
+          { fechaDocumento: { ...(isDay(from) ? { gte: new Date(`${from}T00:00:00.000Z`) } : {}), ...(isDay(to) ? { lte: new Date(`${to}T00:00:00.000Z`) } : {}) } },
+          { fechaDocumento: null, createdAt: { ...(isDay(from) ? { gte: dayStart(from) } : {}), ...(isDay(to) ? { lte: dayEnd(to) } : {}) } },
+        ] }
         : {}),
       ...(reason ? { motivo: reason } : {}),
       // Como en CHAVIX, el historial de ingresos no repite las compras.
@@ -258,6 +276,10 @@ export async function POST(request: Request) {
   const reason = type === "INGRESO" ? String(body.motivo ?? "") : outflowReasons[documentType];
   if (!reason || (type === "INGRESO" && !incomeReasons.includes(reason))) return fail("Motivo inválido.", 400);
 
+  const date = calendarDay(body.fecha);
+  if (body.fecha && !date) return fail("Fecha inválida.", 400);
+  const exchange = amount(body.tipoCambio, 10_000) || null;
+
   const ids = lines.map((line) => positiveId(line.productId));
   const products = await prisma.producto.findMany({
     where: { id: { in: ids.filter((value): value is number => value !== null) }, estado: "ACTIVO", controlInventario: true },
@@ -298,6 +320,8 @@ export async function POST(request: Request) {
             expiry,
             document,
             note,
+            date,
+            exchange,
           });
         } else {
           await registerOutflow(tx, {
@@ -312,7 +336,12 @@ export async function POST(request: Request) {
             document,
             note,
             movementId: positiveId(line.movimientoId),
-            unitCost: typeof line.costo === "number" && line.costo >= 0 && line.costo <= 1_000_000 ? line.costo : null,
+            unitCost: amount(line.costo, 1_000_000),
+            date,
+            exchange,
+            salePrice: amount(line.venta, 1_000_000),
+            unitCostConverted: amount(line.costoTc, 1_000_000_000),
+            salePriceConverted: amount(line.ventaTc, 1_000_000_000),
           });
         }
       } catch (error) {

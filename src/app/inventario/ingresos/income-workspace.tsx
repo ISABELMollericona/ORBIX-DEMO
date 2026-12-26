@@ -43,6 +43,8 @@ type Movement = {
   observacion: string | null;
   documentoReferencia: string | null;
   createdAt: string;
+  fechaDocumento: string | null;
+  tipoCambio: number | null;
   idProducto: number;
   numeroLote: string | null;
   fechaVencimientoLote: string | null;
@@ -83,6 +85,10 @@ export function IncomeWorkspace() {
 
   const [reason, setReason] = useState("ajuste");
   const [date, setDate] = useState(today);
+  // El de Configuraciones; al abrir un ingreso se muestra el que se guardó con él.
+  const [configuredRate, setConfiguredRate] = useState(1);
+  const [savedRate, setSavedRate] = useState<number | null>(null);
+  const rate = savedRate ?? configuredRate;
   const [documentNumber, setDocumentNumber] = useState("");
   const [note, setNote] = useState("");
   const [barcode, setBarcode] = useState("");
@@ -110,6 +116,7 @@ export function IncomeWorkspace() {
       setProducts(result.products ?? []);
       setBranches(result.branches ?? []);
       setCompany(result.company ?? "ORBIX");
+      setConfiguredRate(Number(result.tipoCambio ?? 1));
       setNextNumber(result.nextNumber ?? null);
       setView((current) => current || String(result.selectedBranchId ?? ""));
       setError("");
@@ -160,6 +167,7 @@ export function IncomeWorkspace() {
   function reset() {
     setReason("ajuste");
     setDate(today());
+    setSavedRate(null);
     setDocumentNumber("");
     setNote("");
     setBarcode("");
@@ -220,7 +228,7 @@ export function IncomeWorkspace() {
       const response = await fetch("/api/inventario/movimientos", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tipo: "INGRESO", motivo: reason, documento: documentNumber, observacion: note, lineas: payload }),
+        body: JSON.stringify({ tipo: "INGRESO", motivo: reason, documento: documentNumber, observacion: note, fecha: date || null, tipoCambio: rate, lineas: payload }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || `Error HTTP ${response.status}`);
@@ -242,7 +250,8 @@ export function IncomeWorkspace() {
     const first = movements[0];
     setViewingId(first.id);
     setReason(first.motivo ?? "ajuste");
-    setDate(new Intl.DateTimeFormat("en-CA", { timeZone: "America/La_Paz" }).format(new Date(first.createdAt)));
+    setDate(first.fechaDocumento ?? new Intl.DateTimeFormat("en-CA", { timeZone: "America/La_Paz" }).format(new Date(first.createdAt)));
+    setSavedRate(first.tipoCambio);
     setNote(first.observacion ?? "");
     setDocumentNumber(first.documentoReferencia ?? "");
     setLines(movements.map((movement) => ({
@@ -285,7 +294,7 @@ export function IncomeWorkspace() {
   const shownProducts = products.filter((product) =>
     matches({ nombre: product.nombre, marca: product.marca, codigo: product.codigoBarras }));
   const shownHistory = history.filter((movement) =>
-    matches({ motivo: reasonLabel(movement.motivo), fecha: shortDate(movement.createdAt), glosa: movement.observacion ?? "" }));
+    matches({ motivo: reasonLabel(movement.motivo), fecha: shortDate(movement.fechaDocumento ? `${movement.fechaDocumento}T12:00:00Z` : movement.createdAt), glosa: movement.observacion ?? "" }));
 
   return (
     <div className={`space-y-3 ${touch ? "ge-ws" : ""}`} {...(mobile ? { "data-ge-mtab": mtab } : {})}>
@@ -325,7 +334,7 @@ export function IncomeWorkspace() {
             </label>
             <label className="ml-auto flex items-center gap-2 text-xs font-medium text-slate-600">
               T.C.:
-              <input value="6.96" readOnly className={`${field} w-20 bg-slate-100`} />
+              <input value={rate.toFixed(2)} readOnly className={`${field} w-20 bg-slate-100`} />
             </label>
             <label className="flex items-center gap-2 text-xs font-medium text-slate-600">
               Ocultar panel
@@ -523,7 +532,7 @@ export function IncomeWorkspace() {
                     {shownHistory.map((movement) => (
                       <tr key={movement.id} tabIndex={0} {...(mobile ? { onClick: () => { void openMovement(movement.id); setMtab("lineas"); } } : {})} onContextMenu={(event) => productMenu.open(event, products.find((product) => product.id === movement.idProducto))} title="Doble clic para ver el detalle" onDoubleClick={() => void openMovement(movement.id)} onKeyDown={(event) => { if (event.key === "Enter") void openMovement(movement.id); }} className="cursor-pointer hover:bg-emerald-50">
                         <td className={td}>{reasonLabel(movement.motivo)}</td>
-                        <td className={td}>{shortDate(movement.createdAt)}</td>
+                        <td className={td}>{shortDate(movement.fechaDocumento ? `${movement.fechaDocumento}T12:00:00Z` : movement.createdAt)}</td>
                         <td className={`${td} max-w-40 truncate`} title={movement.observacion ?? ""}>{movement.observacion || "-"}</td>
                         <td className={td}>{movement.cantidad}</td>
                       </tr>

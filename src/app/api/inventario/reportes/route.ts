@@ -93,7 +93,7 @@ export async function GET(request: Request) {
       controlInventario: true,
       ...(id(params.get("marca")) ? { idMarca: id(params.get("marca")) } : {}),
       ...(id(params.get("subcategoria")) ? { idSubcategoria: id(params.get("subcategoria")) } : {}),
-      ...(category ? { subcategoria: { idCategoria: category } } : {}),
+      ...(category ? { OR: [{ subcategoria: { idCategoria: category } }, { idSubcategoria: null, idCategoria: category }] } : {}),
     },
     orderBy: { nombre: "asc" },
     take: 5_000,

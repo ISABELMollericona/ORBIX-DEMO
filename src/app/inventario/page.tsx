@@ -19,6 +19,7 @@ type InventoryProduct = {
   minimo: number;
   disponible: number;
   subcategoria: { nombre: string; categoria: { nombre: string } } | null;
+  categoria: { nombre: string } | null;
 };
 type InventoryMovement = {
   id: number;
@@ -215,7 +216,7 @@ export default function InventoryPage() {
                           { label: "Código", value: product.codigo ?? "—" },
                           { label: "Código de barras", value: product.codigoBarras ?? "—" },
                           { label: "Ubicación", value: product.ubicacion ?? "—" },
-                          { label: "Categoría", value: product.subcategoria ? `${product.subcategoria.categoria.nombre} / ${product.subcategoria.nombre}` : "—" },
+                          { label: "Categoría", value: product.subcategoria ? `${product.subcategoria.categoria.nombre} / ${product.subcategoria.nombre}` : product.categoria?.nombre ?? "—" },
                           { label: "Existencia", value: product.disponible.toLocaleString("es-BO") },
                           { label: "Stock mínimo", value: product.minimo.toLocaleString("es-BO") },
                           { label: "Precio de venta", value: money.format(product.precioVenta) },
@@ -232,7 +233,7 @@ export default function InventoryPage() {
                       <td className="px-5 py-3.5 text-slate-600">
                         {product.subcategoria
                           ? `${product.subcategoria.categoria.nombre} / ${product.subcategoria.nombre}`
-                          : "Sin categoría"}
+                          : product.categoria?.nombre ?? "Sin categoría"}
                       </td>
                       <td className="px-5 py-3.5 text-right font-semibold tabular-nums text-slate-800">
                         {product.disponible.toLocaleString("es-BO")}
@@ -276,7 +277,7 @@ export default function InventoryPage() {
                             { label: "Código", value: product.codigo ?? "—" },
                             { label: "Código de barras", value: product.codigoBarras ?? "—" },
                             { label: "Ubicación", value: product.ubicacion ?? "—" },
-                            { label: "Categoría", value: product.subcategoria ? `${product.subcategoria.categoria.nombre} / ${product.subcategoria.nombre}` : "—" },
+                            { label: "Categoría", value: product.subcategoria ? `${product.subcategoria.categoria.nombre} / ${product.subcategoria.nombre}` : product.categoria?.nombre ?? "—" },
                             { label: "Existencia", value: product.disponible.toLocaleString("es-BO") },
                             { label: "Stock mínimo", value: product.minimo.toLocaleString("es-BO") },
                             { label: "Precio de venta", value: money.format(product.precioVenta) },

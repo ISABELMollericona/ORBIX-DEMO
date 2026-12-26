@@ -47,6 +47,7 @@ const productsWithStock = (branchIds: number[]) =>
       precioCompra: true,
       stock: { where: { sucursalId: { in: branchIds } }, select: { cantidadDisponible: true } },
       subcategoria: { select: { categoria: { select: { id: true, nombre: true } } } },
+      categoria: { select: { id: true, nombre: true } },
     },
   });
 const stockOf = (product: { stock: Array<{ cantidadDisponible: unknown }> }) => sum(product.stock, (row) => num(row.cantidadDisponible));
@@ -222,7 +223,7 @@ const reports = {
   categorias: async ({ branchIds }: Range) => {
     const categories = new Map<number, { nombre: string; productos: number; cantidad: number; valor: number }>();
     for (const product of await productsWithStock(branchIds)) {
-      const category = product.subcategoria?.categoria;
+      const category = product.subcategoria?.categoria ?? product.categoria;
       const item = categories.get(category?.id ?? 0) ?? { nombre: category?.nombre ?? "Sin categoría", productos: 0, cantidad: 0, valor: 0 };
       const stock = stockOf(product);
       item.productos += 1;

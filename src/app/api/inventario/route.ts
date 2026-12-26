@@ -98,6 +98,7 @@ export async function GET(request: Request) {
         subcategoria: {
           select: { nombre: true, categoria: { select: { nombre: true } } },
         },
+        categoria: { select: { nombre: true } },
         stock: {
           where: { sucursalId: scope },
           select: { cantidadDisponible: true },
