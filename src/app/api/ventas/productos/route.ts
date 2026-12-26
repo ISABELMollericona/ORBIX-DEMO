@@ -34,13 +34,14 @@ export async function GET(request: Request) {
     select: { clave: true, valor: true },
   });
   const configuration = new Map(configurationRows.map((row) => [row.clave, row.valor]));
-  const setting = (...keys: string[]) => keys.map((key) => configuration.get(key)).find(Boolean) ?? "";
+  // El alias antiguo solo vale si la clave nueva no existe: vacío guardado = vacío.
+  const setting = (key: string, legacy: string) => configuration.get(key) ?? configuration.get(legacy) ?? "";
   const salesConfig = {
     productDiscountEnabled: configuration.get("factura_descuento_por_producto") === "1",
     purchasePriceEnabled: configuration.get("factura_mostrar_precio_compra") === "1",
     exchangeRate: Number(configuration.get("siat_tipo_cambio")) > 0 ? Number(configuration.get("siat_tipo_cambio")) : 1,
     company: {
-      nombre: setting("nombre_comercial", "empresa_nombre_negocio", "razon_social", "empresa_nombre"),
+      nombre: setting("nombre_comercial", "empresa_nombre_negocio") || setting("razon_social", "empresa_nombre"),
       nit: setting("nit", "empresa_nit"),
       direccion: setting("direccion", "empresa_direccion"),
       telefono: setting("telefono", "empresa_telefono"),

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { FileDown, Printer, X } from "lucide-react";
 import { datosHtml, esc, informeCartaHtml, fechaBo, notaHtml, tablaHtml, type EmpresaCarta } from "@/lib/impresion/informe-carta";
 import { empresaActual } from "@/lib/impresion/empresa-cliente";
-import { desktopApi, desktopNotice, savedPrinter, savePrinterChoice, type PaperFormat } from "@/lib/desktop";
+import { desktopApi, desktopNotice, printDocument, savedPrinter, savePrinterChoice, type PaperFormat } from "@/lib/desktop";
 
 // En teléfono y tablet la hoja se encoge para verse entera. El estilo es solo de pantalla: el papel no cambia.
 function fitSheet(frame: HTMLIFrameElement) {
@@ -42,7 +42,7 @@ export function PrintPreview({ title, html, onClose }: { title: string; html: st
       return;
     }
     desktopNotice("Enviando a la impresora…");
-    const result = await api.printSilent(html, { ...options, deviceName: printer });
+    const result = await printDocument(api, html, { ...options, deviceName: printer });
     desktopNotice(result.ok ? "Enviado a la impresora" : `No se pudo imprimir: ${result.error ?? "error desconocido"}`, 5000);
   }
 

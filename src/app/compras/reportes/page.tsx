@@ -28,6 +28,7 @@ type Purchase = {
   zeroRate: number;
   subTotal: number;
   discount: number;
+  giftCard: number;
   payable: number;
   paid: number;
   balance: number;
@@ -72,7 +73,7 @@ function periodRange(period: string) {
   }
   return { from: end, to: end };
 }
-const sum = (items: Purchase[], key: "total" | "discount" | "payable" | "paid" | "balance") =>
+const sum = (items: Purchase[], key: "total" | "subTotal" | "giftCard" | "discount" | "payable" | "paid" | "balance") =>
   items.reduce((value, item) => value + item[key], 0);
 
 export default function PurchaseReportsPage() {
@@ -386,7 +387,7 @@ export default function PurchaseReportsPage() {
                     <>
                       <span><strong>Total</strong> Importe: <strong>{num(sum(totalsSource, "total"))}</strong></span>
                       {registroTotals.map(([label, value]) => <span key={label} className="text-emerald-700">{label}: <strong>{num(value)}</strong></span>)}
-                      <span>Sub Total: <strong>{num(0)}</strong></span>
+                      <span>Sub Total: <strong>{num(sum(totalsSource, "subTotal"))}</strong></span>
                     </>
                   )}
                   {activeReport === "informe" && (
@@ -407,7 +408,7 @@ export default function PurchaseReportsPage() {
               {activeReport === "registro" && (
                 <div className="flex justify-end gap-4 text-slate-500">
                   <span className="text-red-600">Descuentos/Bonificaciones: <strong>{num(sum(totalsSource, "discount"))}</strong></span>
-                  <span className="text-emerald-700">Gift Card: <strong>{num(0)}</strong></span>
+                  <span className="text-emerald-700">Gift Card: <strong>{num(sum(totalsSource, "giftCard"))}</strong></span>
                   <span>Base CF: <strong>{num(0)}</strong></span>
                   <span>Crédito Fiscal: <strong>{num(Math.round(sum(totalsSource, "total") * 13) / 100)}</strong></span>
                 </div>

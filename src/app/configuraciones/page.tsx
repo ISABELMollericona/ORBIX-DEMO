@@ -111,11 +111,12 @@ function AccordionCard({
   );
 }
 
-function ConfigFieldRow({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+function ConfigFieldRow({ label, hint, required, children }: { label: string; hint?: string; required?: boolean; children: ReactNode }) {
   return (
     <div className="orbix-config-field">
       <div className="orbix-config-field-label">
         {label}
+        {required && <span className="text-rose-600"> *</span>}
         {hint && <small>{hint}</small>}
       </div>
       <div className="orbix-config-field-control">{children}</div>
@@ -207,6 +208,7 @@ function ImageSettingField({
   value,
   imageUrl,
   onUpload,
+  onRemove,
 }: {
   settingKey: ImageSettingKey;
   label: string;
@@ -214,6 +216,7 @@ function ImageSettingField({
   value: string;
   imageUrl?: string;
   onUpload: (key: ImageSettingKey, file: File) => void;
+  onRemove: (key: ImageSettingKey) => void;
 }) {
   const fileInput = useRef<HTMLInputElement>(null);
   return (
@@ -243,6 +246,9 @@ function ImageSettingField({
             unoptimized
             className="orbix-config-image-preview"
           />
+        )}
+        {imageUrl && (
+          <button type="button" className="orbix-config-secondary-button shrink-0" onClick={() => onRemove(settingKey)}>Quitar</button>
         )}
       </div>
     </ConfigFieldRow>
@@ -316,6 +322,24 @@ export default function ConfigurationsPage() {
       setSuccess("Imagen cargada. Pulsa «Guardar todo» para guardar las demás opciones.");
     } catch (uploadError) {
       setError(uploadError instanceof Error ? uploadError.message : "No se pudo subir la imagen.");
+    }
+  }
+
+  async function removeImage(key: ImageSettingKey) {
+    setError("");
+    setSuccess("");
+    const formData = new FormData();
+    formData.set("key", key);
+    formData.set("remove", "1");
+    try {
+      const response = await fetch("/api/configuraciones/imagenes", { method: "POST", body: formData });
+      const result = await readJsonResponse<{ error?: string }>(response);
+      if (!response.ok) throw new Error(result.error || "No se pudo quitar la imagen.");
+      setImages((current) => ({ ...current, [key]: undefined }));
+      updateValue(key, "");
+      setSuccess("Imagen quitada.");
+    } catch (removeError) {
+      setError(removeError instanceof Error ? removeError.message : "No se pudo quitar la imagen.");
     }
   }
 
@@ -420,6 +444,7 @@ export default function ConfigurationsPage() {
                   value={values[key] ?? ""}
                   imageUrl={images[key]}
                   onUpload={(imageKey, file) => void uploadImage(imageKey, file)}
+                  onRemove={(imageKey) => void removeImage(imageKey)}
                 />
               ))}
             </AccordionCard>
@@ -433,11 +458,12 @@ export default function ConfigurationsPage() {
                 value={values.invoice_letter_background_path ?? ""}
                 imageUrl={images.invoice_letter_background_path}
                 onUpload={(key, file) => void uploadImage(key, file)}
+                onRemove={(key) => void removeImage(key)}
               />
-              <ConfigFieldRow label="Decimales en montos">
+              <ConfigFieldRow required label="Decimales en montos">
                 <input type="number" min={0} max={4} step={1} value={values.invoice_decimal_places ?? "2"} onChange={(event) => updateValue("invoice_decimal_places", event.target.value)} className="orbix-config-input orbix-config-number-input" />
               </ConfigFieldRow>
-              <ConfigFieldRow label="Tipo de cambio Bs/USD" hint="Oficial del BCB. Convierte los pagos en dólares y se declara al SIN">
+              <ConfigFieldRow required label="Tipo de cambio Bs/USD" hint="Oficial del BCB. Convierte los pagos en dólares y se declara al SIN">
                 <input type="number" min={0.01} max={10000} step={0.01} value={values.siat_tipo_cambio ?? "1"} onChange={(event) => updateValue("siat_tipo_cambio", event.target.value)} className="orbix-config-input orbix-config-number-input" />
               </ConfigFieldRow>
               {invoiceToggles.map(([key, label, hint]) => (
@@ -452,26 +478,26 @@ export default function ConfigurationsPage() {
               <ConfigFieldRow label="Nombre de moneda" hint="Ej: Bolivianos">
                 <input value={values.moneda_nombre ?? "Bolivianos"} onChange={(event) => updateValue("moneda_nombre", event.target.value)} className="orbix-config-input" />
               </ConfigFieldRow>
-              <ConfigFieldRow label="Código ISO">
+              <ConfigFieldRow required label="Código ISO">
                 <select value={values.moneda_codigo ?? "BOB"} onChange={(event) => updateValue("moneda_codigo", event.target.value)} className="orbix-config-input bg-white">
                   <option value="BOB">BOB</option>
                   <option value="USD">USD</option>
                 </select>
               </ConfigFieldRow>
-              <ConfigFieldRow label="IVA (%)" hint="Impuesto al Valor Agregado">
+              <ConfigFieldRow required label="IVA (%)" hint="Impuesto al Valor Agregado">
                 <input type="number" min={0} max={100} step={0.01} value={values.iva_porcentaje ?? "13"} onChange={(event) => updateValue("iva_porcentaje", event.target.value)} className="orbix-config-input orbix-config-number-input" />
               </ConfigFieldRow>
-              <ConfigFieldRow label="IT (%)" hint="Impuesto a las Transacciones">
+              <ConfigFieldRow required label="IT (%)" hint="Impuesto a las Transacciones">
                 <input type="number" min={0} max={100} step={0.01} value={values.it_porcentaje ?? "3"} onChange={(event) => updateValue("it_porcentaje", event.target.value)} className="orbix-config-input orbix-config-number-input" />
               </ConfigFieldRow>
-              <ConfigFieldRow label="Utilidad en informes (%)" hint="Porcentaje del importe que los informes de ventas muestran como utilidad">
+              <ConfigFieldRow required label="Utilidad en informes (%)" hint="Porcentaje del importe que los informes de ventas muestran como utilidad">
                 <input type="number" min={0} max={100} step={0.01} value={values.reportes_utilidad_porcentaje ?? "15"} onChange={(event) => updateValue("reportes_utilidad_porcentaje", event.target.value)} className="orbix-config-input orbix-config-number-input" />
               </ConfigFieldRow>
               <ConfigToggle checked={values.mostrar_impuestos_ticket === "1"} label="Mostrar impuestos en ticket" onChange={(checked) => updateValue("mostrar_impuestos_ticket", checked ? "1" : "0")} />
             </AccordionCard>
 
             <AccordionCard title="Inventario" subtitle="Alertas de stock" icon={Package} iconColor="var(--orbix-brand)" iconBackground="var(--orbix-brand-soft)">
-              <ConfigFieldRow label="Stock mínimo para alerta" hint="Cantidad por debajo de la cual se genera alerta">
+              <ConfigFieldRow required label="Stock mínimo para alerta" hint="Cantidad por debajo de la cual se genera alerta">
                 <input type="number" min={0} max={100000} step={1} value={values.stock_minimo_alerta ?? "5"} onChange={(event) => updateValue("stock_minimo_alerta", event.target.value)} className="orbix-config-input orbix-config-number-input" />
               </ConfigFieldRow>
             </AccordionCard>

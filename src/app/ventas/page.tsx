@@ -78,6 +78,8 @@ const defaultSalesConfiguration: SalesConfiguration = {
 const cartKey = "orbix_detalle_venta";
 const quoteKey = "orbix_quote_to_sale";
 const chargeKey = "orbix_cobro";
+const customerKey = "orbix_cliente_venta";
+const discountKey = "orbix_descuento_venta";
 
 // Marca de un cobro. Si falla la señal y se vuelve a cobrar lo mismo (hasta 10 minutos
 // después), se manda la misma marca y el servidor no crea otra venta.
@@ -113,6 +115,8 @@ export default function PointOfSalePage() {
   const [discountMode, setDiscountMode] = useState<"PORCENTAJE" | "MONTO">("PORCENTAJE");
   const [discountValue, setDiscountValue] = useState("");
   const [paymentOpen, setPaymentOpen] = useState(false);
+  // NIT y nombre que vienen de "Pasar a venta", para no volver a escribirlos al cobrar.
+  const [quoteCustomer, setQuoteCustomer] = useState<{ nit: string; name: string } | null>(null);
   const [loading, setLoading] = useState(false);
   const [selling, setSelling] = useState(false);
   const [error, setError] = useState("");
@@ -174,8 +178,16 @@ export default function PointOfSalePage() {
     else {
       window.localStorage.removeItem(cartKey);
       window.localStorage.removeItem(chargeKey);
+      window.localStorage.removeItem(customerKey);
     }
   }, [cart, cartRestored]);
+
+  // El descuento de la venta se conserva junto con el carrito.
+  useEffect(() => {
+    if (!cartRestored) return;
+    if (cart.length && discountValue) window.localStorage.setItem(discountKey, JSON.stringify([discountMode, discountValue]));
+    else window.localStorage.removeItem(discountKey);
+  }, [cart.length, cartRestored, discountMode, discountValue]);
 
   async function fetchByIds(ids: number[]) {
     const response = await fetch(`/api/ventas/productos?ids=${ids.join(",")}`, { cache: "no-store" });
@@ -191,7 +203,7 @@ export default function PointOfSalePage() {
         const response = await fetch(`/api/cotizaciones/${quoteId}`, { cache: "no-store" });
         const result = (await response.json()) as {
           error?: string;
-          quote?: { descuento: number; detalles: Array<{ productId: number; quantity: number }> };
+          quote?: { nitCi: string | null; nombreCliente: string | null; descuento: number; detalles: Array<{ productId: number; quantity: number }> };
         };
         if (!response.ok || !result.quote) throw new Error(result.error || "No se pudo cargar la cotización.");
         const fresh = await fetchByIds(result.quote.detalles.map((line) => line.productId));
@@ -200,6 +212,12 @@ export default function PointOfSalePage() {
             const product = fresh.find((item) => item.id === line.productId);
             return product ? [{ product, quantity: line.quantity, discountMode: "MONTO" as const, discountValue: 0 }] : [];
           }));
+          const fromQuote = {
+            nit: result.quote.nitCi ?? "",
+            name: result.quote.nombreCliente?.toUpperCase() === "CONSUMIDOR FINAL" ? "" : result.quote.nombreCliente ?? "",
+          };
+          setQuoteCustomer(fromQuote);
+          window.localStorage.setItem(customerKey, JSON.stringify(fromQuote));
           if (result.quote.descuento > 0) {
             setDiscountMode("MONTO");
             setDiscountValue(String(result.quote.descuento));
@@ -209,6 +227,12 @@ export default function PointOfSalePage() {
       } else {
         const saved = JSON.parse(window.localStorage.getItem(cartKey) ?? "[]") as CartLine[];
         if (saved.length) {
+          setQuoteCustomer(JSON.parse(window.localStorage.getItem(customerKey) ?? "null"));
+          const discount = JSON.parse(window.localStorage.getItem(discountKey) ?? "null") as ["PORCENTAJE" | "MONTO", string] | null;
+          if (discount) {
+            setDiscountMode(discount[0]);
+            setDiscountValue(discount[1]);
+          }
           const fresh = await fetchByIds(saved.map((line) => line.product.id));
           setCart(fresh
             ? saved.flatMap((line) => {
@@ -481,6 +505,7 @@ export default function PointOfSalePage() {
       }
     }
     setError("");
+    if (quantity <= 0 && cart.length === 1) setQuoteCustomer(null);
     setCart((current) =>
       quantity <= 0
         ? current.filter((line) => line.product.id !== productId)
@@ -527,6 +552,7 @@ export default function PointOfSalePage() {
   ]);
 
   function newSale() {
+    setQuoteCustomer(null);
     setCart([]);
     setDiscountValue("");
     setTicket(null);
@@ -545,6 +571,7 @@ export default function PointOfSalePage() {
       const requestId = chargeId(JSON.stringify([
         cart.map((line) => [line.product.id, line.quantity, line.lotId ?? 0, line.discountMode, line.discountValue]),
         payment.customerId,
+        payment.customerName,
         discountMode,
         Number(discountValue) || 0,
       ]));
@@ -561,6 +588,7 @@ export default function PointOfSalePage() {
             discountValue: salesConfiguration.productDiscountEnabled ? discountValue : 0,
           })),
           customerId: payment.customerId,
+          customerName: payment.customerName,
           method:
             payment.cash > 0 && payment.qr > 0
               ? "MIXTO"
@@ -580,28 +608,9 @@ export default function PointOfSalePage() {
       };
       if (!response.ok || !result.sale) throw new Error(result.error || "No se pudo registrar la venta.");
       window.localStorage.removeItem(chargeKey);
-      setTicket({
-        id: result.sale.id,
-        date: new Date(result.sale.fecha).toLocaleString("es-BO", { timeZone: "America/La_Paz" }),
-        customerName: payment.customerName,
-        customerDocument: payment.customerDocument,
-        lines: cart.map((line) => ({
-          name: line.product.nombre,
-          quantity: line.quantity,
-          price: line.product.precioVenta,
-          subtotal: line.product.precioVenta * line.quantity - (!salesConfiguration.productDiscountEnabled
-            ? 0
-            : line.discountMode === "PORCENTAJE"
-              ? line.product.precioVenta * line.quantity * Math.min(line.discountValue, 100) / 100
-              : line.discountValue),
-        })),
-        discount: discountAmount,
-        total: result.sale.total,
-        cash: payment.cash,
-        qr: payment.qr,
-        change: result.sale.cambio,
-      });
+      setTicket({ id: result.sale.id, change: result.sale.cambio });
       setPaymentOpen(false);
+      setQuoteCustomer(null);
       setCart([]);
       setDiscountValue("");
       await loadProducts("");
@@ -804,6 +813,8 @@ export default function PointOfSalePage() {
 
       {paymentOpen && (
         <PaymentDialog
+          initialDocument={quoteCustomer?.nit}
+          initialName={quoteCustomer?.name}
           total={total}
           exchangeRate={salesConfiguration.exchangeRate}
           selling={selling}
@@ -812,7 +823,7 @@ export default function PointOfSalePage() {
           onConfirm={(payment) => void finishSale(payment)}
         />
       )}
-      {ticket && <TicketDialog ticket={ticket} company={salesConfiguration.company} onClose={newSale} />}
+      {ticket && <TicketDialog ticket={ticket} onClose={newSale} />}
       {stockAlert && (
         <ModalDialog title="Stock insuficiente" description="Existencia del producto en esta sucursal." onClose={() => setStockAlert("")}>
           <p className="text-sm text-slate-700">{stockAlert}</p>

@@ -55,8 +55,9 @@ try {
         updated++;
 
         if (stocks.length > 1) {
-          const removed = await prisma.stock.deleteMany({
+          const removed = await prisma.stock.updateMany({
             where: { id: { in: stocks.slice(1).map((stock) => stock.id) } },
+            data: { stockTotal: 0, cantidadDisponible: 0 },
           });
           duplicatesRemoved += removed.count;
         }

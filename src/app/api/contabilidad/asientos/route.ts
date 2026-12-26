@@ -15,6 +15,7 @@ const text = (value: unknown) => (typeof value === "string" ? value.trim() : "")
 const entrySelect = {
   id: true, numero: true, fecha: true, glosa: true, tipoAsiento: true, referencia: true, estado: true,
   detalles: {
+    where: { activo: true },
     orderBy: { id: "asc" },
     select: {
       debe: true, haber: true, glosa: true, idCuenta: true,
@@ -159,7 +160,7 @@ export async function POST(request: Request) {
   const entry = await prisma.$transaction(async (transaction) => {
     const { count } = await transaction.libroDiario.updateMany({ where: { id, estado: "BORRADOR" }, data });
     if (count !== 1) return null;
-    await transaction.detalleLibroDiario.deleteMany({ where: { idAsiento: id } });
+    await transaction.detalleLibroDiario.updateMany({ where: { idAsiento: id, activo: true }, data: { activo: false } });
     await transaction.detalleLibroDiario.createMany({ data: detail.map((line) => ({ ...line, idAsiento: id })) });
     return transaction.libroDiario.findUniqueOrThrow({ where: { id }, select: entrySelect });
   }, { maxWait: 10_000, timeout: 30_000 });

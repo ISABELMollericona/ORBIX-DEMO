@@ -205,7 +205,7 @@
     text-transform: uppercase;
   }
 
-  table.gf-asiento td:nth-child(1)::before { content: "Cuenta"; }
+  table.gf-asiento td:nth-child(1)::before { content: "Cuenta *"; }
   table.gf-asiento td:nth-child(2)::before { content: "Detalle"; }
   table.gf-asiento td:nth-child(3)::before { content: "Debe"; }
   table.gf-asiento td:nth-child(4)::before { content: "Haber"; }
@@ -510,8 +510,8 @@
   }
 
   table.gf-paymethods tbody td:nth-child(2)::before { content: "Referencia"; }
-  table.gf-paymethods tbody td:nth-child(3)::before { content: "Importe Bs"; }
-  table.gf-paymethods tbody td:nth-child(4)::before { content: "Importe $us"; }
+  table.gf-paymethods tbody td:nth-child(3)::before { content: "Importe Bs *"; }
+  table.gf-paymethods tbody td:nth-child(4)::before { content: "Importe $us *"; }
 
   table.gf-paymethods tfoot tr {
     display: flex;

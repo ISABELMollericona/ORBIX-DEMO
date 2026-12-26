@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
+import { maskCredential } from "@/lib/siat-inspector";
 
 export async function GET() {
   const access = await requirePermission("siat", "VER");
@@ -50,7 +51,7 @@ export async function GET() {
       },
     }),
     prisma.siatPaquete.findMany({
-      where: { idEvento: null },
+      where: { idEvento: null, estadoPaquete: { not: "anulado" } },
       orderBy: { id: "desc" },
       take: 50,
       select: {
@@ -79,7 +80,7 @@ export async function GET() {
 
   return NextResponse.json({
     branches,
-    cufdActivo: config?.cufd ? `${config.cufd.slice(0, 24)}...` : null,
+    cufdActivo: maskCredential(config?.cufd),
     puntoVenta: config?.codigoPuntoVenta ?? "0",
     summary: { pending: pendingInvoices.length, sent: sentCount, packages: packages.length, failedPackages },
     pendingInvoices: pendingInvoices.map((invoice) => ({

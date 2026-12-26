@@ -20,6 +20,7 @@ export async function GET(request: Request) {
   const totals = await prisma.detalleLibroDiario.groupBy({
     by: ["idCuenta"],
     where: {
+      activo: true,
       asiento: {
         sucursalId: branchId,
         estado: { not: "ANULADO" },

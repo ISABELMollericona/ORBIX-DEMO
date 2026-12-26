@@ -113,10 +113,10 @@ export default function PurchasePaymentsPage() {
           footer={<button type="button" className={primaryButton} disabled={saving} onClick={() => void save()}>Aceptar</button>}
         >
           <div className="grid grid-cols-2 gap-3">
-            <label className={labelClass}>Fecha:<input className={fieldClass} type="date" value={form.fecha} onChange={(event) => set("fecha", event.target.value)} /></label>
+            <label className={labelClass}>Fecha: *<input className={fieldClass} type="date" value={form.fecha} onChange={(event) => set("fecha", event.target.value)} /></label>
             <label className={labelClass}>Nro. Documento:<input className={fieldClass} maxLength={100} value={form.nroDocumento} onChange={(event) => set("nroDocumento", event.target.value)} /></label>
           </div>
-          <label className={labelClass}>Pagar a:<input className={fieldClass} maxLength={200} value={form.pagarA} onChange={(event) => set("pagarA", event.target.value)} /></label>
+          <label className={labelClass}>Pagar a: *<input className={fieldClass} maxLength={200} value={form.pagarA} onChange={(event) => set("pagarA", event.target.value)} /></label>
           <div className="flex items-end gap-2">
             <label className={`${labelClass} flex-1`}>Concepto:
               <select className={fieldClass} value={form.idConcepto} onChange={(event) => set("idConcepto", event.target.value)}>
@@ -139,8 +139,8 @@ export default function PurchasePaymentsPage() {
               <tr className="text-xs">
                 <th className="px-1 py-1 text-left">Método de Pago</th>
                 <th className="px-1 text-left">Referencia</th>
-                <th className="px-1 text-right">Importe Bs</th>
-                <th className="text-right">Importe $us</th>
+                <th className="px-1 text-right">Importe Bs *</th>
+                <th className="text-right">Importe $us *</th>
               </tr>
             </thead>
             <tbody>
@@ -161,6 +161,7 @@ export default function PurchasePaymentsPage() {
               </tr>
             </tfoot>
           </table>
+          <p className="text-xs text-slate-500">* Ingresa al menos un importe (Bs o $us).</p>
         </FinanceDialog>
       )}
     </div>

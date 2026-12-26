@@ -71,7 +71,7 @@ export async function GET(request: Request) {
           proveedor: { select: { nombreFiscal: true } },
           stockLotes: { select: { cantidad: true } },
           detallesCompra: {
-            where: all ? {} : { compra: { sucursalId: selectedBranchId } },
+            where: all ? { activo: true } : { activo: true, compra: { sucursalId: selectedBranchId } },
             take: 1,
             select: {
               compra: {

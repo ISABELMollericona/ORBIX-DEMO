@@ -20,7 +20,7 @@ async function getPermissions() {
         select: {
           esAdmin: true,
           permisos: {
-            where: { permiso: { accion: "VER", estado: 1, modulo: { estado: 1 } } },
+            where: { activo: true, permiso: { accion: "VER", estado: 1, modulo: { estado: 1 } } },
             select: { permiso: { select: { modulo: { select: { slug: true } } } } },
           },
         },

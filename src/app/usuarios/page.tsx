@@ -616,7 +616,7 @@ export default function UsersPage() {
               <label className="text-sm font-medium text-slate-700">Apellidos
                 <input maxLength={150} placeholder="Apellidos" value={userDraft.apellidos} onChange={(event) => setUserDraft((current) => ({ ...current, apellidos: event.target.value }))} className={fieldClass} />
               </label>
-              <label className="text-sm font-medium text-slate-700">Carnet de Identidad (CI) *
+              <label className="text-sm font-medium text-slate-700">Carnet de Identidad (CI){editingUserId ? "" : " *"}
                 <input maxLength={40} placeholder="Ej: 12345678" value={userDraft.ci} onChange={(event) => setUserDraft((current) => ({ ...current, ci: event.target.value }))} className={fieldClass} />
               </label>
               <label className="text-sm font-medium text-slate-700">Username

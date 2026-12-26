@@ -34,7 +34,7 @@ export async function POST(request: Request) {
   if (mode === "asignacion") {
     const [registers, memberships] = await Promise.all([
       openCashRegisters(prisma, { usuario: { rol: { esAdmin: false } } }),
-      prisma.sucursalUsuario.findMany({ where: { sucursal: { estado: 1 } }, select: { usuarioId: true, sucursalId: true } }),
+      prisma.sucursalUsuario.findMany({ where: { activo: true, sucursal: { estado: 1 } }, select: { usuarioId: true, sucursalId: true } }),
     ]);
     const outside = registers.filter(({ idUsuario, sucursalId }) => {
       const own = memberships.filter(({ usuarioId }) => usuarioId === idUsuario);

@@ -81,6 +81,7 @@ export async function GET(request: Request) {
         zeroRate: Number(purchase.importeTasaCero),
         subTotal: Number(purchase.subTotal),
         discount: Number(purchase.descuento),
+        giftCard: Number(purchase.giftCard),
         payable: Number(purchase.totalPagar),
         paid: Number(purchase.totalPagado),
         balance,

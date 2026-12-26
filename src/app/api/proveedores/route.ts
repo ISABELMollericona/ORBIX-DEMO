@@ -187,7 +187,7 @@ export async function PATCH(request: Request) {
     !Object.prototype.hasOwnProperty.call(documentPatterns, body.tipoDocumento) ||
     !("numeroDocumento" in body) ||
     typeof body.numeroDocumento !== "string" ||
-    !isValidDocument(body.tipoDocumento, body.numeroDocumento.trim())
+    !body.numeroDocumento.trim()
   ) {
     return NextResponse.json({ error: "Documento inválido" }, { status: 400 });
   }
@@ -212,8 +212,12 @@ export async function PATCH(request: Request) {
   }
   const current = await prisma.proveedor.findUnique({ where: { id: body.id }, select: { numeroDocumento: true } });
   const documentNumber = body.numeroDocumento.trim().toUpperCase();
-  // Solo si cambia el documento: los repetidos de antes se pueden seguir editando.
-  if (current && current.numeroDocumento !== documentNumber) {
+  // Solo si cambia el documento: los repetidos de antes y los «0» (sin NIT, creados desde una
+  // compra) se pueden seguir editando.
+  if (current && current.numeroDocumento?.toUpperCase() !== documentNumber) {
+    if (!isValidDocument(body.tipoDocumento, body.numeroDocumento.trim())) {
+      return NextResponse.json({ error: "Documento inválido" }, { status: 400 });
+    }
     const existing = await findByDocument(prisma, documentNumber);
     if (existing && existing.id !== body.id) return duplicateSupplier(existing);
   }

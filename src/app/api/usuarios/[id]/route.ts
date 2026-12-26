@@ -9,12 +9,9 @@ import { parseUserInput } from "../user-input";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
-const policyRole = { select: { id: true, esAdmin: true, permisos: { select: { idPermiso: true } } } } as const;
+const policyRole = { select: { id: true, esAdmin: true, permisos: { where: { activo: true }, select: { idPermiso: true } } } } as const;
 
 export async function PATCH(request: Request, { params }: RouteContext) {
-  const access = await requirePermission("usuariosyroles", "EDITAR");
-  if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
-
   const id = Number((await params).id);
   if (!Number.isSafeInteger(id) || id <= 0) {
     return NextResponse.json({ error: "Selecciona un usuario válido." }, { status: 400 });
@@ -28,6 +25,10 @@ export async function PATCH(request: Request, { params }: RouteContext) {
   } catch {
     return NextResponse.json({ error: "Solicitud inválida." }, { status: 400 });
   }
+
+  // Activar o desactivar es un permiso aparte del de editar.
+  const access = await requirePermission("usuariosyroles", input.action === "SET_STATE" ? "ESTADO" : "EDITAR");
+  if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
 
   const [operator, active, target] = await Promise.all([
     getOperator(access.userId),
@@ -72,6 +73,9 @@ export async function PATCH(request: Request, { params }: RouteContext) {
     return NextResponse.json({ error: "No puedes desactivar tu propio usuario." }, { status: 422 });
   }
   if (!canManage) return denied("No tienes privilegios para modificar a este usuario.");
+  if ((data.estado === "ACTIVO") !== (target.estado === "ACTIVO") && "error" in (await requirePermission("usuariosyroles", "ESTADO"))) {
+    return denied("No tienes permiso para activar o desactivar usuarios.");
+  }
   const changesRole = data.roleId !== target.idRol;
   if (changesRole && id === operator.id) return denied("No puedes cambiar tu propio rol.");
   if ((changesRole || data.estado === "INACTIVO") && (await isLastActiveAdmin(id))) {

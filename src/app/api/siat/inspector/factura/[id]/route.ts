@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
-import { errorMessage, estadoGeneral, formatDateTime, prettyXml } from "@/lib/siat-inspector";
+import { errorMessage, estadoGeneral, formatDateTime, maskCredential, plainCredential, prettyXml } from "@/lib/siat-inspector";
 
 // GET /api/siat/inspector/factura/{id} — detalle de un envío (XML, SOAP reconstruido, respuesta, timeline)
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
@@ -41,8 +41,8 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
       estado_siat: row.estado,
       estado_general: general,
       numero_recepcion: row.codigoRecepcion,
-      cuis_usado: cfg?.cuis ?? null,
-      cufd_usado: row.cufd,
+      cuis_usado: maskCredential(cfg?.cuis),
+      cufd_usado: maskCredential(row.cufd),
       codigo_ambiente: ambiente,
       codigo_pv: cfg?.codigoPuntoVenta ?? null,
       codigo_emision: row.codigoEmision,
@@ -60,7 +60,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
       fecha_respuesta: respondido ? formatDateTime(row.updatedAt) : null,
       soap_metodo: row.sector === 24 || row.sector === 47 ? "recepcionDocumentoAjuste" : "recepcionFactura",
       soap_nit: cfg?.nit ?? null,
-      soap_codigo_sistema: cfg?.codigoSistema ?? null,
+      soap_codigo_sistema: plainCredential(cfg?.codigoSistema) || null,
       soap_codigo_sucursal: cfg ? Number(cfg.codigoSucursal) || 0 : 0,
       soap_modalidad: cfg?.codigoModalidad ?? 2,
       soap_wsdl: ambiente === 1

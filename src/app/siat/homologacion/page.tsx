@@ -102,7 +102,7 @@ export default function SiatHomologationPage() {
     const hasCode = product.effectiveCode !== null;
     return (
       <div className="flex items-center gap-1">
-        <select value={selectedValue(product)} onChange={(event) => setChoice((current) => ({ ...current, [product.id]: event.target.value }))} className="h-8 w-full min-w-[220px] max-w-[320px] rounded-lg border border-slate-200 bg-white px-2 text-xs">
+        <select value={selectedValue(product)} onChange={(event) => setChoice((current) => ({ ...current, [product.id]: event.target.value }))} className={`h-8 w-full ${touchLayout === "mobile" ? "min-w-0" : "min-w-[220px]"} max-w-[320px] rounded-lg border border-slate-200 bg-white px-2 text-xs`}>
           <option value="">— Sin asignar —</option>
           {catalog.map((entry) => <option key={entry.codigoProducto} value={entry.codigoProducto}>{entry.codigoProducto} — {entry.descripcion.substring(0, 55)}</option>)}
         </select>
@@ -152,6 +152,7 @@ export default function SiatHomologationPage() {
                 <span className="gg-card-body">
                   <span className="gg-card-head"><strong>{product.nombre}</strong>{badge(product)}</span>
                   <span className="gg-card-note">{product.nombreGenerico || "—"} · Cód.: {product.codigo ?? ""}</span>
+                  <span className="gg-card-note">Código SIN <span className="text-rose-600">*</span></span>
                   {renderSelect(product)}
                 </span>
               </div>
@@ -160,7 +161,7 @@ export default function SiatHomologationPage() {
         ) : (
           <div className="gg-table-wrap overflow-x-auto">
             <table className="w-full min-w-[850px] text-left text-xs">
-              <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500"><tr><th className="px-3 py-2 font-semibold">Nombre Genérico</th><th className="px-3 py-2 font-semibold">Nombre Comercial</th><th className="px-3 py-2 font-semibold">Cód. Interno</th><th className="px-3 py-2 font-semibold">Código SIAT Actual</th><th className="min-w-[340px] px-3 py-2 font-semibold">Asignar Código SIN</th></tr></thead>
+              <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500"><tr><th className="px-3 py-2 font-semibold">Nombre Genérico</th><th className="px-3 py-2 font-semibold">Nombre Comercial</th><th className="px-3 py-2 font-semibold">Cód. Interno</th><th className="px-3 py-2 font-semibold">Código SIAT Actual</th><th className="min-w-[340px] px-3 py-2 font-semibold">Asignar Código SIN *</th></tr></thead>
               <tbody className="divide-y divide-slate-100">{filtered.map((product) => (
                 <tr key={product.id} className="hover:bg-emerald-50/40">
                   <td className="max-w-[180px] truncate px-3 py-2" title={product.nombreGenerico ?? ""}>{product.nombreGenerico ?? "—"}</td>

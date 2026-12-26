@@ -125,8 +125,11 @@ export default function JournalPage() {
   async function save() {
     if (!draft) return;
     if (!draft.fecha || !draft.glosa.trim()) { toast("Fecha y Glosa son obligatorios", "warning"); return; }
-    const detalles = draft.lines
-      .filter((line) => line.idCuenta && (Number(line.debe) > 0 || Number(line.haber) > 0))
+    // Las líneas en blanco se ignoran; una a medias se avisa para no perder lo escrito.
+    const written = draft.lines.filter((line) => line.idCuenta || line.glosa.trim() || line.debe || line.haber);
+    const incomplete = written.find((line) => !line.idCuenta || !(Number(line.debe) > 0 || Number(line.haber) > 0));
+    if (incomplete) { toast(`Línea ${draft.lines.indexOf(incomplete) + 1}: elija la cuenta y escriba un monto en Debe o Haber`, "warning"); return; }
+    const detalles = written
       .map((line) => ({ idCuenta: Number(line.idCuenta), glosa: line.glosa, debe: Number(line.debe) || 0, haber: Number(line.haber) || 0 }));
     if (detalles.length < 2) { toast("El asiento debe tener al menos 2 líneas con montos", "warning"); return; }
     setSaving(true);
@@ -249,7 +252,7 @@ export default function JournalPage() {
                 <table className="gf-asiento w-full table-fixed text-left">
                   <thead>
                     <tr>
-                      <th className="w-[38%]">Cuenta</th><th>Detalle</th>
+                      <th className="w-[38%]">Cuenta *</th><th>Detalle</th>
                       <th className="w-[110px] text-right">Debe</th><th className="w-[110px] text-right">Haber</th>
                       {!readOnly && <th className="w-[44px]"><span className="sr-only">Quitar</span></th>}
                     </tr>

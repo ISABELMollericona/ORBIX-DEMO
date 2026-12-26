@@ -27,7 +27,7 @@ export async function GET() {
       direccion: true,
       telefono: true,
       estado: true,
-      _count: { select: { usuarios: true } },
+      _count: { select: { usuarios: { where: { activo: true, usuario: { estado: "ACTIVO" } } } } },
     },
   });
   return NextResponse.json({
@@ -66,7 +66,7 @@ export async function POST(request: Request) {
   const codigoSin =
     type === "ALMACEN" || codigoSinValue === undefined || codigoSinValue === null || codigoSinValue === ""
       ? null
-      : typeof codigoSinValue === "number" && Number.isSafeInteger(codigoSinValue) && codigoSinValue >= 0
+      : typeof codigoSinValue === "number" && Number.isSafeInteger(codigoSinValue) && codigoSinValue >= 0 && codigoSinValue <= 2147483647
         ? codigoSinValue
         : Number.NaN;
   if (Number.isNaN(codigoSin)) {
@@ -138,7 +138,7 @@ export async function PATCH(request: Request) {
   const codigoSin =
     body.tipo === "ALMACEN" || codigoSinValue === undefined || codigoSinValue === null || codigoSinValue === ""
       ? null
-      : typeof codigoSinValue === "number" && Number.isSafeInteger(codigoSinValue) && codigoSinValue >= 0
+      : typeof codigoSinValue === "number" && Number.isSafeInteger(codigoSinValue) && codigoSinValue >= 0 && codigoSinValue <= 2147483647
         ? codigoSinValue
         : Number.NaN;
   if (Number.isNaN(codigoSin)) {
@@ -166,7 +166,8 @@ export async function PATCH(request: Request) {
   const result = await runLocked(branchesLock, async (transaction) => {
     const current = await transaction.sucursal.findUnique({ where: { id }, select: { estado: true, tipo: true } });
     if (!current) return { error: "La sucursal no existe.", status: 404 } as const;
-    if (codigoSin !== null) {
+    // Una sucursal inactiva no ocupa su código.
+    if (codigoSin !== null && estado === 1) {
       const duplicateCode = await transaction.sucursal.findFirst({
         where: { id: { not: id }, codigoSin, estado: 1 },
         select: { id: true },
@@ -194,7 +195,7 @@ export async function PATCH(request: Request) {
         direccion: true,
         telefono: true,
         estado: true,
-        _count: { select: { usuarios: true } },
+        _count: { select: { usuarios: { where: { activo: true, usuario: { estado: "ACTIVO" } } } } },
       },
     });
     return { branch } as const;

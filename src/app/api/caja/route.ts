@@ -66,6 +66,7 @@ export async function GET(request: Request) {
         efectivoCierre: Number(detail.efectivoCierre ?? 0),
         bancoQrCierre: Number(detail.bancoQrCierre ?? 0),
         diferencia: Number(detail.diferencia ?? 0),
+        observacion: detail.observacionCierre,
         ventas: detail.facturas.map((invoice) => ({
           id: invoice.id,
           numeroFactura: invoice.numeroFactura,

@@ -41,7 +41,7 @@ export async function GET(_request: Request, { params }: RouteContext) {
       select: { id: true, nombre: true, username: true },
     }),
     prisma.sucursalUsuario.findMany({
-      where: { sucursalId },
+      where: { sucursalId, activo: true },
       select: { usuarioId: true },
     }),
   ]);
@@ -96,7 +96,7 @@ export async function PUT(request: Request, { params }: RouteContext) {
     // En modo libre la asignación no limita dónde se vende.
     if (setting?.valor !== "libre") {
       const removed = await transaction.sucursalUsuario.findMany({
-        where: { sucursalId, usuarioId: { notIn: userIds } },
+        where: { sucursalId, activo: true, usuarioId: { notIn: userIds } },
         select: { usuarioId: true },
       });
       const registers = removed.length
@@ -108,10 +108,14 @@ export async function PUT(request: Request, { params }: RouteContext) {
         : [];
       if (registers.length) return cashierNames(registers);
     }
-    await transaction.sucursalUsuario.deleteMany({ where: { sucursalId } });
+    // No se borra: quien se quita queda inactivo y quien vuelve se reactiva.
+    // Los usuarios inactivos no salen en la lista, así que conservan su asignación.
+    await transaction.sucursalUsuario.updateMany({ where: { sucursalId, usuarioId: { notIn: userIds }, usuario: { estado: "ACTIVO" } }, data: { activo: false } });
+    await transaction.sucursalUsuario.updateMany({ where: { sucursalId, usuarioId: { in: userIds } }, data: { activo: true } });
     if (userIds.length > 0) {
       await transaction.sucursalUsuario.createMany({
         data: userIds.map((usuarioId) => ({ sucursalId, usuarioId })),
+        skipDuplicates: true,
       });
     }
     return null;

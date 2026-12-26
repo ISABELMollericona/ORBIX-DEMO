@@ -90,7 +90,7 @@ export async function GET(request: Request) {
         where: { clave: defaultKey },
         select: { valor: true },
       });
-      if (!defaultRow) return NextResponse.json({ widthMm: 80, configured: false });
+      if (!defaultRow?.valor) return NextResponse.json({ widthMm: 80, configured: false });
       const profileRow = await prisma.configuracion.findUnique({
         where: { clave: `${profilePrefix}${defaultRow.valor}` },
         select: { valor: true },
@@ -287,7 +287,7 @@ export async function POST(request: Request) {
           create: { clave: defaultKey, valor: id, grupo: "impresoras", tipo: "text" },
         });
       } else if (currentDefault?.valor === id) {
-        await transaction.configuracion.delete({ where: { clave: defaultKey } });
+        await transaction.configuracion.update({ where: { clave: defaultKey }, data: { valor: "" } });
       }
     });
   } catch (error) {
@@ -314,7 +314,8 @@ export async function DELETE(request: Request) {
       where: { clave: defaultKey },
       select: { valor: true },
     });
-    await transaction.configuracion.delete({ where: { clave: profileKey } });
+    // Se guarda con otra clave: deja de aparecer pero no se pierde.
+    await transaction.configuracion.update({ where: { clave: profileKey }, data: { clave: `inactiva:${profileKey}:${Date.now()}` } });
     if (currentDefault?.valor === id) {
       const replacement = await transaction.configuracion.findFirst({
         where: { clave: { startsWith: profilePrefix } },
@@ -324,7 +325,7 @@ export async function DELETE(request: Request) {
       if (replacement) {
         await transaction.configuracion.update({ where: { clave: defaultKey }, data: { valor: replacement.clave.slice(profilePrefix.length) } });
       } else {
-        await transaction.configuracion.delete({ where: { clave: defaultKey } });
+        await transaction.configuracion.update({ where: { clave: defaultKey }, data: { valor: "" } });
       }
     }
     return true;

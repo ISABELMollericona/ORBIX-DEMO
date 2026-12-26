@@ -51,7 +51,7 @@ export async function POST(request: Request) {
     return fail("Ingrese importes válidos");
   }
   const totalBs = Math.round((efectivoBs + tarjetaBs) * 100) / 100;
-  if (totalBs <= 0) return fail("El importe total debe ser mayor a cero");
+  if (totalBs <= 0 && efectivoSus + tarjetaSus <= 0) return fail("El importe total debe ser mayor a cero");
   const idConcepto = Number(body.idConcepto) || null;
   if (idConcepto && !(await prisma.conceptoPago.findUnique({ where: { id: idConcepto }, select: { id: true } }))) {
     return fail("El concepto seleccionado no existe");

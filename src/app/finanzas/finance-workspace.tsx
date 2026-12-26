@@ -215,11 +215,11 @@ export function FinanceWorkspace() {
                 <>
                   <p className="rounded-xl bg-slate-50 p-3 text-sm text-slate-700">{selectedAccount.proveedor}<span className="mt-1 block font-bold">{money.format(selectedAccount.saldo)} pendiente</span></p>
                   <label className="block space-y-1 text-xs font-medium text-slate-600">
-                    Monto
+                    Monto *
                     <input required type="number" min="0.01" max={selectedAccount.saldo} step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} className="h-10 w-full rounded-xl border border-slate-200 px-3 text-sm" />
                   </label>
                   <label className="block space-y-1 text-xs font-medium text-slate-600">
-                    Forma de pago
+                    Forma de pago *
                     <select value={method} onChange={(event) => setMethod(event.target.value)} className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm">
                       <option value="EFECTIVO">Efectivo</option>
                       <option value="TRANSFERENCIA">Transferencia</option>
@@ -285,7 +285,7 @@ export function FinanceWorkspace() {
                     <span className="mt-1 block font-bold">{money.format(selectedReceivable.saldo)} pendiente</span>
                   </p>
                   <label className="block space-y-1 text-xs font-medium text-slate-600">
-                    Monto
+                    Monto *
                     <input
                       required
                       type="number"
@@ -298,7 +298,7 @@ export function FinanceWorkspace() {
                     />
                   </label>
                   <label className="block space-y-1 text-xs font-medium text-slate-600">
-                    Forma de cobro
+                    Forma de cobro *
                     <select
                       value={collectionMethod}
                       onChange={(event) => setCollectionMethod(event.target.value)}

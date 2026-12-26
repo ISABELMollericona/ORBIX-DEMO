@@ -76,6 +76,17 @@ export async function POST(request: Request) {
   const formData = await request.formData();
   const key = formData.get("key");
   const file = formData.get("image");
+  if (typeof key === "string" && isImageKey(key) && formData.get("remove") === "1") {
+    // Se guarda con otra clave: deja de usarse pero no se pierde.
+    await prisma.$transaction([
+      prisma.configuracion.updateMany({
+        where: { clave: `config-image:${key}` },
+        data: { clave: `inactiva:config-image:${key}:${Date.now()}` },
+      }),
+      prisma.configuracion.updateMany({ where: { clave: key }, data: { valor: "" } }),
+    ]);
+    return NextResponse.json({ ok: true });
+  }
   if (typeof key !== "string" || !isImageKey(key) || !(file instanceof File)) {
     return NextResponse.json({ error: "Selecciona una imagen válida." }, { status: 400 });
   }

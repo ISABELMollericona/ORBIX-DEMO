@@ -28,7 +28,7 @@ export async function getBranchAccess(userId: number) {
       select: { id: true, nombre: true, tipo: true, codigoSin: true },
     }),
     prisma.sucursalUsuario.findMany({
-      where: { usuarioId: userId, sucursal: { estado: 1 } },
+      where: { activo: true, usuarioId: userId, sucursal: { estado: 1 } },
       select: { sucursalId: true },
     }),
     prisma.configuracion.findUnique({

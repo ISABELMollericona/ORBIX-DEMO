@@ -39,6 +39,7 @@ const movementSelect = {
   idLote: true,
   numeroLote: true,
   fechaVencimientoLote: true,
+  costoUnitario: true,
   idProducto: true,
   sucursalId: true,
   producto: { select: { nombre: true, precioVenta: true, precioCompra: true } },
@@ -46,7 +47,7 @@ const movementSelect = {
 
 type Row = Prisma.MovimientoInventarioGetPayload<{ select: typeof movementSelect }>;
 
-const serialize = (row: Row) => ({ ...row, cantidad: Number(row.cantidad), producto: {
+const serialize = (row: Row) => ({ ...row, cantidad: Number(row.cantidad), costoUnitario: row.costoUnitario === null ? null : Number(row.costoUnitario), producto: {
   nombre: row.producto.nombre,
   precioVenta: Number(row.producto.precioVenta),
   precioCompra: Number(row.producto.precioCompra),
@@ -311,6 +312,7 @@ export async function POST(request: Request) {
             document,
             note,
             movementId: positiveId(line.movimientoId),
+            unitCost: typeof line.costo === "number" && line.costo >= 0 && line.costo <= 1_000_000 ? line.costo : null,
           });
         }
       } catch (error) {

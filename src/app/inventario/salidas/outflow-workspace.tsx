@@ -55,6 +55,7 @@ type Movement = {
   numeroLote: string | null;
   fechaVencimientoLote: string | null;
   items?: number;
+  costoUnitario: number | null;
   producto: { nombre: string; precioVenta: number; precioCompra: number };
 };
 
@@ -98,6 +99,8 @@ export function OutflowWorkspace() {
   const [date, setDate] = useState(today);
   const [note, setNote] = useState("");
   const [documentNumber, setDocumentNumber] = useState("");
+  // Documento tal como está guardado, para no cambiarlo al volver a guardar.
+  const [savedDocument, setSavedDocument] = useState("");
   const [rate, setRate] = useState("6.96");
   const [barcode, setBarcode] = useState("");
   const [lines, setLines] = useState<Line[]>([]);
@@ -177,6 +180,7 @@ export function OutflowWorkspace() {
   function reset() {
     setLines([]);
     setDocumentNumber("");
+    setSavedDocument("");
     setNote("");
     setDate(today());
     setEditing(null);
@@ -251,7 +255,8 @@ export function OutflowWorkspace() {
         }
       }
     }
-    const reference = documentNumber.trim()
+    const typed = documentNumber.trim();
+    const reference = (editing && savedDocument && typed === savedDocument.replace(/^SA-?/i, "") ? savedDocument : typed)
       || `SA-${today().replaceAll("-", "")}-${String(Math.floor(Math.random() * 100_000)).padStart(5, "0")}`;
     setDocumentNumber(reference);
     setSaving(true);
@@ -270,6 +275,7 @@ export function OutflowWorkspace() {
             loteId: line.lote && line.lote !== "SIN_LOTE" ? Number(line.lote) : null,
             sinLote: line.lote === "SIN_LOTE",
             movimientoId: line.movementId,
+            costo: line.compra.trim() === "" ? null : number(line.compra),
           })),
         }),
       });
@@ -298,6 +304,7 @@ export function OutflowWorkspace() {
     setEditing({ createdAt: first.createdAt, locked });
     setDocumentType(documentTypes.includes(first.tipoDocumento ?? "") ? first.tipoDocumento! : capitalize(first.motivo));
     setNote(first.observacion ?? "");
+    setSavedDocument(first.documentoReferencia ?? "");
     setDocumentNumber((first.documentoReferencia ?? "").replace(/^SA-?/i, ""));
     setDate(new Intl.DateTimeFormat("en-CA", { timeZone: "America/La_Paz" }).format(new Date(first.createdAt)));
     setLines(movements.map((movement) => {
@@ -310,14 +317,15 @@ export function OutflowWorkspace() {
         productId: movement.idProducto,
         nombre: movement.producto.nombre,
         cantidad: String(movement.cantidad),
-        compra: movement.producto.precioCompra.toFixed(2),
-        compraTc: (movement.producto.precioCompra * (number(rate) || 1)).toFixed(2),
+        compra: (movement.costoUnitario ?? movement.producto.precioCompra).toFixed(2),
+        compraTc: ((movement.costoUnitario ?? movement.producto.precioCompra) * (number(rate) || 1)).toFixed(2),
         venta: movement.producto.precioVenta.toFixed(2),
         ventaTc: (movement.producto.precioVenta * (number(rate) || 1)).toFixed(2),
         existencia: product?.existencia ?? 0,
         lotes: [...lots, ...saved],
-        sinLote: product?.sinLote ?? 0,
-        lote: movement.idLote ? String(movement.idLote) : "",
+        // Lo que ya salió sin lote vuelve a contar como disponible sin lote al editar.
+        sinLote: (product?.sinLote ?? 0) + (movement.idLote ? 0 : movement.cantidad),
+        lote: movement.idLote ? String(movement.idLote) : lots.length ? "SIN_LOTE" : "",
         movementId: movement.id,
       };
     }));
@@ -365,7 +373,7 @@ export function OutflowWorkspace() {
       .some((value) => value?.toLowerCase().includes(term)));
   const historyTerm = historySearch.trim().toLowerCase();
   const shownHistory = history.filter((movement) => !historyTerm
-    || (mobile ? [movement.motivo, movement.observacion] : [historyColumn === "tipo" ? movement.motivo : movement.observacion])
+    || (mobile ? [movement.tipoDocumento || movement.motivo, movement.observacion] : [historyColumn === "tipo" ? movement.tipoDocumento || movement.motivo : movement.observacion])
       .some((value) => value?.toLowerCase().includes(historyTerm)));
   const locked = editing?.locked ?? false;
   const minutesLeft = editing ? Math.max(0, 24 * 60 - Math.round((now - new Date(editing.createdAt).getTime()) / 60_000)) : 0;
@@ -405,7 +413,7 @@ export function OutflowWorkspace() {
         <section className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white">
           <div className="grid gap-3 border-b border-slate-200 p-3 sm:grid-cols-3">
             <label className="text-xs font-medium text-slate-600">
-              Tipo Documento:
+              Tipo Documento: *
               <span className="flex gap-2">
                 <select value={documentType} disabled={locked} onChange={(event) => setDocumentType(event.target.value)} className={`${field} min-w-0 flex-1`}>
                   {documentTypes.map((type) => <option key={type}>{type}</option>)}
@@ -444,7 +452,7 @@ export function OutflowWorkspace() {
               <thead className="sticky top-0 bg-emerald-700 text-white">
                 <tr>
                   <th className={th}>Nombre Comercial</th>
-                  <th className={th}>Cantidad</th>
+                  <th className={th}>Cantidad *</th>
                   <th className={th}>Precio Compra</th>
                   <th className={th}>Precio T.Compra</th>
                   <th className={th}>Precio Venta</th>
@@ -475,7 +483,7 @@ export function OutflowWorkspace() {
                       {cell("ventaTc", "Precio de venta con T.C.")}
                       <td className={td}>{line.existencia}</td>
                       <td className={`${td} text-center`}>
-                        {!locked && (
+                        {!locked && !line.movementId && (
                           <button type="button" title="Eliminar" aria-label={`Eliminar ${line.nombre}`} onClick={() => setLines(lines.filter((_, position) => position !== index))} className="rounded bg-rose-600 p-1.5 text-white"><Trash2 size={13} /></button>
                         )}
                       </td>
@@ -484,7 +492,7 @@ export function OutflowWorkspace() {
                       <tr className="bg-emerald-50">
                         <td colSpan={8} className="px-2 py-1.5">
                           <span className="flex items-center gap-2">
-                            <span className="whitespace-nowrap text-xs font-bold text-emerald-800">Lote/Vencimiento:</span>
+                            <span className="whitespace-nowrap text-xs font-bold text-emerald-800">Lote/Vencimiento: *</span>
                             <select value={line.lote} disabled={locked} aria-label={`Lote de ${line.nombre}`} onChange={(event) => updateLine(index, { lote: event.target.value })} className="h-8 min-w-0 flex-1 rounded border border-emerald-600 bg-white px-2 text-xs font-semibold text-emerald-800">
                               <option value="">-- SELECCIONA LOTE --</option>
                               {line.lotes.map((lot) => <option key={lot.id} value={lot.id}>{`${lot.numeroLote} (Vence: ${shortDay(lot.vencimiento) || "N/A"}) - ${lot.cantidad}`}</option>)}
@@ -518,10 +526,10 @@ export function OutflowWorkspace() {
                   <article key={line.productId} className="ge-card" data-over={over ? "true" : undefined} onContextMenu={(event) => productMenu.open(event, products.find((product) => product.id === line.productId))}>
                     <header>
                       <strong>{line.nombre}</strong>
-                      {!locked && <button type="button" aria-label={`Eliminar ${line.nombre}`} onClick={() => setLines(lines.filter((_, position) => position !== index))}><Trash2 size={18} /></button>}
+                      {!locked && !line.movementId && <button type="button" aria-label={`Eliminar ${line.nombre}`} onClick={() => setLines(lines.filter((_, position) => position !== index))}><Trash2 size={18} /></button>}
                     </header>
                     <div className="ge-card-grid">
-                      <div><span>Cantidad</span><GeQty value={number(line.cantidad)} readOnly={locked} label={`Cantidad de ${line.nombre}`} onChange={(next) => updateLine(index, { cantidad: String(next) })} /></div>
+                      <div><span>Cantidad *</span><GeQty value={number(line.cantidad)} readOnly={locked} label={`Cantidad de ${line.nombre}`} onChange={(next) => updateLine(index, { cantidad: String(next) })} /></div>
                       <div><span>Existencia</span><b>{line.existencia}</b></div>
                       {price("compra", "Precio Compra")}
                       {price("compraTc", "Precio T.Compra")}
@@ -529,7 +537,7 @@ export function OutflowWorkspace() {
                       {price("ventaTc", "Precio T.Venta")}
                       {line.lotes.length > 0 && (
                         <div className="ge-wide">
-                          <span>Lote / Vencimiento · {!line.lote ? "Selecciona lote" : over ? `Máx: ${limit}` : `OK (${limit})`}</span>
+                          <span>Lote / Vencimiento * · {!line.lote ? "Selecciona lote" : over ? `Máx: ${limit}` : `OK (${limit})`}</span>
                           <select value={line.lote} disabled={locked} aria-label={`Lote de ${line.nombre}`} onChange={(event) => updateLine(index, { lote: event.target.value })}>
                             <option value="">-- SELECCIONA LOTE --</option>
                             {line.lotes.map((lot) => <option key={lot.id} value={lot.id}>{`${lot.numeroLote} (Vence: ${shortDay(lot.vencimiento) || "N/A"}) - ${lot.cantidad}`}</option>)}
@@ -642,7 +650,7 @@ export function OutflowWorkspace() {
                     <tbody className="divide-y divide-slate-100">
                       {shownHistory.map((movement) => (
                         <tr key={movement.id} tabIndex={0} {...(mobile ? { onClick: () => { void openMovement(movement.id); setMtab("lineas"); } } : {})} onContextMenu={(event) => productMenu.open(event, products.find((product) => product.id === movement.idProducto))} title="Doble clic para ver el detalle" onDoubleClick={() => void openMovement(movement.id)} onKeyDown={(event) => { if (event.key === "Enter") void openMovement(movement.id); }} className="cursor-pointer hover:bg-emerald-50">
-                          <td className={td}>{capitalize(movement.motivo)}</td>
+                          <td className={td}>{movement.tipoDocumento || capitalize(movement.motivo)}</td>
                           <td className={td}>{dateTime(movement.createdAt)}</td>
                           <td className={td}>
                             {movement.observacion}

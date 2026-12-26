@@ -24,7 +24,7 @@ export async function GET(
   const order = await prisma.pedido.findUnique({
     where: { id },
     include: {
-      detalles: true,
+      detalles: { where: { activo: true } },
     },
   });
   if (!order) return NextResponse.json({ error: "Pedido no encontrado." }, { status: 404 });
@@ -140,14 +140,15 @@ export async function PUT(
       const discountCents = Math.round(discount * 100);
       if (discountCents > subtotalCents) throw new OrderMutationError("El descuento no puede superar el subtotal del pedido.", 400);
       const payableCents = subtotalCents - discountCents;
-      await transaction.detallePedido.deleteMany({ where: { idPedido: id } });
+      await transaction.detallePedido.updateMany({ where: { idPedido: id, activo: true }, data: { activo: false } });
       await transaction.detallePedido.createMany({ data: details.map((detail) => ({ ...detail, idPedido: id })) });
       const saved = await transaction.pedido.update({
         where: { id },
         select: { updatedAt: true },
         data: {
           ...(requestedSupplierId !== null ? { idProveedor: supplier?.id ?? null } : {}),
-          proveedor: supplierName || order.proveedor,
+          // Vaciar el proveedor (opcional) también se guarda.
+          proveedor: supplierName || "Sin proveedor",
           observacion: "observation" in body && typeof body.observation === "string" ? body.observation.trim().slice(0, 500) || null : order.observacion,
           descuento: new Prisma.Decimal((Math.round(discount * 100) / 100).toFixed(2)),
           total: new Prisma.Decimal((payableCents / 100).toFixed(2)),
@@ -179,7 +180,7 @@ export async function POST(
   if (!Number.isSafeInteger(id) || id <= 0) return NextResponse.json({ error: "Pedido inválido." }, { status: 400 });
   const order = await prisma.pedido.findUnique({
     where: { id },
-    include: { detalles: true },
+    include: { detalles: { where: { activo: true } } },
   });
   if (!order) return NextResponse.json({ error: "Pedido no encontrado." }, { status: 404 });
   if (order.estado !== "PENDIENTE") return NextResponse.json({ error: "Solo se puede convertir un pedido pendiente." }, { status: 409 });

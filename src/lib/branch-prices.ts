@@ -32,7 +32,7 @@ export async function getBranchPrices(branchId: number | null, productIds: numbe
   const branch = await client.sucursal.findUnique({ where: { id: branchId }, select: { tipo: true } });
   if (!branch || branch.tipo === "ALMACEN") return prices;
   const rows = await client.precioProductoSucursal.findMany({
-    where: { sucursalId: branchId, productoId: { in: productIds } },
+    where: { activo: true, sucursalId: branchId, productoId: { in: productIds } },
     select: { productoId: true, precioVenta: true },
   });
   for (const row of rows) prices.set(row.productoId, Number(row.precioVenta));

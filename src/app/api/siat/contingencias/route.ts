@@ -53,7 +53,7 @@ export async function GET() {
     }),
     prisma.siatFactura.count({ where: { estado: "EN_PAQUETE" } }),
     prisma.siatFactura.count({ where: { estado: "ENVIADA" } }),
-    prisma.siatPaquete.findMany({ orderBy: { id: "desc" }, take: 100 }),
+    prisma.siatPaquete.findMany({ where: { estadoPaquete: { not: "anulado" } }, orderBy: { id: "desc" }, take: 100 }),
     prisma.siatEvento.findMany({ orderBy: { id: "desc" }, take: 100 }),
     cufd ? prisma.siatEvento.findFirst({
       where: { estadoEvento: { in: ["confirmado", "finalizado"] }, codigoRecepcion: { not: "" }, cufdEvento: cufd },
@@ -61,8 +61,10 @@ export async function GET() {
     }) : Promise.resolve(null),
     prisma.sinCatalogo.groupBy({ by: ["tipo"], _count: { _all: true } }),
     prisma.siatProductoServicio.count(),
-    prisma.homologacionProducto.count(),
-    prisma.producto.count(),
+    prisma.producto.count({
+      where: { estado: "ACTIVO", OR: [{ codigoProductoSin: { not: null } }, { homologacion: { is: { activo: true } } }] },
+    }),
+    prisma.producto.count({ where: { estado: "ACTIVO" } }),
   ]);
   const counts = new Map(catalogGroups.map((row) => [row.tipo, row._count._all]));
   const catalogs = catalogKeys.map((key) => ({ catalogo: key, total: counts.get(key) ?? 0, ultima_sync: null as string | null })).filter((row) => row.total > 0);
@@ -141,7 +143,7 @@ export async function DELETE(request: Request) {
   if (!Number.isSafeInteger(id) || id <= 0) return NextResponse.json({ success: false, error: "Paquete inválido." }, { status: 400 });
   const found = await prisma.siatPaquete.findUnique({ where: { id }, select: { codigoRecepcion: true } });
   if (!found) return NextResponse.json({ success: false, error: "Paquete no encontrado." }, { status: 404 });
-  if (found.codigoRecepcion) return NextResponse.json({ success: false, error: "Solo se eliminan paquetes no recibidos por SIAT." }, { status: 409 });
-  await prisma.siatPaquete.delete({ where: { id } });
+  if (found.codigoRecepcion) return NextResponse.json({ success: false, error: "Solo se anulan paquetes no recibidos por SIAT." }, { status: 409 });
+  await prisma.siatPaquete.update({ where: { id }, data: { estadoPaquete: "anulado" } });
   return NextResponse.json({ success: true });
 }

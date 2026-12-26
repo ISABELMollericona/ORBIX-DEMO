@@ -439,7 +439,7 @@ export async function POST(request: Request) {
         if (Number.isSafeInteger(orderId) && orderId > 0) {
           const order = await transaction.pedido.findUnique({
             where: { id: orderId },
-            select: { estado: true, detalles: { select: { idProducto: true, cantidad: true } } },
+            select: { estado: true, detalles: { where: { activo: true }, select: { idProducto: true, cantidad: true } } },
           });
           // Si no queda ningún producto del pedido en la compra, no es la recepción de ese pedido.
           if (order?.detalles.some((detail) => quantities.has(detail.idProducto))) {

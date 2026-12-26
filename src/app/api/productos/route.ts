@@ -212,7 +212,8 @@ async function parseProduct(input: Record<string, unknown>, current: CurrentProd
       codigoProductoSin,
       // La actividad económica sale del catálogo SIN al cambiar el código.
       codigoActividadSin: codigoProductoSin === null
-        ? null
+        // Solo se borra si se quitó el código; una actividad importada sin código se conserva.
+        ? (current && current.codigoProductoSin === null ? current.codigoActividadSin : null)
         : sin?.codigoActividad ?? current?.codigoActividadSin ?? null,
       idMarca,
       idSubcategoria,

@@ -294,14 +294,14 @@ export default function BankReconciliationPage() {
         >
           <form id="conc-import" noValidate onSubmit={importCsv} className="space-y-3">
             {(data?.branches.length ?? 0) > 1 && (
-              <label className={labelClass}>Sucursal
+              <label className={labelClass}>Sucursal *
                 <select value={importBranchId} onChange={(event) => setImportBranchId(event.target.value)} className={fieldClass}>
                   {data?.branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.nombre}</option>)}
                 </select>
               </label>
             )}
-            <label className={labelClass}>Número de Cuenta<input maxLength={100} value={account} onChange={(event) => setAccount(event.target.value)} className={fieldClass} /></label>
-            <label className={labelClass}>Archivo CSV<input type="file" accept=".csv,text/csv" onChange={(event) => setFile(event.target.files?.[0] ?? null)} className="mt-1 block w-full text-sm" /></label>
+            <label className={labelClass}>Número de Cuenta *<input maxLength={100} value={account} onChange={(event) => setAccount(event.target.value)} className={fieldClass} /></label>
+            <label className={labelClass}>Archivo CSV *<input type="file" accept=".csv,text/csv" onChange={(event) => setFile(event.target.files?.[0] ?? null)} className="mt-1 block w-full text-sm" /></label>
             <p className="text-xs text-slate-500">Formato: Transacción, Descripción, Monto, Tipo, Fecha</p>
           </form>
         </FinanceDialog>
@@ -321,13 +321,13 @@ export default function BankReconciliationPage() {
         >
           <p className="text-sm text-slate-700">{shortDate(selected.fecha)} · {selected.tipo} · {money(selected.monto)} · {selected.concepto}</p>
           {selected.estadoConciliacion === "PENDIENTE" ? <>
-            <label className={labelClass}>Tipo de Documento
+            <label className={labelClass}>Tipo de Documento *
               <select value={isDeposit ? "factura" : "compra"} onChange={() => undefined} className={fieldClass}>
                 <option value="factura" disabled={!isDeposit}>Factura</option>
                 <option value="compra" disabled={isDeposit}>Compra</option>
               </select>
             </label>
-            <label className={labelClass}>Documento
+            <label className={labelClass}>Documento *
               <select value={documentId} onChange={(event) => setDocumentId(event.target.value)} className={fieldClass}>
                 <option value="">Seleccionar...</option>
                 {documents.map((document) => <option key={document.id} value={document.id}>{document.label}</option>)}
@@ -337,7 +337,7 @@ export default function BankReconciliationPage() {
           </> : <>
             {selected.diferencia !== null && <p className="text-sm text-slate-700">Diferencia: {money(selected.diferencia)}</p>}
             {selected.observacion && <p className="whitespace-pre-line text-xs text-slate-500">{selected.observacion}</p>}
-            <label className={labelClass}>Motivo (mínimo 3 caracteres)<input maxLength={500} value={note} onChange={(event) => setNote(event.target.value)} className={fieldClass} /></label>
+            <label className={labelClass}>Motivo * (mínimo 3 caracteres)<input maxLength={500} value={note} onChange={(event) => setNote(event.target.value)} className={fieldClass} /></label>
           </>}
         </FinanceDialog>
       )}

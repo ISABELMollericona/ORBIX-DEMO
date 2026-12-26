@@ -20,6 +20,7 @@ const readRows = () => prisma.$queryRaw<Row[]>`
   SELECT id_producto AS "idProducto", clasificacion, ventas_total::float8 AS monto, porcentaje::float8 AS porcentaje,
          cantidad_vendida::float8 AS cantidad, valor_inventario::float8 AS "valorInventario"
   FROM clasificacion_abc
+  WHERE activo
   ORDER BY ventas_total DESC, id`;
 
 // Mismo cálculo que AnalizadorABCService de CHAVIX: ventas de los últimos 90 días.
@@ -41,7 +42,10 @@ async function generate(branchIds: number[]) {
     sales.set(line.idProducto, item);
   }
   const total = [...sales.values()].reduce((sum, item) => sum + item.monto, 0);
-  if (total <= 0) return 0;
+  if (total <= 0) {
+    await prisma.clasificacionABC.updateMany({ where: { activo: true }, data: { activo: false } });
+    return 0;
+  }
 
   const products = await prisma.producto.findMany({
     where: { id: { in: [...sales.keys()] } },
@@ -63,7 +67,7 @@ async function generate(branchIds: number[]) {
   await prisma.$transaction([
     // Dos cargas simultáneas no deben duplicar filas.
     prisma.$executeRaw`LOCK TABLE clasificacion_abc IN EXCLUSIVE MODE`,
-    prisma.clasificacionABC.deleteMany({ where: { idProducto: { in: [...productById.keys()] } } }),
+    prisma.clasificacionABC.updateMany({ where: { activo: true }, data: { activo: false } }),
     prisma.$executeRaw`
       INSERT INTO clasificacion_abc (id_producto, clasificacion, ventas_total, porcentaje, periodo, cantidad_vendida, valor_inventario)
       VALUES ${Prisma.join(values)}`,

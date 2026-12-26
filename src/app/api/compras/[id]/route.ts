@@ -53,6 +53,7 @@ export async function GET(
       proveedor: { select: { id: true, nombreFiscal: true, numeroDocumento: true } },
       sucursal: { select: { id: true, nombre: true } },
       detalles: {
+        where: { activo: true },
         orderBy: { id: "asc" },
         include: {
           producto: { select: { id: true, codigo: true, codigoBarras: true, nombre: true, marca: { select: { nombre: true } } } },
@@ -212,7 +213,7 @@ export async function PUT(
     const result = await runInventoryTransaction(async (transaction) => {
       const purchase = await transaction.compra.findFirst({
         where: { id, sucursalId: { in: branchAccess.branchIds } },
-        include: { detalles: { include: { lote: true } } },
+        include: { detalles: { where: { activo: true }, include: { lote: true } } },
       });
       if (!purchase) throw new PurchaseMutationError("Compra no encontrada.", 404);
       if (purchase.estado.toUpperCase() !== "ACTIVA") throw new PurchaseMutationError("La compra ya está anulada.", 409);
@@ -235,7 +236,7 @@ export async function PUT(
       const order = orderId
         ? await transaction.pedido.findUnique({
             where: { id: orderId },
-            select: { estado: true, detalles: { select: { idProducto: true, cantidad: true } } },
+            select: { estado: true, detalles: { where: { activo: true }, select: { idProducto: true, cantidad: true } } },
           })
         : null;
       const wasComplete = !!order && isComplete(order.detalles, (await receivedByOrder(transaction, [orderId])).get(orderId));
@@ -282,7 +283,7 @@ export async function PUT(
         });
       }
 
-      await transaction.detalleCompra.deleteMany({ where: { idCompra: id } });
+      await transaction.detalleCompra.updateMany({ where: { idCompra: id, activo: true }, data: { activo: false } });
 
       let subtotalCents = 0;
       for (const line of lines) {
@@ -294,6 +295,13 @@ export async function PUT(
       for (const line of lines) {
         const product = await transaction.producto.findFirst({ where: { id: line.productId, estado: "ACTIVO" } });
         if (!product) throw new PurchaseMutationError("Uno o más productos ya no están disponibles.", 409);
+        // Igual que al registrar: el costo corregido pasa al producto (una línea a 0 no lo borra).
+        if (line.unitCostCents > 0) {
+          await transaction.producto.update({
+            where: { id: line.productId },
+            data: { precioCompra: new Prisma.Decimal((line.unitCostCents / 100).toFixed(2)) },
+          });
+        }
         for (const lot of line.lots) {
           let [purchaseLot = null] = await findLotsByNumber(transaction, line.productId, purchase.sucursalId, lot.number);
           const expiry = new Date(`${lot.expiryDate}T00:00:00.000Z`);
@@ -619,7 +627,7 @@ export async function DELETE(
     await runInventoryTransaction(async (transaction) => {
       const purchase = await transaction.compra.findFirst({
         where: { id, sucursalId: { in: branchAccess.branchIds } },
-        include: { detalles: true },
+        include: { detalles: { where: { activo: true } } },
       });
       if (!purchase) throw new PurchaseMutationError("Compra no encontrada.", 404);
       if (purchase.estado.toUpperCase() !== "ACTIVA") throw new PurchaseMutationError("La compra ya está anulada.", 409);
@@ -635,6 +643,7 @@ export async function DELETE(
             throw new PurchaseMutationError("El lote ya no tiene existencias suficientes para revertir la compra.", 409);
           }
           await transaction.stockLote.update({ where: { id: lotStock.id }, data: { cantidad: { decrement: quantity } } });
+          await transaction.lote.update({ where: { id: detail.idLote }, data: { cantidadInicial: { decrement: quantity } } });
         }
         const stock = await transaction.stock.findFirst({
           where: { idProducto: detail.idProducto, sucursalId: purchase.sucursalId },

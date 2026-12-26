@@ -13,7 +13,7 @@ const roleSelect = {
   descripcion: true,
   esAdmin: true,
   estado: true,
-  permisos: { select: { idPermiso: true } },
+  permisos: { where: { activo: true }, select: { idPermiso: true } },
   _count: { select: { usuarios: true } },
 } as const;
 
@@ -164,6 +164,9 @@ export async function PATCH(request: Request) {
       const parsed = parseRole(body);
       if ("error" in parsed) return NextResponse.json({ error: parsed.error }, { status: 400 });
       data = parsed.data;
+      if (data.estado !== role.estado && "error" in (await requirePermission("usuariosyroles", "ESTADO"))) {
+        return denied("No tienes permiso para activar o desactivar roles.");
+      }
     }
     // Nunca dejar el sistema sin un administrador que pueda entrar.
     if (data.estado === 0 && role.esAdmin) {
@@ -227,10 +230,12 @@ export async function PATCH(request: Request) {
   const editable = Array.from(operator.permissionIds);
   await runLocked(rolesLock, async (transaction) => {
     // Otra pantalla pudo guardar mientras tanto: se compara con lo que hay ahora.
-    const now = await transaction.rolPermiso.findMany({ where: { idRol: role.id }, select: { idPermiso: true } });
+    const now = await transaction.rolPermiso.findMany({ where: { idRol: role.id, activo: true }, select: { idPermiso: true } });
     current = new Set(now.map(({ idPermiso }) => idPermiso));
-    await transaction.rolPermiso.deleteMany({ where: { idRol: role.id, idPermiso: { in: editable } } });
-    await transaction.rolPermiso.createMany({ data: selected.map((idPermiso) => ({ idRol: role.id, idPermiso })) });
+    // No se borra: lo retirado queda inactivo y lo que vuelve a marcarse se reactiva.
+    await transaction.rolPermiso.updateMany({ where: { idRol: role.id, idPermiso: { in: editable, notIn: selected } }, data: { activo: false } });
+    await transaction.rolPermiso.updateMany({ where: { idRol: role.id, idPermiso: { in: selected } }, data: { activo: true } });
+    await transaction.rolPermiso.createMany({ data: selected.map((idPermiso) => ({ idRol: role.id, idPermiso })), skipDuplicates: true });
   });
   await recordAudit(request, operator.id, "rol_permiso", "ASIGNAR_PERMISOS", role.id, null, {
     rol: role.nombre,

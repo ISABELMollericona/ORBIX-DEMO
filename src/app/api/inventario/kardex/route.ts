@@ -65,6 +65,7 @@ export async function GET(request: Request) {
   const [purchaseDetails, saleDetails, inventoryMovements] = await Promise.all([
     prisma.detalleCompra.findMany({
       where: {
+        activo: true,
         ...(productId ? { idProducto: productId } : {}),
         compra: {
           sucursalId: branchScope,

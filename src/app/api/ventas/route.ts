@@ -206,6 +206,11 @@ export async function POST(request: Request) {
   ) {
     return NextResponse.json({ error: "El cliente seleccionado no es válido." }, { status: 400 });
   }
+  // Nombre escrito sin CI: no hay cliente registrado, pero la venta debe conservarlo.
+  const typedName =
+    "customerName" in body && typeof body.customerName === "string"
+      ? body.customerName.trim().slice(0, 150)
+      : "";
   if (method === "CREDITO" && (customerId === null || paid !== 0)) {
     return NextResponse.json({ error: "Las ventas a crédito requieren un cliente y no reciben pago inicial." }, { status: 400 });
   }
@@ -380,7 +385,7 @@ export async function POST(request: Request) {
           data: {
             idCliente: customer?.id,
             nitCi: customer?.nitCi ?? null,
-            nombreCliente: customer?.nombre ?? "Consumidor final",
+            nombreCliente: customer?.nombre ?? (typedName || "Consumidor final"),
             tipoDocumento: customer?.tipoDocumento ?? "CI",
             total,
             descuento: discount,
@@ -434,7 +439,7 @@ export async function POST(request: Request) {
         const vat = splitVat(total);
         await createAutomaticJournalEntry(transaction, {
           date: invoice.fecha,
-          description: `Venta Factura #${invoice.id} - ${customer?.nombre ?? "Consumidor Final"}`,
+          description: `Venta Factura #${invoice.id} - ${customer?.nombre ?? (typedName || "Consumidor Final")}`,
           reference: `FACT-${invoice.id}`,
           lines: [
             ...(method === "CREDITO"

@@ -44,7 +44,7 @@ const badge = (state: string) => {
   return "bg-amber-100 text-amber-800";
 };
 const sectionCls = "rounded-[10px] border border-slate-200 bg-white p-4 shadow-sm";
-const thCls = "border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-500";
+const thCls = "border border-slate-200 px-2.5 py-1.5 text-left text-[11px] font-semibold uppercase tracking-wide";
 const tdCls = "border border-slate-200 px-2.5 py-1.5 align-middle";
 const modalSelect = "w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs outline-none";
 const modalLabel = "mb-1 block text-[11px] font-semibold uppercase text-slate-500";
@@ -111,10 +111,10 @@ export default function SiatPanelPage() {
     } finally { setBusy(false); }
   }
   async function deletePack(id: number) {
-    if (!(await confirmDialog(`¿Eliminar el paquete #${id} permanentemente?\nSolo se eliminan paquetes no recibidos por SIAT.`))) return;
+    if (!(await confirmDialog(`¿Anular el paquete #${id}?\nSolo se anulan paquetes no recibidos por SIAT.`))) return;
     const response = await fetch(`/api/siat/contingencias?id=${id}`, { method: "DELETE" });
     const result = await response.json() as { success: boolean; error?: string };
-    toast(result.success ? `Paquete #${id} eliminado correctamente.` : `Error: ${result.error || "No se pudo eliminar"}`, result.success ? "success" : "error");
+    toast(result.success ? `Paquete #${id} anulado correctamente.` : `Error: ${result.error || "No se pudo anular"}`, result.success ? "success" : "error");
     refreshAll();
   }
   async function sendPack(id: number) {
@@ -234,7 +234,7 @@ export default function SiatPanelPage() {
                   <td data-label="Recepción" className={`${tdCls} break-all text-[10px]`}>{p.codigo_recepcion ?? "—"}</td>
                   <td className={`${tdCls} whitespace-nowrap`}>
                     {(p.estado_paquete === "pendiente" || p.esReintentable) && <button type="button" onClick={() => void sendPack(p.id)} className="rounded-md bg-blue-700 px-3 py-1 text-[11px] font-bold text-white">Enviar</button>}
-                    {!p.codigo_recepcion && <button type="button" title="Eliminar paquete no enviado" onClick={() => void deletePack(p.id)} className="ml-1 rounded-md bg-red-900 px-3 py-1 text-[11px] font-bold text-white">Eliminar</button>}
+                    {!p.codigo_recepcion && <button type="button" title="Anular paquete no enviado" onClick={() => void deletePack(p.id)} className="ml-1 rounded-md bg-red-900 px-3 py-1 text-[11px] font-bold text-white">Anular</button>}
                   </td>
                 </tr>
               ))}
@@ -388,10 +388,10 @@ export default function SiatPanelPage() {
         <Overlay onClose={() => setModal(null)}>
           <h6 className="mb-4 text-sm font-bold text-slate-800">Generar Paquete de Contingencia</h6>
           <div className="mb-3 grid grid-cols-2 gap-2">
-            <div><label className={modalLabel}>Sector documento</label><select className={modalSelect} value={sector} onChange={(e) => setSector(e.target.value)}><option value="1">Sector 1 — Compra/Venta</option><option value="35">Sector 35 — Compra Venta General</option></select></div>
-            <div><label className={modalLabel}>Punto de venta</label><select className={modalSelect} value={pv} onChange={(e) => setPv(e.target.value)}><option value="0">PV 0 — Sucursal principal</option><option value="1">PV 1</option></select></div>
+            <div><label className={modalLabel}>Sector documento <span className="text-rose-600">*</span></label><select className={modalSelect} value={sector} onChange={(e) => setSector(e.target.value)}><option value="1">Sector 1 — Compra/Venta</option><option value="35">Sector 35 — Compra Venta General</option></select></div>
+            <div><label className={modalLabel}>Punto de venta <span className="text-rose-600">*</span></label><select className={modalSelect} value={pv} onChange={(e) => setPv(e.target.value)}><option value="0">PV 0 — Sucursal principal</option><option value="1">PV 1</option></select></div>
           </div>
-          <div className="mb-4"><label className={modalLabel}>Cantidad máxima de facturas</label>
+          <div className="mb-4"><label className={modalLabel}>Cantidad máxima de facturas <span className="text-rose-600">*</span></label>
             <select className={modalSelect} value={cantidad} onChange={(e) => setCantidad(e.target.value)}><option value="499">Menos de 500 (≤ 499)</option><option value="500">Igual a 500</option><option value="1000">Máximo 1000</option></select>
             <div className="mt-1 text-[10px] text-slate-500">Casos SIAT: &quot;igual a 500&quot; → PV 1 | &quot;menor a 500&quot; → PV 0</div></div>
           {modalMsg && <div className="mb-3 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-800"><b>Error:</b> {modalMsg}</div>}
@@ -401,7 +401,7 @@ export default function SiatPanelPage() {
       {modal === "evento" && (
         <Overlay onClose={() => setModal(null)}>
           <h6 className="mb-4 text-sm font-bold text-slate-800">Registrar Evento Significativo</h6>
-          <div className="mb-3.5"><label className={modalLabel}>Tipo de evento (motivo)</label>
+          <div className="mb-3.5"><label className={modalLabel}>Tipo de evento (motivo) <span className="text-rose-600">*</span></label>
             <select className={modalSelect} value={motivo} onChange={(e) => setMotivo(e.target.value)}>
               <option value="1">1 — Corte del Servicio de Internet</option><option value="2">2 — Inaccesibilidad al Servicio Web del SIN</option><option value="3">3 — Ingreso a Zonas sin Internet (despliegue PV)</option>
               <option value="4">4 — Venta en Lugares sin Internet</option><option value="5">5 — Virus Informático o Falla de Software</option><option value="6">6 — Cambio de Infraestructura o Falla de Hardware</option><option value="7">7 — Corte de Suministro de Energía Eléctrica</option>

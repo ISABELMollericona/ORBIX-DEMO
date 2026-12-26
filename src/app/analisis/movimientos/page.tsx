@@ -52,7 +52,7 @@ const badgeColors: Record<string, string> = {
 };
 
 // Las ventas se muestran como «FACTURA» (sin color), igual que CHAVIX.
-const typeName = (type: string) => (type === "VENTA" ? "FACTURA" : type === "DEVOLUCION" ? "DEVOLUCIÓN" : type);
+const typeName = (type: string) => (type === "VENTA" ? "FACTURA" : type === "DEVOLUCION" ? "DEVOLUCIÓN" : type.replace(/CION(?=_|$)/, "CIÓN").replaceAll("_", " "));
 const formatDate = (value: string) => new Date(value).toLocaleDateString("es-BO", { timeZone: "America/La_Paz", day: "2-digit", month: "2-digit", year: "numeric" });
 const emptyFilters = { desde: "", hasta: "", tipo: "", buscar: "" };
 

@@ -325,7 +325,7 @@ async function matchPeriod(transaction: Prisma.TransactionClient, userId: number
           conciliado = v.exacto,
           estado_conciliacion = CASE WHEN v.exacto THEN 'CONCILIADA' ELSE 'VARIACION_PENDIENTE' END,
           diferencia = v.diferencia,
-          observacion = CASE WHEN v.exacto THEN NULL ELSE 'Diferencia de monto: ' || to_char(v.diferencia, 'FM999999990.00') END,
+          observacion = CASE WHEN v.exacto THEN m.observacion ELSE concat_ws(chr(10), m.observacion, 'Diferencia de monto: ' || to_char(v.diferencia, 'FM999999990.00')) END,
           id_usuario = ${userId}
         FROM (VALUES ${Prisma.join(links)}) AS v(id, factura, compra, exacto, diferencia)
         WHERE m.id = v.id AND m.estado_conciliacion = 'PENDIENTE' AND m.id_factura IS NULL AND m.id_compra IS NULL
@@ -517,7 +517,7 @@ export async function POST(request: Request) {
             conciliado: difference.isZero(),
             estadoConciliacion: difference.isZero() ? "CONCILIADA" : "VARIACION_PENDIENTE",
             diferencia: difference,
-            observacion: typeof body.note === "string" ? body.note.trim() || null : null,
+            observacion: [movement.observacion, typeof body.note === "string" ? body.note.trim() : ""].filter(Boolean).join("\n") || null,
             idUsuario: access.userId,
           },
         });
@@ -551,7 +551,7 @@ export async function POST(request: Request) {
       if (movement.estadoConciliacion === "PENDIENTE") throw new ReconciliationError("El movimiento no tiene un vínculo que retirar.", 409);
       const updated = await transaction.movimientoBancario.updateMany({
         where: { id: movement.id, estadoConciliacion: movement.estadoConciliacion },
-        data: { idFactura: null, idCompra: null, conciliado: false, estadoConciliacion: "PENDIENTE", diferencia: null, observacion: `Vínculo retirado: ${(body.note as string).trim()}`, idUsuario: access.userId },
+        data: { idFactura: null, idCompra: null, conciliado: false, estadoConciliacion: "PENDIENTE", diferencia: null, observacion: [movement.observacion, `Vínculo retirado: ${(body.note as string).trim()}`].filter(Boolean).join("\n"), idUsuario: access.userId },
       });
       if (updated.count !== 1) throw new ReconciliationError("El movimiento cambió. Actualiza la página e inténtalo otra vez.", 409);
       await transaction.auditoriaSystem.create({

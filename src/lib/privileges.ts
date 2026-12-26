@@ -28,7 +28,7 @@ export async function getOperator(userId: number): Promise<Operator | null> {
     select: {
       id: true,
       idRol: true,
-      rol: { select: { esAdmin: true, estado: true, permisos: { select: { idPermiso: true } } } },
+      rol: { select: { esAdmin: true, estado: true, permisos: { where: { activo: true }, select: { idPermiso: true } } } },
     },
   });
   if (!user) return null;

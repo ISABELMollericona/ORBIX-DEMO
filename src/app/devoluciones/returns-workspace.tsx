@@ -165,14 +165,14 @@ export function ReturnsWorkspace() {
         <>
           <form onSubmit={requestReturn} className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm md:grid-cols-2">
             <label className="space-y-1 text-xs font-medium text-slate-600">
-              Nota de venta
+              <span>Nota de venta <span className="text-rose-600">*</span></span>
               <select required value={invoiceId} onChange={(event) => { setInvoiceId(event.target.value); setDetailId(""); setQuantity("1"); }} className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm">
                 <option value="">Seleccionar comprobante</option>
                 {data.invoices.map((invoice) => <option key={invoice.id} value={invoice.id}>Nota #{invoice.id} · {invoice.nombreCliente ?? "Consumidor final"} · {money.format(invoice.montoTotal)}</option>)}
               </select>
             </label>
             <label className="space-y-1 text-xs font-medium text-slate-600">
-              Producto y lote
+              <span>Producto y lote <span className="text-rose-600">*</span></span>
               <select required value={detailId} onChange={(event) => { setDetailId(event.target.value); setQuantity("1"); }} className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm">
                 <option value="">Seleccionar producto y lote</option>
                 {returnableDetails.map((detail) => <option key={detail.id} value={detail.id}>{detail.producto.nombre} · {detail.lote ? `Lote ${detail.lote.numeroLote}` : "Sin lote"} · disponibles {detail.cantidadDisponible}</option>)}
@@ -192,7 +192,7 @@ export function ReturnsWorkspace() {
               )}
             </label>
             <label className="space-y-1 text-xs font-medium text-slate-600">
-              Unidades
+              <span>Unidades <span className="text-rose-600">*</span></span>
               <input
                 required
                 type="number"
@@ -270,7 +270,7 @@ export function ReturnsWorkspace() {
           }}
         >
           <label className="block text-sm font-medium text-slate-700">
-            Motivo
+            <span>Motivo <span className="text-rose-600">*</span></span>
             <textarea
               autoFocus
               maxLength={250}

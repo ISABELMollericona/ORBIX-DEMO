@@ -461,7 +461,7 @@ export default function CustomersPage() {
               {formError && <p role="alert" className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 sm:col-span-2">{formError}</p>}
               {draftRestored && <p role="status" className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 sm:col-span-2">Se restauró el borrador del formulario.</p>}
               <label className="block text-xs font-medium text-slate-600">
-                Tipo Documento
+                Tipo Documento *
                 <select value={documentType} onChange={(event) => setDocumentType(event.target.value)} className="mt-1 h-9 w-full rounded-md border border-slate-300 bg-white px-2.5 text-sm">
                   <option value="NIT">NIT</option>
                   <option value="CI">CI</option>

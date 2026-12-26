@@ -225,7 +225,8 @@ export default function PurchaseOrdersPage() {
           supplierId: findSupplier(supplierName)?.id ?? 0,
           supplierName,
           discount,
-          observation: "",
+          // La pantalla no tiene observación: al editar no se envía, para no borrar la que hubiera.
+          observation: editingOrderId ? undefined : "",
           updatedAt: editingOrderId ? editingVersion : undefined,
           items: lines.map((line) => ({
             productId: Number(line.productId),

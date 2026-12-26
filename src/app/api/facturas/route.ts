@@ -69,7 +69,10 @@ export async function GET(request: Request) {
     return NextResponse.json({ invoices: [], branches, total: 0, page, pageSize, pages: 0 });
   }
 
-  const until = to ? new Date(to.getTime() + 24 * 60 * 60 * 1000) : undefined;
+  // Los días del filtro son de Bolivia (UTC-4), no de UTC.
+  const boliviaOffset = 4 * 60 * 60 * 1000;
+  const since = from ? new Date(from.getTime() + boliviaOffset) : undefined;
+  const until = to ? new Date(to.getTime() + 24 * 60 * 60 * 1000 + boliviaOffset) : undefined;
   const searchConditions: Prisma.FacturaWhereInput[] = query
     ? [
         { numeroFactura: { contains: query, mode: "insensitive" } },
@@ -80,7 +83,7 @@ export async function GET(request: Request) {
     : [];
   const where: Prisma.FacturaWhereInput = {
     sucursalId: { in: allowedBranchIds },
-    ...(from || until ? { fecha: { ...(from ? { gte: from } : {}), ...(until ? { lt: until } : {}) } } : {}),
+    ...(since || until ? { fecha: { ...(since ? { gte: since } : {}), ...(until ? { lt: until } : {}) } } : {}),
     ...(status ? { estado: status } : {}),
     ...(type ? { tipoVenta: type } : {}),
     ...(searchConditions.length ? { OR: searchConditions } : {}),

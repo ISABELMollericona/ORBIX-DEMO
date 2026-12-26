@@ -160,7 +160,7 @@ export function ChartOfAccounts({ canMap }: { canMap: boolean }) {
             <label className={labelClass}>Cuenta Padre
               <select value={draft.idPadre ?? ""} onChange={(event) => change({ idPadre: event.target.value ? Number(event.target.value) : null })} className={fieldClass}>
                 <option value="">-- Ninguna (Raíz) --</option>
-                {accounts.filter((account) => !account.esDetalle && account.id !== draft.id).map((account) => (
+                {accounts.filter((account) => account.id === draft.idPadre || (!account.esDetalle && account.id !== draft.id)).map((account) => (
                   <option key={account.id} value={account.id}>{account.codigo} - {account.nombre}</option>
                 ))}
               </select>

@@ -59,13 +59,13 @@ export async function POST(request: Request) {
     }
 
     const name = getText(value.nombre);
-    if (name.length < 2 || name.length > 120) {
-      errors.push({ row, reason: "El nombre es obligatorio y debe tener entre 2 y 120 caracteres." });
+    if (name.length < 2 || name.length > 100) {
+      errors.push({ row, reason: "El nombre es obligatorio y debe tener entre 2 y 100 caracteres." });
       return;
     }
-    const description = getOptionalText(value.descripcion, 500);
+    const description = getOptionalText(value.descripcion, 255);
     if (description === false) {
-      errors.push({ row, reason: "La descripción supera los 500 caracteres." });
+      errors.push({ row, reason: "La descripción supera los 255 caracteres." });
       return;
     }
     const showInStore = getOptionalBoolean(value.mostrarEnTienda);

@@ -76,6 +76,7 @@ type CashDetail = {
   efectivoCierre: number;
   bancoQrCierre: number;
   diferencia: number;
+  observacion: string | null;
   ventas: { id: number; numeroFactura: string | null; fecha: string; montoTotal: number; estado: string }[];
 };
 type CashState = {
@@ -663,7 +664,7 @@ export default function CajaPage() {
             {error && <p role="alert" className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">{error}</p>}
             {branches.length > 1 && (
               <label className="block text-xs font-medium text-slate-600">
-                Sucursal
+                <span>Sucursal <span className="text-rose-600">*</span></span>
                 <select required value={branchId} onChange={(event) => setBranchId(event.target.value)} className={`mt-1 ${inputClass}`}>
                   {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.nombre}</option>)}
                 </select>
@@ -681,6 +682,7 @@ export default function CajaPage() {
                 <small className="mt-1 block text-slate-500">Transferencias, cheques, QR</small>
               </label>
             </div>
+            <p className="text-xs text-slate-500"><span className="text-rose-600">*</span> Ingresa al menos uno de los dos montos.</p>
             <p className="text-right text-sm text-slate-600">Total en Caja: <strong className="tabular-nums text-slate-900">{money.format(Number(openingCash || 0) + Number(openingBank || 0))}</strong></p>
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setOpenModalOpen(false)} className="h-9 rounded-md border border-slate-300 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50">Cancelar</button>
@@ -717,6 +719,7 @@ export default function CajaPage() {
                 ["Cierre QR/Banco:", money.format(detail.bancoQrCierre)],
                 ["Diferencia:", money.format(detail.diferencia)],
                 ["Estado:", detail.estado],
+                ["Observación:", detail.observacion || "—"],
               ] as const).map(([label, value]) => (
                 <div key={label} className="flex justify-between gap-3"><dt className="text-slate-500">{label}</dt><dd className="font-semibold text-slate-800">{value}</dd></div>
               ))}
@@ -758,18 +761,18 @@ export default function CajaPage() {
             </div>
             {error && <p role="alert" className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">{error}</p>}
             <label className="block text-xs font-medium text-slate-600">
-              Tipo
+              <span>Tipo <span className="text-rose-600">*</span></span>
               <select value={movementType} onChange={(event) => setMovementType(event.target.value as "INGRESO" | "EGRESO")} className={`mt-1 ${inputClass}`}>
                 <option value="EGRESO">Egreso de caja</option>
                 <option value="INGRESO">Ingreso de efectivo</option>
               </select>
             </label>
             <label className="block text-xs font-medium text-slate-600">
-              Concepto
+              <span>Concepto <span className="text-rose-600">*</span></span>
               <input required minLength={2} maxLength={120} value={movementConcept} onChange={(event) => setMovementConcept(event.target.value)} className={`mt-1 ${inputClass}`} />
             </label>
             <label className="block text-xs font-medium text-slate-600">
-              Monto (BOB)
+              <span>Monto (BOB) <span className="text-rose-600">*</span></span>
               <input required type="number" min="0.01" max="1000000" step="0.01" value={movementAmount} onChange={(event) => setMovementAmount(event.target.value)} className={`mt-1 ${inputClass}`} />
             </label>
             <button disabled={submitting} className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-md bg-[var(--orbix-brand)] text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50">

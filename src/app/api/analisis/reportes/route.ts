@@ -40,6 +40,7 @@ async function salesByProduct(range: Range) {
 
 const productsWithStock = (branchIds: number[]) =>
   prisma.producto.findMany({
+    where: { estado: "ACTIVO" },
     select: {
       id: true,
       nombre: true,
@@ -168,7 +169,7 @@ const reports = {
     const limit = new Date();
     limit.setMonth(limit.getMonth() - 6);
     const products = await prisma.producto.findMany({
-      where: { movimientos: { none: { createdAt: { gte: limit } } }, stock: { some: { sucursalId: { in: branchIds } } } },
+      where: { estado: "ACTIVO", movimientos: { none: { createdAt: { gte: limit } } }, stock: { some: { sucursalId: { in: branchIds } } } },
       select: { nombre: true, precioCompra: true, stock: { where: { sucursalId: { in: branchIds } }, select: { cantidadDisponible: true } } },
     });
     const items = products
@@ -188,6 +189,7 @@ const reports = {
     const lots = await prisma.lote.findMany({
       where: {
         estado: "ACTIVO",
+        producto: { estado: "ACTIVO" },
         sucursalId: { in: branchIds },
         fechaVencimiento: { gte: new Date(start), lt: new Date(start + 61 * 86_400_000) },
       },
@@ -284,6 +286,7 @@ const reports = {
     // El libro diario de ORBIX no guarda sucursal.
     const journal = await prisma.detalleLibroDiario.aggregate({
       where: {
+        activo: true,
         cuenta: { tipo: { startsWith: "GASTO" } },
         idCuenta: { not: Number(costAccount?.valor) || 0 },
         asiento: { estado: { not: "ANULADO" }, fecha: utcDays(range.from, range.to) },

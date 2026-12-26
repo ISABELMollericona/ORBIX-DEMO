@@ -58,6 +58,7 @@ export async function GET(request: Request) {
       prisma.lote.findMany({
         where: {
           sucursalId: branchId,
+          estado: { not: "DESCARTADO" },
           fechaVencimiento: range === "vencido" ? { lt: start } : { gte: start, lte: addMonths(day, months) },
         },
         orderBy: { fechaVencimiento: "asc" },
@@ -70,7 +71,7 @@ export async function GET(request: Request) {
           stockLotes: { select: { cantidad: true } },
         },
       }),
-      prisma.lote.count({ where: { sucursalId: branchId, fechaVencimiento: { lt: start } } }),
+      prisma.lote.count({ where: { sucursalId: branchId, estado: { not: "DESCARTADO" }, fechaVencimiento: { lt: start } } }),
     ]);
     return NextResponse.json({
       expired,

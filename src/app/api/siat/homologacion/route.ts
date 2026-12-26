@@ -20,7 +20,7 @@ export async function GET() {
         nombre: true,
         nombreGenerico: true,
         codigoProductoSin: true,
-        homologacion: { select: { codigoProductoSin: true } },
+        homologacion: { select: { codigoProductoSin: true, activo: true } },
       },
     }),
     prisma.siatProductoServicio.findMany({
@@ -34,7 +34,7 @@ export async function GET() {
     codigo: product.codigo,
     nombre: product.nombre,
     nombreGenerico: product.nombreGenerico,
-    effectiveCode: product.homologacion?.codigoProductoSin ?? product.codigoProductoSin,
+    effectiveCode: (product.homologacion?.activo ? product.homologacion.codigoProductoSin : null) ?? product.codigoProductoSin,
   }));
   const homologated = mapped.filter((product) => product.effectiveCode !== null).length;
   return NextResponse.json({
@@ -95,8 +95,9 @@ export async function POST(request: Request) {
             where: { id: { in: productIds } },
             data: { codigoProductoSin: null, codigoActividadSin: null },
           }),
-          transaction.homologacionProducto.deleteMany({
-            where: { productoId: { in: productIds } },
+          transaction.homologacionProducto.updateMany({
+            where: { productoId: { in: productIds }, activo: true },
+            data: { activo: false },
           }),
         ]);
         await transaction.auditoriaSystem.create({
@@ -131,7 +132,7 @@ export async function POST(request: Request) {
       });
       await transaction.homologacionProducto.updateMany({
         where: { productoId: { in: productIds } },
-        data: { codigoProductoSin, codigoActividad },
+        data: { codigoProductoSin, codigoActividad, activo: true },
       });
       await transaction.auditoriaSystem.create({
         data: {

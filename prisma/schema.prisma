@@ -150,6 +150,7 @@ model Permiso {
 model RolPermiso {
   idRol     Int @map("id_rol")
   idPermiso Int @map("id_permiso")
+  activo Boolean @default(true)
 
   rol     Rol     @relation(fields: [idRol], references: [id])
   permiso Permiso @relation(fields: [idPermiso], references: [id])
@@ -194,6 +195,7 @@ model SucursalUsuario {
   usuarioId  Int      @map("usuario_id")
   createdAt  DateTime @default(now()) @map("created_at")
   updatedAt  DateTime @updatedAt @map("updated_at")
+  activo Boolean @default(true)
 
   sucursal Sucursal @relation(fields: [sucursalId], references: [id])
   usuario  Usuario  @relation(fields: [usuarioId], references: [id])
@@ -322,6 +324,7 @@ model PrecioProductoSucursal {
   precioVenta Decimal  @map("precio_venta") @db.Decimal(12, 2)
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
+  activo Boolean @default(true)
 
   producto Producto @relation(fields: [productoId], references: [id])
 
@@ -336,6 +339,7 @@ model HomologacionProducto {
   codigoActividad   String   @map("codigo_actividad")
   createdAt         DateTime @default(now()) @map("created_at")
   updatedAt         DateTime @updatedAt @map("updated_at")
+  activo Boolean @default(true)
 
   producto Producto @relation(fields: [productoId], references: [id])
 
@@ -521,6 +525,7 @@ model DetalleCompra {
   precioVenta    Decimal? @map("precio_venta") @db.Decimal(12, 2)
   createdAt      DateTime @default(now()) @map("created_at")
   updatedAt      DateTime @updatedAt @map("updated_at")
+  activo Boolean @default(true)
 
   compra   Compra   @relation(fields: [idCompra], references: [id])
   producto Producto @relation(fields: [idProducto], references: [id])
@@ -1085,6 +1090,7 @@ model DetalleLibroDiario {
   debe      Decimal @default(0) @db.Decimal(12, 2)
   haber     Decimal @default(0) @db.Decimal(12, 2)
   glosa     String?
+  activo Boolean @default(true)
 
   asiento LibroDiario @relation(fields: [idAsiento], references: [id])
   cuenta  PlanCuenta  @relation(fields: [idCuenta], references: [id])
@@ -1394,6 +1400,7 @@ model ClasificacionABC {
   createdAt     DateTime @default(now()) @map("created_at")
   cantidadVendida Decimal @default(0) @map("cantidad_vendida") @db.Decimal(12, 2)
   valorInventario Decimal @default(0) @map("valor_inventario") @db.Decimal(14, 2)
+  activo Boolean @default(true)
 
   @@map("clasificacion_abc")
 }
@@ -1430,6 +1437,7 @@ model DetallePedido {
   precioUnitario   Decimal   @map("precio_unitario") @db.Decimal(12, 2)
   subtotal         Decimal   @db.Decimal(12, 2)
   fechaVencimiento DateTime? @map("fecha_vencimiento")
+  activo Boolean @default(true)
 
   pedido Pedido @relation(fields: [idPedido], references: [id])
 

@@ -223,7 +223,7 @@ export function TransferWorkspace() {
                 <input readOnly value={origin?.nombre ?? ""} className="h-10 w-full rounded-xl border border-slate-200 bg-slate-100 px-3 text-sm" />
               </label>
               <label className="space-y-1 text-xs font-medium text-slate-600">
-                Destino
+                Destino *
                 <select value={destinationId} onChange={(event) => setDestinationId(event.target.value)} className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm">
                   <option value="">Seleccione…</option>
                   {data.branches.filter((branch) => branch.id !== originId).map((branch) => <option key={branch.id} value={branch.id}>{branch.nombre}</option>)}
@@ -241,7 +241,7 @@ export function TransferWorkspace() {
                   value={search}
                   onChange={(event) => { setSearch(event.target.value); setProductId(""); }}
                   onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); if (productId) addLine(); } }}
-                  placeholder="Buscar producto..."
+                  placeholder="Buscar producto... *"
                   aria-label="Buscar producto"
                   autoComplete="off"
                   className="h-10 w-full rounded-xl border border-slate-200 px-3 text-sm"
@@ -256,7 +256,7 @@ export function TransferWorkspace() {
                   </div>
                 )}
               </div>
-              <input type="number" min="1" step="any" value={quantity} onChange={(event) => setQuantity(event.target.value)} placeholder="Cant." aria-label="Cantidad" className="h-10 w-full rounded-xl border border-slate-200 px-3 text-sm" />
+              <input type="number" min="1" step="any" value={quantity} onChange={(event) => setQuantity(event.target.value)} placeholder="Cant. *" aria-label="Cantidad" className="h-10 w-full rounded-xl border border-slate-200 px-3 text-sm" />
               <button type="button" onClick={addLine} className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-slate-200 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50"><Plus size={16} />Agregar</button>
             </div>
             {lines.length > 0 && (

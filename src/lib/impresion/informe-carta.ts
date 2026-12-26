@@ -25,7 +25,7 @@
 /** Datos del negocio para la cabecera (los arma lib/impresion/empresa.ts). */
 export type EmpresaCarta = {
   nombre: string; nit: string; direccion: string; ciudad: string; telefono: string; sucursalNumero: string; decimales: number; footer: string;
-  razonSocial: string; nombreNegocio: string; logo: string; fondoCarta: string; incluirLogo: boolean; nombresNegrita?: boolean;
+  razonSocial: string; nombreNegocio: string; logo: string; fondoCarta: string; incluirLogo: boolean; nombresNegrita?: boolean; puntoVenta?: string;
 };
 
 /** Texto que se escapa, o { html } para HTML ya armado (confiable). */
@@ -103,14 +103,14 @@ export function cssInformeCarta(horizontal = false) {
 export type FilaDato = [etiqueta: string, valor: Celda];
 
 /** Cabecera: logo + datos del negocio (izquierda) y bloque de identificación (derecha, filas etiqueta/valor). */
-export function cabeceraHtml(o: { emp: EmpresaCarta; identificacion?: FilaDato[]; mostrarNit?: boolean; lineasNegocio?: string[]; puntoVenta?: number | string | null }): string {
+export function cabeceraHtml(o: { emp: EmpresaCarta; identificacion?: FilaDato[]; mostrarNit?: boolean; lineasNegocio?: string[]; puntoVenta?: number | string | null; sinNumeroSucursal?: boolean }): string {
   const { emp } = o;
   const logo = emp.incluirLogo ? imgSrc(emp.logo) : "";
   const sucursal = emp.sucursalNumero === "0" ? "Casa Matriz" : "Sucursal " + emp.sucursalNumero;
   const pv = o.puntoVenta != null ? ` · Punto de Venta ${esc(o.puntoVenta)}` : "";
   const meta = o.lineasNegocio ?? [];
   const ident: FilaDato[] = [...(o.mostrarNit === false ? [] : ([["NIT:", emp.nit]] as FilaDato[])), ...(o.identificacion ?? [])];
-  return `<div class="doc-header"><div class="header-left">${logo ? `<div class="header-logo"><img src="${esc(logo)}" alt="Logo" onerror="this.parentNode.remove()"></div>` : ""}<div class="company-meta"><div class="company-name">${esc(emp.razonSocial)}</div>${emp.nombreNegocio && emp.nombreNegocio !== emp.razonSocial ? `<div class="company-name">${esc(emp.nombreNegocio)}</div>` : ""}<div><strong>${esc(sucursal)}</strong></div><div>Sucursal No. ${esc(emp.sucursalNumero)}${pv}</div>${emp.direccion ? `<div>${esc(emp.direccion)}</div>` : ""}${emp.ciudad ? `<div>${esc(emp.ciudad)}, Bolivia</div>` : ""}${emp.telefono ? `<div>Celular: ${esc(emp.telefono)}</div>` : ""}${meta.map((l) => `<div>${esc(l)}</div>`).join("")}</div></div>
+  return `<div class="doc-header"><div class="header-left">${logo ? `<div class="header-logo"><img src="${esc(logo)}" alt="Logo" onerror="this.parentNode.remove()"></div>` : ""}<div class="company-meta"><div class="company-name">${esc(emp.razonSocial)}</div>${emp.nombreNegocio && emp.nombreNegocio !== emp.razonSocial ? `<div class="company-name">${esc(emp.nombreNegocio)}</div>` : ""}<div><strong>${esc(sucursal)}</strong></div>${o.sinNumeroSucursal ? "" : `<div>Sucursal No. ${esc(emp.sucursalNumero)}${pv}</div>`}${emp.direccion ? `<div>${esc(emp.direccion)}</div>` : ""}${emp.ciudad ? `<div>${esc(emp.ciudad)}, Bolivia</div>` : ""}${emp.telefono ? `<div>Celular: ${esc(emp.telefono)}</div>` : ""}${meta.map((l) => `<div>${esc(l)}</div>`).join("")}</div></div>
 <div class="header-right">${ident.map(([l, v]) => `<div><strong>${esc(l)}</strong><span>${cel(v)}</span></div>`).join("")}</div></div>`;
 }
 
@@ -170,7 +170,7 @@ export type OpcionesInforme = {
   /** Título centrado, p. ej. "NOTA DE VENTA". También va en <title> salvo que se indique `tituloVentana`. */
   titulo: string; subtitulo?: string; tituloVentana?: string;
   /** Filas del bloque derecho (debajo del NIT del negocio): p. ej. [["NOTA DE VENTA N°:", "0000123"]]. */
-  identificacion?: FilaDato[]; mostrarNit?: boolean; lineasNegocio?: string[]; puntoVenta?: number | string | null;
+  identificacion?: FilaDato[]; mostrarNit?: boolean; lineasNegocio?: string[]; puntoVenta?: number | string | null; sinNumeroSucursal?: boolean;
   /** Fragmentos HTML del cuerpo, en orden (datosHtml, tablaHtml, totalesHtml, sonHtml, …). */
   cuerpo: string[];
   /** Texto del pie izquierdo; por defecto el pie configurado del negocio (emp.footer). El derecho siempre es "Impreso: fecha". */
@@ -190,7 +190,7 @@ export function informeCartaHtml(o: OpcionesInforme): string {
   const pie = o.pie ?? emp.footer ?? "";
   return `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(o.tituloVentana ?? o.titulo)}</title><style>${cssInformeCarta(o.horizontal)}</style></head><body>
 <div class="page"><div class="body">
-${cabeceraHtml({ emp, identificacion: o.identificacion, mostrarNit: o.mostrarNit, lineasNegocio: o.lineasNegocio, puntoVenta: o.puntoVenta })}
+${cabeceraHtml({ emp, identificacion: o.identificacion, mostrarNit: o.mostrarNit, lineasNegocio: o.lineasNegocio, puntoVenta: o.puntoVenta, sinNumeroSucursal: o.sinNumeroSucursal })}
 ${tituloHtml(o.titulo, o.subtitulo)}
 ${o.cuerpo.join("\n")}
 </div>

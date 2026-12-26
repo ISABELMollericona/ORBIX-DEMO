@@ -314,7 +314,7 @@ export function IncomeWorkspace() {
           <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 px-3 py-2">
             <span className="rounded bg-emerald-700 px-2 py-1 text-xs font-bold text-white">IN{viewingId ?? nextNumber ?? ""}</span>
             <label className="flex items-center gap-2 text-xs font-medium text-slate-600">
-              Motivo Ingreso:
+              Motivo Ingreso: *
               <select value={reason} onChange={(event) => setReason(event.target.value)} className={field}>
                 {reasons.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
               </select>
@@ -360,7 +360,7 @@ export function IncomeWorkspace() {
                 <tr>
                   <th className={th} />
                   <th className={th}>Nombre Comercial</th>
-                  <th className={th}>Cantidad</th>
+                  <th className={th}>Cantidad *</th>
                   <th className={th}>Precio T.Venta</th>
                   <th className={th}>Lote</th>
                   <th className={th}>Vencimiento</th>
@@ -415,7 +415,7 @@ export function IncomeWorkspace() {
                     <button type="button" aria-label={`Quitar ${line.nombre}`} onClick={() => setLines(lines.filter((_, position) => position !== index))}><X size={18} /></button>
                   </header>
                   <div className="ge-card-grid">
-                    <div><span>Cantidad</span><GeQty value={line.cantidad} label={`Cantidad de ${line.nombre}`} onChange={(next) => updateLine(index, { cantidad: next })} /></div>
+                    <div><span>Cantidad *</span><GeQty value={line.cantidad} label={`Cantidad de ${line.nombre}`} onChange={(next) => updateLine(index, { cantidad: next })} /></div>
                     <div><span>Precio T.Venta</span><b>{line.precio ? `Bs. ${line.precio.toFixed(2)}` : "-"}</b></div>
                     <div className="ge-wide">
                       <span>Lote</span>

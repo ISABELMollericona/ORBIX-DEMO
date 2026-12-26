@@ -25,7 +25,7 @@ export async function loadSessionIdentity(userId: number, sessionId: string) {
     FROM "sesiones_usuario" s
     JOIN "usuarios" u ON u."id" = s."usuario_id"
     JOIN "roles" r ON r."id" = u."id_rol"
-    LEFT JOIN "rol_permiso" rp ON rp."id_rol" = r."id"
+    LEFT JOIN "rol_permiso" rp ON rp."id_rol" = r."id" AND rp."activo"
     LEFT JOIN "permisos" p ON p."id" = rp."id_permiso"
     LEFT JOIN "modulos" m ON m."id" = p."id_modulo"
     WHERE s."id" = ${sessionId} AND s."usuario_id" = ${userId} AND s."activa"
@@ -41,7 +41,7 @@ export async function loadUserIdentity(userId: number) {
            COALESCE(array_agg(m."slug" || ':' || p."accion") FILTER (WHERE p."estado" = 1 AND m."estado" = 1), '{}') AS permissions
     FROM "usuarios" u
     JOIN "roles" r ON r."id" = u."id_rol"
-    LEFT JOIN "rol_permiso" rp ON rp."id_rol" = r."id"
+    LEFT JOIN "rol_permiso" rp ON rp."id_rol" = r."id" AND rp."activo"
     LEFT JOIN "permisos" p ON p."id" = rp."id_permiso"
     LEFT JOIN "modulos" m ON m."id" = p."id_modulo"
     WHERE u."id" = ${userId}

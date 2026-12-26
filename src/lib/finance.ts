@@ -43,14 +43,14 @@ export async function userNames() {
     orderBy: { nombre: "asc" },
     select: { nombre: true },
   });
-  return users.map((user) => user.nombre);
+  return [...new Set(users.map((user) => user.nombre))];
 }
 
 export async function companyName() {
   const settings = await prisma.configuracion.findMany({
-    where: { clave: { in: ["empresa_nombre_negocio", "empresa_nombre"] } },
+    where: { clave: { in: ["nombre_comercial", "empresa_nombre_negocio", "razon_social", "empresa_nombre"] } },
     select: { clave: true, valor: true },
   });
   const value = (key: string) => settings.find((item) => item.clave === key)?.valor?.trim();
-  return value("empresa_nombre_negocio") || value("empresa_nombre") || "ORBIX";
+  return (value("nombre_comercial") ?? value("empresa_nombre_negocio")) || (value("razon_social") ?? value("empresa_nombre")) || "ORBIX";
 }

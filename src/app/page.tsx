@@ -62,9 +62,9 @@ export default async function DashboardPage() {
       prisma.factura.count({
         where: { fecha: { gte: startOfDay }, estado: { not: "ANULADA" } },
       }),
-      prisma.cliente.count(),
-      prisma.producto.count(),
-      prisma.compra.count({ where: { createdAt: { gte: startOfMonth } } }),
+      prisma.cliente.count({ where: { estado: "ACTIVO" } }),
+      prisma.producto.count({ where: { estado: "ACTIVO" } }),
+      prisma.compra.count({ where: { estado: { not: "ANULADA" }, createdAt: { gte: startOfMonth } } }),
     ]);
 
     metrics = {

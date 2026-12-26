@@ -11,6 +11,12 @@ export async function GET(
   if ("error" in access && access.status === 403) {
     access = await requirePermission("ventas_historial", "VER");
   }
+  // El cajero sin permiso de historial igual ve el ticket de lo que él mismo vendió.
+  let soloPropias = false;
+  if ("error" in access && access.status === 403) {
+    access = await requirePermission("ventas", "VER");
+    soloPropias = true;
+  }
   if ("error" in access) {
     return NextResponse.json({ error: access.error }, { status: access.status });
   }
@@ -29,7 +35,7 @@ export async function GET(
   }
 
   const invoice = await prisma.factura.findFirst({
-    where: { id: invoiceId, sucursalId: { in: branchIds } },
+    where: { id: invoiceId, sucursalId: { in: branchIds }, ...(soloPropias ? { idUsuario: access.userId } : {}) },
     select: {
       id: true,
       numeroFactura: true,
@@ -55,7 +61,7 @@ export async function GET(
       nitInvalido: true,
       sucursalId: true,
       sucursal: { select: { nombre: true } },
-      cliente: { select: { correo: true, telefono: true } },
+      cliente: { select: { correo: true, telefono: true, complemento: true } },
       usuario: { select: { nombre: true, apellidos: true, username: true } },
       siatFactura: {
         select: {
@@ -75,7 +81,7 @@ export async function GET(
           subtotal: true,
           esBonificacion: true,
           descuentoValor: true,
-          producto: { select: { nombre: true, codigo: true } },
+          producto: { select: { nombre: true, codigo: true, unidadMedida: { select: { nombre: true } } } },
           lote: { select: { numeroLote: true, fechaVencimiento: true } },
         },
       },

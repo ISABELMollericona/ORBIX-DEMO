@@ -41,7 +41,7 @@ export async function GET() {
           descripcion: true,
           esAdmin: true,
           estado: true,
-          permisos: { select: { idPermiso: true } },
+          permisos: { where: { activo: true }, select: { idPermiso: true } },
           _count: { select: { usuarios: true } },
         },
       }),
@@ -84,7 +84,7 @@ export async function POST(request: Request) {
     activePermissions(),
     prisma.rol.findFirst({
       where: { id: data.roleId, estado: 1 },
-      select: { id: true, esAdmin: true, permisos: { select: { idPermiso: true } } },
+      select: { id: true, esAdmin: true, permisos: { where: { activo: true }, select: { idPermiso: true } } },
     }),
     prisma.usuario.findFirst({
       where: { OR: [{ username: data.username }, { email: data.email }] },

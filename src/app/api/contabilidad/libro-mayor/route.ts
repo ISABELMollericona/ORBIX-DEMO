@@ -34,12 +34,13 @@ export async function GET(request: Request) {
   const [opening, details] = await Promise.all([
     from
       ? prisma.detalleLibroDiario.aggregate({
-          where: { idCuenta: accountId, asiento: { sucursalId, estado: { not: "ANULADO" }, fecha: { lt: from } } },
+          where: { activo: true, idCuenta: accountId, asiento: { sucursalId, estado: { not: "ANULADO" }, fecha: { lt: from } } },
           _sum: { debe: true, haber: true },
         })
       : { _sum: { debe: null, haber: null } },
     prisma.detalleLibroDiario.findMany({
       where: {
+        activo: true,
         idCuenta: accountId,
         asiento: { sucursalId, estado: { not: "ANULADO" }, fecha: { gte: from, lte: to } },
       },

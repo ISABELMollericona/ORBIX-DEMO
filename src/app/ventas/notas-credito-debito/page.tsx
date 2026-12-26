@@ -232,6 +232,14 @@ export default function CreditDebitNotesPage() {
       });
       const result = await response.json() as { note?: { id: number; nroNota: string }; message?: string; error?: string };
       if (!response.ok || !result.note) throw new Error(result.error || "No se pudo guardar la nota.");
+      // Al quedar guardada, la devolución se muestra con sus propios importes, como al volver a abrirla.
+      setReturns((current) => current.map((line) => ({
+        ...line,
+        cantidad: Number(line.devolver),
+        subtotal: returnSubtotal(line),
+        descuento: line.cantidad > 0 ? (line.descuento * Number(line.devolver)) / line.cantidad : 0,
+      })));
+      setDiscount(appliedDiscount.toFixed(2));
       setSavedId(result.note.id);
       setHeader((current) => ({ ...current, notaNo: result.note!.nroNota }));
       setNotice(result.message ?? "");
@@ -286,9 +294,9 @@ export default function CreditDebitNotesPage() {
   }
 
   const input = "h-8 w-full rounded border border-slate-300 bg-white px-2 text-xs read-only:bg-slate-100";
-  const field = (label: string, key: keyof ReturnType<typeof emptyHeader>, props: { type?: string; readOnly?: boolean; onBlur?: () => void } = {}) => (
+  const field = (label: string, key: keyof ReturnType<typeof emptyHeader>, props: { type?: string; readOnly?: boolean; onBlur?: () => void } = {}, required = false) => (
     <label className="grid grid-cols-[130px_minmax(0,1fr)] items-center gap-2 text-xs font-medium text-slate-600 ga-field">
-      {label}
+      <span>{label}{required && <span className="text-rose-600"> *</span>}</span>
       <input {...props} value={header[key]} onChange={(event) => setHeader((current) => ({ ...current, [key]: event.target.value }))} className={input} />
     </label>
   );
@@ -381,12 +389,12 @@ export default function CreditDebitNotesPage() {
           {notice && <p role="status" className="note-no-print rounded border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">{notice}</p>}
 
           <div className="grid gap-2 lg:grid-cols-2">
-            {field("NIT/CI/CEX:", "nit", { onBlur: lookupCustomer })}
-            {field("Factura No:", "facturaNo", { readOnly: true })}
-            {field("Nombre/Razón Social:", "nombre")}
+            {field("NIT/CI/CEX:", "nit", { onBlur: lookupCustomer }, true)}
+            {field("Factura No:", "facturaNo", { readOnly: true }, true)}
+            {field("Nombre/Razón Social:", "nombre", {}, true)}
             {field("Fecha Factura:", "fechaFactura", { type: "date", readOnly: true })}
             {field("Nota No:", "notaNo", { readOnly: true })}
-            {field("Fecha Nota:", "fechaNota", { type: "date" })}
+            {field("Fecha Nota:", "fechaNota", { type: "date" }, true)}
             {field("Glosa / Observación:", "glosa")}
           </div>
 
@@ -407,8 +415,8 @@ export default function CreditDebitNotesPage() {
           </div>
 
           <h2 className="border-t border-slate-200 pt-2 text-xs font-bold text-slate-800">DATOS DE LA DEVOLUCIÓN O RESCISIÓN</h2>
-          <p className="note-no-print text-[11px] text-slate-500 ga-hide-touch"><strong>Editable:</strong> Modifica la <strong>Cantidad</strong> | <strong>Clic derecho</strong> para eliminar</p>
-          {touch && <p className="note-no-print text-[11px] text-slate-500"><strong>Editable:</strong> Modifica la <strong>Cantidad</strong> | Toca <strong>Quitar</strong> para eliminar</p>}
+          <p className="note-no-print text-[11px] text-slate-500 ga-hide-touch"><strong>Editable:</strong> Modifica la <strong>Cantidad</strong> <span className="text-rose-600">*</span> | <strong>Clic derecho</strong> para eliminar</p>
+          {touch && <p className="note-no-print text-[11px] text-slate-500"><strong>Editable:</strong> Modifica la <strong>Cantidad</strong> <span className="text-rose-600">*</span> | Toca <strong>Quitar</strong> para eliminar</p>}
           {table(returns, true)}
           <div className="flex flex-wrap items-center justify-end gap-x-5 gap-y-1 text-[11px] text-slate-600">
             <span>Dto.: {returns.reduce((sum, line) => sum + (line.cantidad > 0 ? (line.descuento * Number(line.devolver || 0)) / line.cantidad : 0), 0).toFixed(2)}</span>

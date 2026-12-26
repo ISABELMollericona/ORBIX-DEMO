@@ -24,7 +24,7 @@ export async function receivedByOrder(client: Client, orderIds: number[]) {
   }
   if (!orderByPurchase.size) return result;
   const details = await client.detalleCompra.findMany({
-    where: { idCompra: { in: [...orderByPurchase.keys()] }, compra: { estado: { not: "ANULADA" } } },
+    where: { activo: true, idCompra: { in: [...orderByPurchase.keys()] }, compra: { estado: { not: "ANULADA" } } },
     select: { idCompra: true, idProducto: true, cantidad: true },
   });
   for (const detail of details) {

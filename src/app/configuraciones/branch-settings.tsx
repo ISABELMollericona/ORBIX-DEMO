@@ -78,6 +78,7 @@ export function BranchSettingsSection() {
     if (!response.ok) throw new Error(result.error || "No se pudieron cargar las sucursales.");
     setBranches(result.branches ?? []);
     setCanAdminister(result.canAdminister === true);
+    window.dispatchEvent(new Event("orbix:sucursales"));
     if (result.canAdminister) {
       const modeResponse = await fetch("/api/sucursales/access-mode", { cache: "no-store" });
       const modeResult = await modeResponse.json() as { error?: string; mode?: BranchAccessMode };
@@ -423,7 +424,7 @@ export function BranchSettingsSection() {
             {error && <p role="alert" className="mb-4 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</p>}
             <form onSubmit={saveBranch} className="grid gap-4 sm:grid-cols-2">
               <label className="text-sm font-medium text-slate-700">
-                Tipo
+                Tipo *
                 <select
                   value={draft.tipo}
                   disabled={editingId === 1}
@@ -435,7 +436,7 @@ export function BranchSettingsSection() {
                 </select>
               </label>
               <label className="text-sm font-medium text-slate-700">
-                Nombre
+                Nombre *
                 <input required minLength={2} maxLength={120} value={draft.nombre} onChange={(event) => setDraft((current) => ({ ...current, nombre: event.target.value }))} className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 px-3" />
               </label>
               {draft.tipo === "SUCURSAL" && (

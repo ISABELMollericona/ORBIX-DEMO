@@ -105,6 +105,8 @@ export function ProductForm({ productId, onClose, onSaved }: { productId?: numbe
   // Teléfono y tablet: pasar de sección con botones o deslizando el dedo.
   const touch = useTouchLayout() !== "desktop";
   const swipeStart = useRef<{ x: number; y: number } | null>(null);
+  // Precios por sucursal escritos y aún sin guardar: el «Guardar» del formulario también los guarda.
+  const saveBranchPrices = useRef<(() => Promise<string>) | null>(null);
   const step = tabs.findIndex(([key]) => key === tab);
   const goStep = (offset: number) => setTab(tabs[Math.min(tabs.length - 1, Math.max(0, step + offset))][0]);
 
@@ -145,17 +147,20 @@ export function ProductForm({ productId, onClose, onSaved }: { productId?: numbe
     event.preventDefault();
     if (!data || saving) return;
     const required: Array<[keyof Values, string]> = [
+      ["codigo", "Código"],
       ["nombre", "Nombre Comercial"],
       ["precioCompra", "Precio de Compra"],
       ["margenUtilidad", "Margen de Utilidad"],
       ["precioVenta", "Precio de Venta"],
     ];
-    const missing = required.filter(([key]) => !String(values[key]).trim());
+    // Con precio de compra 0 no hay margen que calcular: se guarda como 0.
+    const noCost = values.precioCompra.trim() !== "" && Number(values.precioCompra) === 0;
+    const missing = required.filter(([key]) => !String(values[key]).trim() && !(key === "margenUtilidad" && noCost));
     setServerErrors(false);
     if (missing.length) {
       setInvalid(missing.map(([key]) => key));
       setErrors(missing.map(([, label]) => `El campo '${label}' es obligatorio`));
-      if (touch) setTab(missing[0][0] === "nombre" ? "general" : "precios");
+      if (touch) setTab(missing[0][0] === "codigo" || missing[0][0] === "nombre" ? "general" : "precios");
       return;
     }
     if (!values.idMarca) {
@@ -187,7 +192,7 @@ export function ProductForm({ productId, onClose, onSaved }: { productId?: numbe
           soloCompra: values.soloCompra,
           mostrarEnTienda: values.mostrarEnTienda,
           precioCompra: number(values.precioCompra),
-          margenUtilidad: number(values.margenUtilidad),
+          margenUtilidad: number(values.margenUtilidad) ?? (noCost ? 0 : null),
           precioVenta: number(values.precioVenta),
           cantMinInventario: number(values.cantMinInventario),
           cantMaxInventario: number(values.cantMaxInventario),
@@ -201,7 +206,9 @@ export function ProductForm({ productId, onClose, onSaved }: { productId?: numbe
         setErrors(result.errors ?? [result.error || "Error al guardar el producto"]);
         return;
       }
+      const priceError = await saveBranchPrices.current?.();
       toast(productId ? "Producto actualizado correctamente" : "Producto guardado correctamente", "success");
+      if (priceError) toast(`Los precios por sucursal no se guardaron: ${priceError}`, "error");
       onSaved();
       onClose();
     } catch {
@@ -283,7 +290,7 @@ export function ProductForm({ productId, onClose, onSaved }: { productId?: numbe
     );
   };
 
-  const picker = (label: string, control: ReactNode, quickEntity?: Quick) => (
+  const picker = (label: ReactNode, control: ReactNode, quickEntity?: Quick) => (
     <div className="min-w-0">
       <span className="mb-1 block text-xs font-semibold text-slate-700">{label}</span>
       <div className="flex gap-1">
@@ -363,7 +370,7 @@ export function ProductForm({ productId, onClose, onSaved }: { productId?: numbe
                     // Sin catálogo SIN sincronizado no habría nada que elegir: se escribe el número.
                     : field("codigoProductoSin", "Código de Producto SIN (Impuestos)", { type: "number", min: 1, step: "1" })}
                 </div>
-                {picker("Marca", (
+                {picker(<>Marca{required}</>, (
                   <SearchSelect label="Marca" invalid={invalid.includes("idMarca")} value={values.idMarca} onChange={(value) => set("idMarca", value)} options={options(data.brands, values.idMarca)} />
                 ), "marca")}
                 {picker("Categoría", (
@@ -393,9 +400,6 @@ export function ProductForm({ productId, onClose, onSaved }: { productId?: numbe
                 {price("precioCompra", "Precio de Compra")}
                 {price("margenUtilidad", "Margen de Utilidad (%)")}
                 {price("precioVenta", "Precio de Venta Final", true)}
-                {data.branchPricesEnabled && (
-                  <div className="sm:col-span-2"><BranchPrices productId={productId} /></div>
-                )}
               </div>
             ) : (
               <div className="grid gap-3 sm:grid-cols-2">
@@ -404,6 +408,10 @@ export function ProductForm({ productId, onClose, onSaved }: { productId?: numbe
                 {stepper("tiempoSinMovimiento", "Tiempo sin Movimiento (días)", "Avisa si no se vende en estos días.")}
                 {stepper("alertaCaducidadDias", "Alerta Caducidad (días)", "Avisa estos días antes de vencer.")}
               </div>
+            )}
+            {/* Siempre montado: cambiar de pestaña no borra lo escrito. */}
+            {data?.branchPricesEnabled && (
+              <div hidden={tab !== "precios"}><BranchPrices productId={productId} pending={saveBranchPrices} /></div>
             )}
             {errors.length > 0 && (
               <div role="alert" className="mt-3 text-sm text-red-600">

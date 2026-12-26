@@ -7,9 +7,10 @@ import { currentTouchLayout } from "@/lib/use-touch-layout";
 // Réplica del modal "Método de pago" de CHAVIX.
 const documentTypes = ["CI", "CEX", "PAS", "OD", "NIT"] as const;
 
-type Customer = { id: number; nombre: string; tipoDocumento: string; nitCi: string | null; correo?: string | null };
+type Customer = { id: number; nombre: string; tipoDocumento: string; nitCi: string | null; complemento?: string | null; correo?: string | null };
 export type PaymentResult = {
   customerId: number | null;
+  /** Nombre escrito sin CI: se guarda en la venta aunque no se registre al cliente. */
   customerName: string;
   customerDocument: string;
   cash: number;
@@ -24,6 +25,8 @@ export function PaymentDialog({
   exchangeRate,
   selling,
   error,
+  initialDocument = "",
+  initialName = "",
   onCancel,
   onConfirm,
 }: {
@@ -31,13 +34,15 @@ export function PaymentDialog({
   exchangeRate: number;
   selling: boolean;
   error: string;
+  initialDocument?: string;
+  initialName?: string;
   onCancel: () => void;
   onConfirm: (payment: PaymentResult) => void;
 }) {
   const [documentType, setDocumentType] = useState<(typeof documentTypes)[number]>("CI");
-  const [documentNumber, setDocumentNumber] = useState("");
+  const [documentNumber, setDocumentNumber] = useState(initialDocument);
   const [complement, setComplement] = useState("");
-  const [name, setName] = useState("");
+  const [name, setName] = useState(initialName);
   const [email, setEmail] = useState("");
   const [customer, setCustomer] = useState<Customer | null>(null);
   const [isNew, setIsNew] = useState(false);
@@ -66,11 +71,29 @@ export function PaymentDialog({
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // Si ya llega un CI (desde una cotización), se buscan sus datos registrados al abrir.
+  useEffect(() => {
+    if (initialDocument) void lookup();
+    // Solo al abrir la ventana.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   function resetCustomer() {
     setCustomer(null);
     setIsNew(false);
     setName("");
     setEmail("");
+    setComplement("");
+  }
+
+  // Los datos registrados se muestran tal cual, para que se vea lo que quedará en la venta.
+  function showCustomer(found: Customer) {
+    setCustomer(found);
+    setIsNew(false);
+    setDocumentType(documentTypes.find((type) => type === found.tipoDocumento) ?? "CI");
+    setComplement(found.complemento ?? "");
+    setName(found.nombre);
+    setEmail(found.correo ?? "");
   }
 
   async function findCustomer() {
@@ -88,10 +111,7 @@ export function PaymentDialog({
     try {
       const found = await findCustomer();
       if (found) {
-        setCustomer(found);
-        setIsNew(false);
-        setName(found.nombre);
-        setEmail(found.correo ?? "");
+        showCustomer(found);
       } else {
         setCustomer(null);
         setIsNew(Boolean(documentNumber.trim()));
@@ -114,11 +134,21 @@ export function PaymentDialog({
       return;
     }
     const number = documentNumber.trim();
+    // Sin CI no se registra al cliente, así que el correo y el complemento no tendrían dónde guardarse.
+    if (!number && (email.trim() || complement.trim())) {
+      setLocalError("Para guardar el correo o el complemento, escribe el CI o NIT del cliente.");
+      return;
+    }
     let selected = customer;
     if (number && !selected) {
       setBusy(true);
       try {
         selected = await findCustomer();
+        const differs = (typed: string, saved?: string | null) => Boolean(typed.trim()) && typed.trim().toUpperCase() !== (saved ?? "").toUpperCase();
+        if (selected && (differs(name, selected.nombre) || differs(email, selected.correo) || differs(complement, selected.complemento))) {
+          showCustomer(selected);
+          throw new Error("Este CI ya está registrado. Revisa sus datos y confirma otra vez.");
+        }
         if (!selected) {
           if (!name.trim()) {
             setIsNew(true);
@@ -149,7 +179,7 @@ export function PaymentDialog({
     }
     onConfirm({
       customerId: selected?.id ?? null,
-      customerName: selected?.nombre ?? "CONSUMIDOR FINAL",
+      customerName: selected?.nombre ?? name.trim().toUpperCase(),
       customerDocument: selected?.nitCi ?? "",
       cash,
       qr,
@@ -202,11 +232,11 @@ export function PaymentDialog({
               onKeyDown={(event) => { if (event.key === "Enter") void lookup(); }}
               className={`${field} w-32`}
             />
-            <input value={complement} maxLength={20} placeholder="Complemento" onChange={(event) => setComplement(event.target.value)} className={`${field} w-32`} />
+            <input value={complement} maxLength={20} readOnly={Boolean(customer)} placeholder="Complemento" onChange={(event) => setComplement(event.target.value)} className={`${field} w-32`} />
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="text-xs text-slate-700">
-              Nombre Fiscal / Razón Social:
+              Nombre Fiscal / Razón Social:{documentNumber.trim() && !customer ? <span className="text-rose-600"> *</span> : null}
               <input value={name} maxLength={150} readOnly={Boolean(customer)} placeholder="Ingrese nombre del cliente" onChange={(event) => setName(event.target.value)} className={`${field} w-full`} />
             </label>
             <label className="text-xs text-slate-700">
@@ -234,7 +264,7 @@ export function PaymentDialog({
               <thead>
                 <tr className="bg-[var(--orbix-brand)] text-xs text-white">
                   <th className="w-[40%] px-3 py-2 text-left">Método de Pago</th>
-                  <th className="px-3 py-2 text-right">Importe Bs</th>
+                  <th className="px-3 py-2 text-right">Importe Bs <span aria-label="obligatorio">*</span></th>
                   <th className="px-3 py-2 text-right">Importe $us</th>
                 </tr>
               </thead>

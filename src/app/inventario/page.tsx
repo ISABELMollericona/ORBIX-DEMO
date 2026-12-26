@@ -496,7 +496,7 @@ function InventoryAdjustmentForm({
       {products.length ? (
         <form onSubmit={submit} className="gd-count-form grid gap-3 md:grid-cols-[minmax(0,1.3fr)_minmax(150px,0.65fr)_minmax(200px,1.4fr)_auto] md:items-end">
           <label className="space-y-1 text-xs font-medium text-slate-600">
-            Producto
+            Producto *
             <select required value={productId} onChange={(event) => {
               const nextProductId = event.target.value;
               setProductId(nextProductId);
@@ -509,11 +509,11 @@ function InventoryAdjustmentForm({
             </select>
           </label>
           <label className="space-y-1 text-xs font-medium text-slate-600">
-            Existencia contada
+            Existencia contada *
             <input required type="number" min="0" max="1000000" step="0.001" value={countedQuantity} onChange={(event) => setCountedQuantity(event.target.value)} className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm" />
           </label>
           <label className="space-y-1 text-xs font-medium text-slate-600">
-            Motivo del ajuste
+            Motivo del ajuste *
             <input required minLength={3} maxLength={300} value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Conteo físico, merma, corrección…" className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm" />
           </label>
           <button type="submit" disabled={submitting || !branchId || !productId} className="h-10 rounded-lg bg-emerald-700 px-4 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50">

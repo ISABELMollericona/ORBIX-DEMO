@@ -57,7 +57,7 @@ export async function POST(request: Request) {
     if (await prisma.planCuenta.count({ where: { idPadre: id } })) {
       return fail("No se puede eliminar, tiene subcuentas asociadas", 422);
     }
-    if (await prisma.detalleLibroDiario.count({ where: { idCuenta: id } })) {
+    if (await prisma.detalleLibroDiario.count({ where: { idCuenta: id, activo: true } })) {
       return fail("No se puede eliminar, tiene movimientos contables", 422);
     }
   }

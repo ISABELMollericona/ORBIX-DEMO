@@ -58,12 +58,18 @@ export function savedTicketPrinter(): TicketPrinter | null {
   }
 }
 
-/** Manda a la impresora de red solo el ticket en pantalla, con los estilos de la página. */
-function printNetworkTicket(api: DesktopApi, ticket: HTMLElement, config: TicketPrinter) {
-  const styles = Array.from(document.querySelectorAll('style, link[rel="stylesheet"]'), (node) => node.outerHTML).join("");
-  const html = `<!DOCTYPE html><html><head><meta charset="utf-8">${styles}</head><body style="background:#fff"><div style="transform:translateX(${config.offsetMm}mm)">${ticket.outerHTML}</div></body></html>`;
-  const { host, port, widthMm, cutPaper, openCashDrawer } = config;
-  return api.printHtmlNetwork(html, { host, port, widthMm, cutPaper, openCashDrawer });
+/** El mismo HTML con el «ajuste horizontal» de Configuraciones → Impresoras. */
+const shifted = (html: string, offsetMm: number) =>
+  offsetMm ? html.replace("</head>", `<style>body{position:relative;left:${offsetMm}mm}</style></head>`) : html;
+
+/** Imprime un documento armado (carta o ticket): ticket por red si así está configurado, si no por Windows. */
+export function printDocument(api: DesktopApi, html: string, options: PrintOptions) {
+  const config = options.formato === "thermal" ? savedTicketPrinter() : null;
+  if (!config) return api.printSilent(html, options);
+  const { host, port, widthMm, cutPaper, openCashDrawer, offsetMm, type } = config;
+  return type === "network"
+    ? api.printHtmlNetwork(shifted(html, offsetMm), { host, port, widthMm, cutPaper, openCashDrawer })
+    : api.printSilent(shifted(html, offsetMm), options);
 }
 
 export function desktopNotice(text: string, milliseconds = 3500) {
@@ -86,16 +92,7 @@ export async function printPage(format: PaperFormat = "letter", landscape = fals
     return;
   }
   desktopNotice("Enviando a la impresora…");
-  const config = format === "thermal" ? savedTicketPrinter() : null;
-  const ticket = format === "thermal" ? document.querySelector<HTMLElement>(".sale-ticket") : null;
-  let result: Result;
-  if (config?.type === "network" && ticket) {
-    result = await printNetworkTicket(api, ticket, config);
-  } else {
-    if (ticket && config?.offsetMm) ticket.style.transform = `translateX(${config.offsetMm}mm)`;
-    result = await api.printCurrent({ formato: format, landscape, deviceName: savedPrinter(format) });
-    if (ticket) ticket.style.transform = "";
-  }
+  const result = await api.printCurrent({ formato: format, landscape, deviceName: savedPrinter(format) });
   if (result.ok) {
     desktopNotice("Enviado a la impresora");
     return;

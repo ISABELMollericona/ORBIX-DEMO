@@ -204,7 +204,7 @@ const insideStyles = `
 .insp-page .filter-bar input.f-buscar { flex:1;min-width:180px; }
 .insp-page .tbl-wrap { overflow:auto;border-radius:9px;border:1px solid #e2e8f0;background:#fff; }
 .insp-page .tbl-insp { font-size:12px;width:100%;border-collapse:collapse; }
-.insp-page .tbl-insp th { font-size:10.5px;color:#64748b;font-weight:700;text-transform:uppercase;letter-spacing:.3px;background:#f8fafc;padding:8px 10px;position:sticky;top:0;z-index:1;border-bottom:1.5px solid #e2e8f0;text-align:left; }
+.insp-page .tbl-insp th { font-size:10.5px;color:#fff;font-weight:700;text-transform:uppercase;letter-spacing:.3px;background:var(--orbix-brand);padding:8px 10px;position:sticky;top:0;z-index:1;border-bottom:1.5px solid #e2e8f0;text-align:left; }
 .insp-page .tbl-insp td { padding:7px 10px;vertical-align:middle;border-bottom:1px solid #f1f5f9; }
 .insp-page .tbl-insp tbody tr:hover { background:#f0fdf4; }
 .insp-page .badge-s { font-size:10px;padding:2px 8px;border-radius:20px;font-weight:700;display:inline-block;white-space:nowrap; }

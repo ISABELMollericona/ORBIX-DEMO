@@ -123,6 +123,7 @@ const importHeaderAliases: Record<string, ImportField> = {
   subcategoria: "subcategoria",
   unidad: "unidadMedida",
   unidadmedida: "unidadMedida",
+  unidaddemedida: "unidadMedida",
   codigobarras: "codigoBarras",
   codigodebarras: "codigoBarras",
   codigoproductosin: "codigoProductoSin",

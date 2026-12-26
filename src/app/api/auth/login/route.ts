@@ -8,6 +8,7 @@ import { createSession, rememberedSessionSeconds, sessionCookieName, sessionSeco
 const maxAttempts = 5;
 const attemptWindowMs = 60_000;
 const checking = "EN_CURSO";
+const rejected = "BLOQUEADO_POR_LIMITE";
 const maxWaitMs = 20_000;
 
 // Solo los fallos ya confirmados bloquean. Si hay muchos intentos «en curso» (varios equipos
@@ -27,7 +28,7 @@ async function waitForTurn(identifier: string, ip: string | null, attempt: { id:
       orderBy: { createdAt: "asc" },
       select: { id: true, motivo: true, createdAt: true },
     });
-    const failed = others.filter(({ motivo }) => motivo !== checking);
+    const failed = others.filter(({ motivo }) => motivo !== checking && motivo !== rejected);
     if (failed.length >= maxAttempts) {
       return Math.max(1, Math.ceil((failed[0].createdAt.getTime() + attemptWindowMs - Date.now()) / 1000));
     }
@@ -94,7 +95,7 @@ export async function POST(request: Request) {
   const blockedSeconds = await waitForTurn(identifier, ip, attempt);
   if (blockedSeconds !== null) {
     // Los intentos rechazados no alargan la espera.
-    await prisma.intentoLogin.delete({ where: { id: attempt.id } });
+    await prisma.intentoLogin.update({ where: { id: attempt.id }, data: { motivo: rejected } });
     return NextResponse.json(
       { error: `Demasiados intentos fallidos. Intente de nuevo en ${blockedSeconds} segundos.` },
       { status: 429, headers: { "Retry-After": String(blockedSeconds) } },

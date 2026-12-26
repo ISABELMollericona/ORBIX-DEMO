@@ -22,7 +22,7 @@ export async function GET() {
         email: true,
         estado: true,
         rol: { select: { id: true, nombre: true, esAdmin: true, estado: true } },
-        sucursales: { select: { sucursalId: true } },
+        sucursales: { where: { activo: true }, select: { sucursalId: true } },
         createdAt: true,
         updatedAt: true,
       },
@@ -35,7 +35,7 @@ export async function GET() {
         descripcion: true,
         esAdmin: true,
         estado: true,
-        permisos: { select: { idPermiso: true } },
+        permisos: { where: { activo: true }, select: { idPermiso: true } },
         usuarios: { select: { id: true } },
       },
     }),
@@ -54,7 +54,7 @@ export async function GET() {
       _count: { _all: true },
     }),
     prisma.usuario.findMany({
-      where: { estado: "ACTIVO", sucursales: { none: {} } },
+      where: { estado: "ACTIVO", sucursales: { none: { activo: true } } },
       select: { id: true, nombre: true, username: true },
     }),
     prisma.auditoriaSystem.findMany({
@@ -174,6 +174,7 @@ export async function POST(request: Request) {
   }
 
   const actorId = access.user.id;
+  const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim().slice(0, 100) ?? null;
   if (body.userId === actorId && body.action === "INACTIVAR") {
     return NextResponse.json({ error: "No puedes desactivar tu propia cuenta." }, { status: 400 });
   }
@@ -193,6 +194,7 @@ export async function POST(request: Request) {
         prisma.auditoriaSystem.create({
           data: {
             tabla: "sesiones_usuario",
+            ip,
             accion: "REVOCAR_SESION",
             registroId: body.userId as number,
             idUsuario: access.user.id,
@@ -225,6 +227,7 @@ export async function POST(request: Request) {
         await transaction.auditoriaSystem.create({
           data: {
             tabla: "usuarios",
+            ip,
             accion: body.action,
             registroId: target.id,
             idUsuario: actorId,
@@ -244,6 +247,7 @@ export async function POST(request: Request) {
         data: {
           tabla: "usuarios",
           accion: "RESTABLECER_PASSWORD",
+          ip,
           registroId: target.id,
           idUsuario: actorId,
           datosAntes: { passwordChanged: false },

@@ -183,6 +183,8 @@ type OutflowInput = {
   document: string | null;
   note: string | null;
   movementId: number | null;
+  /** Precio de compra escrito en la salida; sin él vale el del producto. */
+  unitCost: number | null;
 };
 
 export async function registerOutflow(tx: Tx, input: OutflowInput) {
@@ -206,13 +208,11 @@ export async function registerOutflow(tx: Tx, input: OutflowInput) {
         409,
       );
     }
-    if (!previous.idLote) {
-      throw new MovementError(
-        "Esta salida es de stock SIN LOTE: para corregirla, regístrela de nuevo con la cantidad correcta (o haga un ingreso de ajuste).",
-        409,
-      );
-    }
-    const previousLot = (await readLots(tx, input.productId, input.branchId)).find((lot) => lot.id === previous.idLote);
+    // Si salió sin lote, se devuelve sin lote y vuelve a salir de ahí (salvo que ahora se elija uno).
+    if (!previous.idLote && !input.lotId) input = { ...input, noLot: true };
+    const previousLot = previous.idLote
+      ? (await readLots(tx, input.productId, input.branchId)).find((lot) => lot.id === previous.idLote)
+      : undefined;
     if (previousLot) await addToLot(tx, previousLot, new Prisma.Decimal(previous.cantidad));
     await addToStock(tx, input.productId, input.branchId, new Prisma.Decimal(previous.cantidad));
   }
@@ -269,7 +269,7 @@ export async function registerOutflow(tx: Tx, input: OutflowInput) {
       cantidad: portion.quantity,
       stockAnterior: current,
       stockPosterior: next,
-      costoUnitario: product?.precioCompra ?? null,
+      costoUnitario: input.unitCost ?? product?.precioCompra ?? null,
       documentoReferencia: input.document,
       observacion: input.note,
       idUsuario: input.userId,

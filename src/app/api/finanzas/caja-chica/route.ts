@@ -119,11 +119,17 @@ export async function POST(request: Request) {
   });
   if (!current) return fail("Solicitud no encontrada", 404);
 
+  // Las notas de aprobación, rechazo y gasto se suman a lo ya escrito; una nota vacía no borra nada.
+  const label = action === "APROBAR" ? "Aprobación" : action === "RECHAZAR" ? "Rechazo" : "Gasto";
+  const note = observaciones
+    ? { observaciones: [current.observaciones, `${label}: ${observaciones}`].filter(Boolean).join("\n") }
+    : {};
+
   // El cambio solo se aplica si el estado no cambió entretanto.
   const change = async (from: string, data: { estado: string; montoGasto?: number; fechaPago?: Date }) =>
     (await prisma.cajaChicaSolicitud.updateMany({
       where: { id: current.id, estado: from },
-      data: { ...data, observaciones },
+      data: { ...data, ...note },
     })).count === 1;
 
   if (action === "APROBAR") {

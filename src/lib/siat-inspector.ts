@@ -1,3 +1,4 @@
+import { decryptSiatCredential, isSiatCredentialEncrypted } from "@/lib/siat-credentials";
 import type { Prisma } from "@prisma/client";
 
 // Utilidades compartidas por las APIs del Monitor de Envíos SIAT (/api/siat/inspector/*).
@@ -75,4 +76,14 @@ export function prettyXml(xml: string): string {
     if (/^<[^!?/][^>]*[^/]>$/.test(line) && !/<\/[^>]+>$/.test(line)) depth += 1;
     return out;
   }).join("\n");
+}
+
+export function plainCredential(value: string | null | undefined): string {
+  if (!value) return "";
+  try { return isSiatCredentialEncrypted(value) ? decryptSiatCredential(value) : value; } catch { return ""; }
+}
+
+export function maskCredential(value: string | null | undefined): string | null {
+  const text = plainCredential(value);
+  return text ? `${text.slice(0, 4)}••••` : null;
 }

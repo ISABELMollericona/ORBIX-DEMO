@@ -27,7 +27,7 @@ export async function GET(_request: Request, context: RouteContext) {
       orderBy: { id: "asc" },
       select: { id: true, nombre: true },
     }),
-    prisma.precioProductoSucursal.findMany({ where: { productoId: product.id } }),
+    prisma.precioProductoSucursal.findMany({ where: { productoId: product.id, activo: true } }),
   ]);
   const prices = new Map(own.map((row) => [row.sucursalId, Number(row.precioVenta)]));
   return NextResponse.json({
@@ -68,19 +68,19 @@ export async function PUT(request: Request, context: RouteContext) {
         const key = { productoId: product.id, sucursalId: branchId };
         if (was !== undefined) {
           const current = await transaction.precioProductoSucursal.findUnique({ where: { productoId_sucursalId: key } });
-          if ((current ? Number(current.precioVenta) : null) !== was) {
+          if ((current?.activo ? Number(current.precioVenta) : null) !== was) {
             stale = true;
             throw new Error("Precio cambiado por otra persona.");
           }
         }
         if (price === null) {
-          await transaction.precioProductoSucursal.deleteMany({ where: key });
+          await transaction.precioProductoSucursal.updateMany({ where: key, data: { activo: false } });
           continue;
         }
         const precioVenta = new Prisma.Decimal(price.toFixed(2));
         await transaction.precioProductoSucursal.upsert({
           where: { productoId_sucursalId: key },
-          update: { precioVenta },
+          update: { precioVenta, activo: true },
           create: { ...key, precioVenta },
         });
       }

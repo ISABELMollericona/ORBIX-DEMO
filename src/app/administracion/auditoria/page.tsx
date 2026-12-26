@@ -95,6 +95,13 @@ export default function AuditPage() {
         </select>
         <select aria-label="Módulo" value={modulo} onChange={(e) => cambiar({ modulo: e.target.value })} className={input}>
           <option value="">Todos los módulos</option>
+          <option value="usuariosyroles">Usuarios y roles</option>
+          <option value="configuraciones">Configuraciones</option>
+          <option value="inventario">Inventario</option>
+          <option value="ventas_facturacion">Facturación</option>
+          <option value="ventas_devoluciones">Devoluciones</option>
+          <option value="finanzas">Finanzas</option>
+          <option value="impuestos">Impuestos</option>
         </select>
         <button type="button" onClick={limpiar} className={`${btn} border-slate-200 bg-slate-100 text-slate-700`}>Limpiar</button>
       </div>

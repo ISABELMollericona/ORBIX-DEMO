@@ -12,6 +12,7 @@ export async function GET() {
   const [config, homologations] = await Promise.all([
     prisma.siatConfig.findFirst({ orderBy: { id: "asc" } }),
     prisma.homologacionProducto.findMany({
+      where: { activo: true },
       take: 200,
       orderBy: { updatedAt: "desc" },
       include: { producto: { select: { id: true, nombre: true, codigo: true } } },
@@ -53,6 +54,10 @@ export async function PUT(request: Request) {
   const data = body as Record<string, unknown>;
   const stringField = (key: string) => typeof data[key] === "string" ? data[key].trim() : undefined;
   const numberField = (key: string) => typeof data[key] === "number" && Number.isInteger(data[key]) ? data[key] : undefined;
+  const invalid =
+    (["codigoAmbiente", "codigoModalidad"].some((key) => data[key] !== undefined && data[key] !== 1 && data[key] !== 2) && "El código de ambiente y el de modalidad deben ser 1 o 2.") ||
+    (["codigoSucursal", "codigoPuntoVenta"].some((key) => data[key] !== undefined && !/^\d{1,4}$/.test(stringField(key) ?? "")) && "Completa el código de sucursal y el de punto de venta (solo números).");
+  if (invalid) return NextResponse.json({ error: invalid }, { status: 400 });
   const existing = await prisma.siatConfig.findFirst({ orderBy: { id: "asc" } });
   const clearSecrets = Array.isArray(data.clearSecrets)
     ? data.clearSecrets.filter((key): key is CredentialField =>

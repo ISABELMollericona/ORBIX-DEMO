@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
-import { ambienteLabel, wsdlCompraVenta } from "@/lib/siat-inspector";
+import { ambienteLabel, maskCredential, plainCredential, wsdlCompraVenta } from "@/lib/siat-inspector";
 
 // GET /api/siat/inspector/preview-envio — muestra exactamente qué se envía al SIAT (no envía nada)
 export async function GET() {
@@ -12,9 +12,9 @@ export async function GET() {
   const ambiente = cfg?.codigoAmbiente ?? 2;
   const wsdl = wsdlCompraVenta(ambiente);
   const nit = cfg?.nit ?? "";
-  const codigoSis = cfg?.codigoSistema ?? "";
-  const cuis = cfg?.cuis ?? "(sin CUIS activo)";
-  const cufd = cfg?.cufd ?? "(sin CUFD activo)";
+  const codigoSis = plainCredential(cfg?.codigoSistema);
+  const cuis = maskCredential(cfg?.cuis) ?? "(sin CUIS activo)";
+  const cufd = maskCredential(cfg?.cufd) ?? "(sin CUFD activo)";
   const sucursal = cfg?.codigoSucursal ?? "0";
   const pv = cfg?.codigoPuntoVenta ?? "0";
   const modalidad = cfg?.codigoModalidad ?? 2;
@@ -56,7 +56,7 @@ export async function GET() {
     nit,
     codigo_sistema: codigoSis,
     cuis,
-    cufd: cfg?.cufd ? (cfg.cufd.length > 60 ? `${cfg.cufd.slice(0, 60)}…` : cfg.cufd) : null,
+    cufd: maskCredential(cfg?.cufd),
     sucursal,
     pv,
     modalidad,
@@ -69,7 +69,7 @@ export async function GET() {
       codigoSistema: codigoSis,
       nit: Number(nit) || 0,
       cuis,
-      cufd: cfg?.cufd ?? cufd,
+      cufd,
       codigoSucursal: Number(sucursal) || 0,
       codigoPuntoVenta: Number(pv) || 0,
       archivo: "[gzencode($xml, 9)]  // bytes GZIP del XML",

@@ -119,8 +119,10 @@ export default function LotsPage() {
   }, [branchId, refreshVersion]);
 
   const withDays = lots.map((lot) => ({ lot, days: daysLeft(lot.fechaVencimiento) }));
-  const expired = withDays.filter(({ days }) => days !== null && days < 0).length;
-  const soon = withDays.filter(({ days }) => days !== null && days >= 0 && days < 30).length;
+  // Un lote descartado sigue en la lista, pero ya no suma en las tarjetas ni se vuelve a descartar.
+  const current = withDays.filter(({ lot }) => lot.estado !== "DESCARTADO");
+  const expired = current.filter(({ days }) => days !== null && days < 0).length;
+  const soon = current.filter(({ days }) => days !== null && days >= 0 && days < 30).length;
 
   const productOptions = [...new Map(lots.map((lot) => [lot.producto.id, lot.producto.nombre]))]
     .sort((a, b) => a[1].localeCompare(b[1], "es"));
@@ -189,7 +191,7 @@ export default function LotsPage() {
         <>
           <div className="grid gap-3 sm:grid-cols-3">
             {([
-              ["Lotes Activos", withDays.length - expired - soon, "border-emerald-200 bg-emerald-50 text-emerald-900"],
+              ["Lotes Activos", current.length - expired - soon, "border-emerald-200 bg-emerald-50 text-emerald-900"],
               ["Próximos a Vencer (< 30 días)", soon, "border-amber-200 bg-amber-50 text-amber-900"],
               ["Vencidos", expired, "border-rose-200 bg-rose-50 text-rose-900"],
             ] as const).map(([label, value, color]) => (
@@ -253,7 +255,7 @@ export default function LotsPage() {
                       <td className="px-5 py-3.5 text-slate-600">{lot.proveedor || "N/A"}</td>
                       <td className="whitespace-nowrap px-5 py-3.5">
                         <button type="button" onClick={() => toast(`Lote: ${lot.numeroLote}\nStock: ${lot.cantidadDisponible}\nVencimiento: ${formatDate(lot.fechaVencimiento)}`, "info")} className="mr-3 text-sky-700 hover:underline">Ver</button>
-                        {days !== null && days < 0 && (
+                        {days !== null && days < 0 && lot.cantidadDisponible > 0 && (
                           <button type="button" onClick={() => setDiscarding(lot)} className="text-rose-700 hover:underline">Descartar</button>
                         )}
                       </td>
@@ -311,7 +313,7 @@ export default function LotsPage() {
                         </div>
                         <div className="gd-span-2"><dt>Proveedor</dt><dd>{lot.proveedor || "N/A"}</dd></div>
                       </dl>
-                      {days !== null && days < 0 && (
+                      {days !== null && days < 0 && lot.cantidadDisponible > 0 && (
                         <button type="button" className="gd-card-action gd-danger" onClick={() => setDiscarding(lot)}>Descartar lote</button>
                       )}
                     </li>

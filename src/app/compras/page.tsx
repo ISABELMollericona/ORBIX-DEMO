@@ -91,6 +91,7 @@ const emptyForm = () => ({
 
 const round = (value: number) => Math.round(value * 100) / 100;
 const underline = "h-7 border-0 border-b border-slate-400 bg-transparent px-2 text-sm outline-none focus:border-[var(--orbix-brand)]";
+const star = <span className="text-red-600">*</span>;
 const cellInput = "h-7 w-20 rounded border border-slate-400 px-1.5 text-right text-xs font-semibold";
 
 export default function PurchasesPage() {
@@ -406,7 +407,8 @@ export default function PurchasesPage() {
     const purchaseRate = isValidPurchaseExchangeRate(detail.tipoCambio) ? detail.tipoCambio : 1;
     const convert = (value: number) => convertCurrencyAmount(value, "BOB", purchaseCurrency, purchaseRate);
     setCurrency(purchaseCurrency);
-    if (purchaseCurrency === "USD") setExchangeRate(purchaseRate.toFixed(2));
+    // El tipo de cambio guardado vuelve a la pantalla (1 = compra antigua en Bs sin tipo de cambio).
+    if (purchaseCurrency === "USD" || purchaseRate !== 1) setExchangeRate(purchaseRate.toFixed(2));
     setForm({
       ...emptyForm(),
       supplierId: detail.idProveedor,
@@ -536,7 +538,7 @@ export default function PurchasesPage() {
             </select>
           </label>
           <label className="flex items-center gap-1">
-            T.C.:
+            T.C.: *
             <input aria-label="Tipo de cambio" type="number" step="0.01" value={exchangeRate} onChange={(event) => setExchangeRate(event.target.value)} className="h-7 w-16 rounded border border-white/40 bg-white/15 text-center" />
           </label>
           <button type="button" aria-label="Colapsar" title="Colapsar" onClick={() => setFormVisible((visible) => !visible)} className="rounded border border-white/30 bg-white/20 px-3 py-1"><ChevronUp size={14} /></button>
@@ -561,7 +563,7 @@ export default function PurchasesPage() {
                 <input aria-label="Con factura" type="checkbox" checked={form.invoiceChecked} onChange={(event) => setForm((current) => ({ ...current, invoiceChecked: event.target.checked }))} />
                 <input aria-label="Número de factura" {...field("invoiceNumber")} maxLength={100} className={`${underline} w-24`} />
               </div>
-              <label className="flex items-center gap-2 whitespace-nowrap">Fecha de Factura:<input type="date" {...field("invoiceDate")} className="h-7 rounded border border-slate-300 px-2" /></label>
+              <label className="flex items-center gap-2 whitespace-nowrap">Fecha de Factura: {star}<input type="date" {...field("invoiceDate")} className="h-7 rounded border border-slate-300 px-2" /></label>
               <label className="flex min-w-60 flex-1 items-center gap-2 whitespace-nowrap">Código de Autorización:<input {...field("authorizationCode")} maxLength={100} className={`${underline} min-w-0 flex-1`} /></label>
             </div>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -590,7 +592,7 @@ export default function PurchasesPage() {
             <table className="gc-lines-table w-full min-w-[840px] border-collapse text-sm">
               <thead className="sticky top-0 bg-[var(--orbix-brand)] text-white">
                 <tr>
-                  {["Nombre Comercial", "Marca", "Lote", "Cantidad", `P. Unit ${currencyLabel}`, `P. Total ${currencyLabel}`, "P. Venta Bs", "Vencimiento", "Acciones"].map((header) => (
+                  {["Nombre Comercial", "Marca", "Lote", "Cantidad", `P. Unit ${currencyLabel}`, `P. Total ${currencyLabel}`, "P. Venta Bs", "Vencimiento *", "Acciones"].map((header) => (
                     <th key={header} className="px-2 py-2 text-left font-bold">{header}</th>
                   ))}
                 </tr>
@@ -645,7 +647,7 @@ export default function PurchasesPage() {
                       <strong className="gc-card-total">{(line.quantity * line.unitCost).toFixed(2)}</strong>
                     </div>
                   </div>
-                  <button type="button" onClick={() => openLots(index)} className="gc-lot-btn">Lote y vencimiento: <strong>{line.lots[0]?.expiryDate || "SIN LOTE"}</strong></button>
+                  <button type="button" onClick={() => openLots(index)} className="gc-lot-btn">Lote y vencimiento *: <strong>{line.lots[0]?.expiryDate || "SIN LOTE"}</strong></button>
                 </article>
               ))}
             </div>

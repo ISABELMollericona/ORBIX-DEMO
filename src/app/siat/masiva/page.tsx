@@ -222,14 +222,14 @@ export default function SiatMassEmissionPage() {
             <button type="button" aria-label="Cerrar" onClick={() => setSendOpen(false)} className="absolute right-3.5 top-2.5 text-slate-400 hover:text-white"><X size={18} /></button>
             <p className="mb-[18px] flex items-center gap-1.5 text-sm font-bold" style={{ color: "#c8d8e8" }}><Send size={14} className="text-sky-400" /> Enviar Lote Masivo al SIAT</p>
             <div className="mb-3 grid grid-cols-2 gap-2">
-              <label className="block text-[11px] font-semibold text-slate-400">SECTOR DOCUMENTO
+              <label className="block text-[11px] font-semibold text-slate-400">SECTOR DOCUMENTO <span className="text-rose-600">*</span>
                 <select value={sector} onChange={(event) => setSector(event.target.value)} className={`${fieldClass} mt-1 !bg-slate-900 !border-slate-600 !text-slate-200`}><option value="1">Sector 1 — Compra Venta</option><option value="35">Sector 35 — Compra Venta General</option></select>
               </label>
-              <label className="block text-[11px] font-semibold text-slate-400">PUNTO DE VENTA
+              <label className="block text-[11px] font-semibold text-slate-400">PUNTO DE VENTA <span className="text-rose-600">*</span>
                 <select value={pv} onChange={(event) => setPv(event.target.value)} className={`${fieldClass} mt-1 !bg-slate-900 !border-slate-600 !text-slate-200`}><option value="0">PV 0 — Sucursal principal</option><option value="1">PV 1</option></select>
               </label>
             </div>
-            <label className="mb-3 block text-[11px] font-semibold text-slate-400">CANTIDAD DE FACTURAS (máx. 1000)
+            <label className="mb-3 block text-[11px] font-semibold text-slate-400">CANTIDAD DE FACTURAS (máx. 1000) <span className="text-rose-600">*</span>
               <input type="number" min={1} max={1000} value={quantity} onChange={(event) => setQuantity(event.target.value)} className={`${fieldClass} mt-1 !bg-slate-900 !border-slate-600 !text-slate-200`} />
               <span className="mt-1 block text-[10px] font-normal text-slate-500">Exactamente 1000 → caso &quot;igual a 1000&quot;. Menos → caso &quot;menor a 1000&quot;.</span>
             </label>

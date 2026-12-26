@@ -6,6 +6,12 @@ import { requirePermission } from "@/lib/require-permission";
 
 const pageSize = 50;
 
+// Algunas opciones del filtro se guardan con otro nombre (DEVOLUCION_VENTA, TRASPASO_SALIDA…).
+function typeFilter(type: string): Prisma.MovimientoInventarioWhereInput[] {
+  const prefix = type === "DEVOLUCION" ? "DEVOLUCION" : type === "TRANSFERENCIA" ? "TRASPASO" : "";
+  return [{ tipo: type }, { subtipo: type }, ...(prefix ? [{ subtipo: { startsWith: prefix } }] : [])];
+}
+
 export async function GET(request: Request) {
   const access = await requirePermission(["inventario_movimientos", "inventario_ingresos", "inventario_salidas"], "VER");
   if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
@@ -23,7 +29,7 @@ export async function GET(request: Request) {
     createdAt: { gte: dayStart(params.get("desde")), lte: dayEnd(params.get("hasta")) },
     // La lista muestra el subtipo cuando lo hay (p. ej. VENTA es tipo SALIDA con subtipo VENTA):
     // el filtro debe aceptar ambos o «Venta (Salida)» siempre devolvía 0 filas.
-    ...(type ? { OR: [{ tipo: type }, { subtipo: type }] } : {}),
+    ...(type ? { OR: typeFilter(type) } : {}),
     ...(search
       ? {
           producto: {

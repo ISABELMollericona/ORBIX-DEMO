@@ -46,7 +46,7 @@ export function LotModal({
           </p>
           <table className="gc-lot-table w-full text-sm">
             <thead className="border-b-2 border-slate-300 bg-slate-100">
-              <tr><th className="p-2 text-left">N° de Lote</th><th className="p-2 text-left">Fecha Vencimiento</th><th className="p-2">Cant. Unidades</th><th className="p-2">Quitar</th></tr>
+              <tr><th className="p-2 text-left">N° de Lote <span className="text-red-600">*</span></th><th className="p-2 text-left">Fecha Vencimiento <span className="text-red-600">*</span></th><th className="p-2">Cant. Unidades <span className="text-red-600">*</span></th><th className="p-2">Quitar</th></tr>
             </thead>
             <tbody>
               {line.lots.map((lot, index) => (

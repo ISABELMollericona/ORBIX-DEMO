@@ -254,6 +254,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [branchContext, setBranchContext] = useState<BranchContext | null>(null);
   const [branchContextError, setBranchContextError] = useState("");
   const [branchMenuOpen, setBranchMenuOpen] = useState(false);
+  const [branchVersion, setBranchVersion] = useState(0);
   const [branchChanging, setBranchChanging] = useState(false);
   const branchMenuRef = useRef<HTMLDivElement>(null);
   const [themeLoaded, setThemeLoaded] = useState(false);
@@ -419,6 +420,13 @@ export function AppShell({ children }: { children: ReactNode }) {
     };
   }, [pathname]);
 
+  // Sucursales avisa al guardar para que el selector no quede desactualizado.
+  useEffect(() => {
+    const refresh = () => setBranchVersion((version) => version + 1);
+    window.addEventListener("orbix:sucursales", refresh);
+    return () => window.removeEventListener("orbix:sucursales", refresh);
+  }, []);
+
   useEffect(() => {
     if (pathname === "/login" || pathname === "/setup") return;
     let active = true;
@@ -463,7 +471,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     return () => {
       active = false;
     };
-  }, [pathname]);
+  }, [pathname, branchVersion]);
 
   useEffect(() => {
     const main = mainRef.current;

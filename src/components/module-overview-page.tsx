@@ -124,7 +124,7 @@ async function loadPanelMetrics(section: PanelSection, userId: number): Promise<
     const [pendingOrders, monthPurchases, suppliers] = await Promise.all([
       prisma.pedido.count({ where: { estado: "PENDIENTE" } }),
       prisma.compra.count({
-        where: { sucursalId: branchScope, createdAt: { gte: startOfMonth } },
+        where: { sucursalId: branchScope, estado: { not: "ANULADA" }, createdAt: { gte: startOfMonth } },
       }),
       prisma.proveedor.count({ where: { estado: "ACTIVO" } }),
     ]);

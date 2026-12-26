@@ -50,6 +50,7 @@ async function loadOrderPageData(view: string) {
         observacion: true,
         updatedAt: true,
         detalles: {
+          where: { activo: true },
           select: { idProducto: true, cantidad: true, precioUnitario: true, subtotal: true, fechaVencimiento: true },
         },
       },

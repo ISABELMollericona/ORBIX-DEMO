@@ -26,11 +26,11 @@ export async function datosEmpresaImpresion(): Promise<EmpresaCarta> {
   const todas = Object.values(claves).flat();
   const [filas, siat, logoFactura, logoEmpresa, fondo] = await Promise.all([
     prisma.configuracion.findMany({ where: { clave: { in: todas } }, select: { clave: true, valor: true } }),
-    prisma.siatConfig.findFirst({ orderBy: { id: "asc" }, select: { nit: true, razonSocial: true, nombreEmpresa: true, municipio: true, direccion: true, telefono: true, codigoSucursal: true } }),
+    prisma.siatConfig.findFirst({ orderBy: { id: "asc" }, select: { nit: true, razonSocial: true, nombreEmpresa: true, municipio: true, direccion: true, telefono: true, codigoSucursal: true, codigoPuntoVenta: true } }),
     imagen("invoice_logo_path"), imagen("empresa_logo_path"), imagen("invoice_letter_background_path"),
   ]);
   const mapa = new Map(filas.map((f) => [f.clave, f.valor]));
-  const leer = (campo: string) => claves[campo].map((c) => mapa.get(c)).find((v) => v !== undefined && v.trim() !== "")?.trim() ?? "";
+  const leer = (campo: string) => claves[campo].map((c) => mapa.get(c)).find((v) => v !== undefined)?.trim() ?? ""; // vacío guardado = vacío
   const razonSocial = leer("razon_social") || siat?.razonSocial || siat?.nombreEmpresa || "ORBIX";
   const decimales = Number(leer("decimales"));
   const logo = logoFactura || logoEmpresa;
@@ -44,6 +44,7 @@ export async function datosEmpresaImpresion(): Promise<EmpresaCarta> {
     sucursalNumero: leer("sucursal") || siat?.codigoSucursal || "0",
     decimales: Number.isInteger(decimales) && decimales >= 0 && decimales <= 4 ? decimales : 2,
     footer: "",
+    puntoVenta: siat?.codigoPuntoVenta || "0",
     logo, fondoCarta: fondo,
     incluirLogo: leer("incluirLogo") !== "0" && !!logo,
     nombresNegrita: leer("negrita") === "1",

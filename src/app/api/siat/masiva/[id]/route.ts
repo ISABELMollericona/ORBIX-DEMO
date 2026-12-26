@@ -13,7 +13,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
   const id = Number((await context.params).id);
   if (!Number.isInteger(id) || id <= 0) return NextResponse.json({ error: "Lote no encontrado" }, { status: 404 });
   const lote = await prisma.siatPaquete.findFirst({
-    where: { id, idEvento: null },
+    where: { id, idEvento: null, estadoPaquete: { not: "anulado" } },
     select: { id: true, estadoPaquete: true, cantidadFacturas: true, codigoRecepcion: true, respuestaSiat: true },
   });
   if (!lote) return NextResponse.json({ error: "Lote no encontrado" }, { status: 404 });

@@ -68,6 +68,8 @@ type QuotePanelTab = "productos" | "cotizaciones" | "clientes";
 const money = new Intl.NumberFormat("es-BO", { style: "currency", currency: "BOB" });
 const draftKey = "orbix_cotizacion_borrador";
 const paymentOptions = ["Contado", "Crédito 15 días", "Crédito 30 días", "Crédito 60 días", "Transferencia"];
+// Los mismos límites que guarda el servidor, para que nada se corte sin avisar.
+const termLimits = { paymentTerms: 100, offerValidity: 100, deliveryTerms: 200, deliveryLocation: 250 };
 
 export function QuoteWorkspace() {
   const router = useRouter();
@@ -196,6 +198,8 @@ export function QuoteWorkspace() {
       try {
         const draft = JSON.parse(window.localStorage.getItem(draftKey) ?? "null") as null | Record<string, unknown>;
         if (draft) {
+          setCustomerId(String(draft.customerId ?? ""));
+          setExchangeRate(String(draft.exchangeRate ?? "6.96"));
           setNitCi(String(draft.nitCi ?? ""));
           setCustomerName(String(draft.customerName ?? ""));
           setGlosa(String(draft.glosa ?? ""));
@@ -223,9 +227,9 @@ export function QuoteWorkspace() {
       return;
     }
     window.localStorage.setItem(draftKey, JSON.stringify({
-      nitCi, customerName, glosa, discount, percentDiscount, paymentTerms, offerValidity, deliveryTerms, deliveryLocation, lines,
+      customerId, exchangeRate, nitCi, customerName, glosa, discount, percentDiscount, paymentTerms, offerValidity, deliveryTerms, deliveryLocation, lines,
     }));
-  }, [draftReady, hasDraft, nitCi, customerName, glosa, discount, percentDiscount, paymentTerms, offerValidity, deliveryTerms, deliveryLocation, lines]);
+  }, [draftReady, hasDraft, customerId, exchangeRate, nitCi, customerName, glosa, discount, percentDiscount, paymentTerms, offerValidity, deliveryTerms, deliveryLocation, lines]);
 
   function newQuote() {
     setCustomerId("");
@@ -585,7 +589,7 @@ export function QuoteWorkspace() {
                   <input maxLength={200} value={customerName} onChange={(event) => { setCustomerId(""); setCustomerName(event.target.value); setDocumentNumber(""); }} className="h-8 rounded border border-slate-300 px-2 text-xs font-normal normal-case text-slate-800 outline-none focus:border-[var(--orbix-brand)]" />
                 </label>
                 <label className="flex w-20 flex-col gap-1 text-[10px] font-semibold uppercase text-slate-500">
-                  T.C.:
+                  T.C. *:
                   <input type="number" step="0.01" value={exchangeRate} onChange={(event) => setExchangeRate(event.target.value)} className="h-8 rounded border border-slate-300 px-2 text-xs font-normal normal-case text-slate-800 outline-none focus:border-[var(--orbix-brand)]" />
                 </label>
               </div>
@@ -632,7 +636,7 @@ export function QuoteWorkspace() {
               <table className="gd-table w-full min-w-[900px] border-collapse text-xs">
                 <thead className="sticky top-0 z-10 bg-[var(--orbix-brand)] text-white">
                   <tr>
-                    {["Código", "Nombre comercial", "Cantidad", "Unidad", "P. unit.", "Sub total", "Existencia", ""].map((heading) => (
+                    {["Código", "Nombre comercial", "Cantidad *", "Unidad", "P. unit.", "Sub total", "Existencia", ""].map((heading) => (
                       <th key={heading || "acciones"} className="border-r border-white/30 px-2 py-2 text-left font-semibold uppercase tracking-wide last:border-r-0">{heading}</th>
                     ))}
                   </tr>
@@ -1037,7 +1041,7 @@ export function QuoteWorkspace() {
             <label className="block font-semibold">Forma de Pago:
               <select name="paymentTerms" defaultValue={paymentTerms} className="mt-1 h-9 w-full rounded-md border border-slate-300 bg-white px-2 font-normal">
                 <option value="">Seleccionar...</option>
-                {paymentOptions.map((option) => <option key={option}>{option}</option>)}
+                {[...paymentOptions, ...(paymentTerms && !paymentOptions.includes(paymentTerms) ? [paymentTerms] : [])].map((option) => <option key={option}>{option}</option>)}
               </select>
             </label>
             {([
@@ -1046,7 +1050,7 @@ export function QuoteWorkspace() {
               ["deliveryLocation", "Lugar de Entrega:", deliveryLocation, "Dirección de entrega"],
             ] as const).map(([name, label, value, placeholder]) => (
               <label key={name} className="block font-semibold">{label}
-                <input name={name} defaultValue={value} maxLength={200} placeholder={placeholder} className="mt-1 h-9 w-full rounded-md border border-slate-300 px-2 font-normal" />
+                <input name={name} defaultValue={value} maxLength={termLimits[name]} placeholder={placeholder} className="mt-1 h-9 w-full rounded-md border border-slate-300 px-2 font-normal" />
               </label>
             ))}
             <div className="flex justify-end gap-2">
@@ -1067,7 +1071,7 @@ export function QuoteWorkspace() {
             }}
           >
             <label className="block font-semibold">Valor:
-              <input value={paramValue} maxLength={200} onChange={(event) => setParamValue(event.target.value)} className="mt-1 h-9 w-full rounded-md border border-slate-300 px-2 font-normal" />
+              <input value={paramValue} maxLength={termLimits[param]} onChange={(event) => setParamValue(event.target.value)} className="mt-1 h-9 w-full rounded-md border border-slate-300 px-2 font-normal" />
             </label>
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setParam(null)} className="h-9 rounded-md border border-slate-300 px-4 font-semibold">Cancelar</button>

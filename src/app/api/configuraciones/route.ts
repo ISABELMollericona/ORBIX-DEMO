@@ -44,6 +44,18 @@ const imageSettingKeys = [
   "invoice_letter_background_path",
 ] as const;
 
+const requiredLabels: Partial<Record<SettingKey, string>> = {
+  invoice_decimal_places: "Decimales en montos",
+  siat_tipo_cambio: "Tipo de cambio Bs/USD",
+  iva_porcentaje: "IVA (%)",
+  it_porcentaje: "IT (%)",
+  reportes_utilidad_porcentaje: "Utilidad en informes (%)",
+  stock_minimo_alerta: "Stock mínimo para alerta",
+  correo_facturacion: "Correo electrónico",
+  correo_pruebas_destino: "Correo de pruebas",
+  nit: "NIT",
+};
+
 const legacyAliases: Partial<Record<SettingKey, readonly string[]>> = {
   razon_social: ["empresa_nombre"],
   nombre_comercial: ["empresa_nombre_negocio"],
@@ -178,7 +190,8 @@ export async function POST() {
 
   try {
     await prisma.$transaction(
-      Object.entries(settings).map(([key, setting]) =>
+      // Las claves con alias antiguo (o dato tomado de SIAT) no se crean vacías: taparían ese valor.
+      Object.entries(settings).filter(([key]) => !(key in legacyAliases)).map(([key, setting]) =>
         prisma.configuracion.createMany({
           data: [{
             clave: key,
@@ -223,7 +236,8 @@ export async function PUT(request: Request) {
   const validEntries: Array<{ key: SettingKey; value: string }> = [];
   for (const [key, value] of entries) {
     if (!isSettingKey(key) || !isValidValue(key, value)) {
-      return NextResponse.json({ error: `Revisa el valor de "${key}".` }, { status: 400 });
+      const label = requiredLabels[key as SettingKey] ?? key.replaceAll("_", " ");
+      return NextResponse.json({ error: `Revisa el valor de «${label}».` }, { status: 400 });
     }
     validEntries.push({ key, value });
   }
@@ -255,21 +269,19 @@ export async function PUT(request: Request) {
         .map(({ clave, ...data }) => prisma.configuracion.update({ where: { clave }, data })),
     ];
 
-    const valuesByKey = new Map(validEntries.map(({ key, value }) => [key, value]));
+    // A SIAT solo se copia lo que cambió (vacío incluido), para no pisar lo editado en su propio formulario.
+    const changed = new Map(
+      validEntries
+        .filter(({ key, value }) => stored.get(key)?.valor !== value)
+        .map(({ key, value }) => [key, value.trim() || null]),
+    );
     const siatCompanyData: Prisma.SiatConfigUpdateManyMutationInput = {};
-    const razonSocial = valuesByKey.get("razon_social")?.trim();
-    const nit = valuesByKey.get("nit")?.trim();
-    const municipio = valuesByKey.get("municipio")?.trim();
-    const direccion = valuesByKey.get("direccion")?.trim();
-    const telefono = valuesByKey.get("telefono")?.trim();
-    if (razonSocial) {
-      siatCompanyData.razonSocial = razonSocial;
-      siatCompanyData.nombreEmpresa = razonSocial;
-    }
-    if (nit) siatCompanyData.nit = nit;
-    if (municipio) siatCompanyData.municipio = municipio;
-    if (direccion) siatCompanyData.direccion = direccion;
-    if (telefono) siatCompanyData.telefono = telefono;
+    if (changed.has("razon_social")) siatCompanyData.razonSocial = changed.get("razon_social");
+    if (changed.has("nombre_comercial")) siatCompanyData.nombreEmpresa = changed.get("nombre_comercial");
+    if (changed.has("nit")) siatCompanyData.nit = changed.get("nit");
+    if (changed.has("municipio")) siatCompanyData.municipio = changed.get("municipio");
+    if (changed.has("direccion")) siatCompanyData.direccion = changed.get("direccion");
+    if (changed.has("telefono")) siatCompanyData.telefono = changed.get("telefono");
     if (Object.keys(siatCompanyData).length > 0) {
       writes.push(prisma.siatConfig.updateMany({ data: siatCompanyData }));
     }

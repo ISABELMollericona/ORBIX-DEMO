@@ -1,6 +1,8 @@
 "use client";
 
-import { desktopApi, shareWhatsappDocument } from "@/lib/desktop";
+import { desktopApi, savedTicketPrinter, shareWhatsappDocument } from "@/lib/desktop";
+import { PrintFormatSelector } from "@/components/print-format-selector";
+import { comprobanteTicketHtml } from "@/lib/impresion/ventas-ticket";
 import { PrintPreview } from "@/components/print-preview";
 import { empresaActual, fetchEmpresaImpresion } from "@/lib/impresion/empresa-cliente";
 import { comprobanteCartaHtml } from "@/lib/impresion/ventas-carta";
@@ -55,7 +57,7 @@ type InvoiceDetail = Invoice & {
   montoTransferencia: number | null;
   montoDeposito: number | null;
   moneda: string;
-  cliente: { correo: string | null; telefono: string | null } | null;
+  cliente: { correo: string | null; telefono: string | null; complemento: string | null } | null;
   siatFactura: {
     estado: string;
     cuf: string | null;
@@ -70,7 +72,7 @@ type InvoiceDetail = Invoice & {
     subtotal: number;
     esBonificacion: boolean;
     descuentoValor: number | null;
-    producto: { nombre: string; codigo: string | null };
+    producto: { nombre: string; codigo: string | null; unidadMedida: { nombre: string } | null };
     lote: { numeroLote: string; fechaVencimiento: string | null } | null;
   }>;
 };
@@ -134,6 +136,7 @@ export default function InvoiceHistoryPage() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailModalOpen, setDetailModalOpen] = useState(false);
   const [printHtml, setPrintHtml] = useState<string | null>(null);
+  const [chooseFormat, setChooseFormat] = useState(false);
   const [cancelTarget, setCancelTarget] = useState<Invoice | null>(null);
   const [cancelReason, setCancelReason] = useState("");
   const [cancelError, setCancelError] = useState("");
@@ -248,14 +251,17 @@ export default function InvoiceHistoryPage() {
     if (selectedInvoiceId !== null) void openInvoiceDetails(selectedInvoiceId);
   }
 
-  async function printInvoice() {
+  async function printInvoice(format: "letter" | "thermal") {
+    setChooseFormat(false);
     if (selectedInvoiceId === null) return;
     const invoice = detail?.id === selectedInvoiceId
       ? detail
       : await loadInvoiceDetail(selectedInvoiceId);
     if (!invoice) return;
     const emp = (await fetchEmpresaImpresion()) ?? empresaActual();
-    setPrintHtml(comprobanteCartaHtml(invoice, emp));
+    setPrintHtml(format === "letter"
+      ? comprobanteCartaHtml(invoice, emp)
+      : comprobanteTicketHtml(invoice, emp, { widthMm: savedTicketPrinter()?.widthMm }));
   }
 
   function openCancel() {
@@ -667,7 +673,7 @@ export default function InvoiceHistoryPage() {
               <button
                 type="button"
                 disabled={!selectedInvoice || detailLoading}
-                onClick={() => void printInvoice()}
+                onClick={() => setChooseFormat(true)}
                 className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 text-[10px] font-semibold text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Printer size={12} /> Imprimir
@@ -752,7 +758,7 @@ export default function InvoiceHistoryPage() {
                   <button
                     type="button"
                     disabled={!detail}
-                    onClick={() => void printInvoice()}
+                    onClick={() => setChooseFormat(true)}
                     className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-300 px-2.5 text-xs font-semibold text-slate-700 disabled:opacity-40"
                   >
                     <Printer size={13} /> Imprimir
@@ -877,6 +883,7 @@ export default function InvoiceHistoryPage() {
             </form>
           </div>
         )}
+      {chooseFormat && <PrintFormatSelector onSelect={(format) => void printInvoice(format)} onClose={() => setChooseFormat(false)} />}
       {printHtml && <PrintPreview title={detail?.numeroFactura ?? "Comprobante"} html={printHtml} onClose={() => setPrintHtml(null)} />}
       </div>
     </>

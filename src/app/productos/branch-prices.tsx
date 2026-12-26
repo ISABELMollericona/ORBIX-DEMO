@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState, type RefObject } from "react";
 import { Store } from "lucide-react";
 import { toast } from "@/lib/notify";
 
@@ -12,11 +12,19 @@ type PriceData = {
 };
 
 /** Botón «Precios por sucursal» de la pestaña de precios del formulario, como en CHAVIX. */
-export function BranchPrices({ productId }: { productId?: number }) {
+export function BranchPrices({ productId, pending }: { productId?: number; pending?: RefObject<(() => Promise<string>) | null> }) {
   const [data, setData] = useState<PriceData | null>(null);
   const [drafts, setDrafts] = useState<Record<number, string>>({});
   const [open, setOpen] = useState(false);
   const [message, setMessage] = useState("");
+  const [failed, setFailed] = useState(false);
+  const draftPrice = (id: number) => (drafts[id]?.trim() ? Number(Number(drafts[id]).toFixed(2)) : null);
+  const dirty = Boolean(data?.enabled && data.branches.some((branch) => draftPrice(branch.id) !== branch.price));
+
+  useEffect(() => {
+    if (!pending) return;
+    pending.current = dirty ? save : null;
+  });
 
   async function toggle() {
     if (!productId) {
@@ -28,6 +36,9 @@ export function BranchPrices({ productId }: { productId?: number }) {
       return;
     }
     setOpen(true);
+    // Al volver a abrir no se pisa lo escrito sin guardar (salvo que guardar haya fallado).
+    if (dirty && !failed) return;
+    setFailed(false);
     setMessage("Cargando…");
     try {
       const response = await fetch(`/api/productos/${productId}/precios`, { cache: "no-store" });
@@ -41,8 +52,9 @@ export function BranchPrices({ productId }: { productId?: number }) {
     }
   }
 
+  /** Devuelve el mensaje de error, o "" si guardó. */
   async function save() {
-    if (!data) return;
+    if (!data) return "";
     setMessage("Guardando…");
     try {
       const response = await fetch(`/api/productos/${productId}/precios`, {
@@ -60,9 +72,14 @@ export function BranchPrices({ productId }: { productId?: number }) {
       const result = (await response.json()) as { message?: string; error?: string };
       if (!response.ok) throw new Error(result.error);
       setData({ ...data, branches: data.branches.map((branch) => ({ ...branch, price: drafts[branch.id]?.trim() ? Number(Number(drafts[branch.id]).toFixed(2)) : null })) });
+      setFailed(false);
       setMessage(result.message ?? "Guardado.");
+      return "";
     } catch (error) {
-      setMessage(error instanceof Error && error.message ? error.message : "No se pudo guardar.");
+      const reason = error instanceof Error && error.message ? error.message : "No se pudo guardar.";
+      setFailed(true);
+      setMessage(reason);
+      return reason;
     }
   }
 
