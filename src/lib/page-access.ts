@@ -39,6 +39,7 @@ const pages: [prefix: string, modules: string[]][] = [
   ["/finanzas", ["finanzas"]],
   ["/siat", ["impuestos"]],
   ["/administracion/auditoria", ["usuariosyroles"]],
+  ["/administracion/en-linea", ["usuariosyroles"]],
 ];
 
 const catalogTabs: Record<string, string> = {

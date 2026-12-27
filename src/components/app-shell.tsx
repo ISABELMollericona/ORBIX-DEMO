@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { LogoutButton } from "@/components/logout-button";
 import { MobileNav } from "@/components/mobile-nav";
 import { HeaderSiat } from "@/components/header-siat";
+import { PresenceBeacon } from "@/components/presence-beacon";
 import { useTouchLayout } from "@/lib/use-touch-layout";
 import { useStickySearch } from "@/lib/use-sticky-search";
 import {
@@ -193,6 +194,7 @@ const navigation: { title: string; items: NavEntry[] }[] = [
     title: "Administración",
     items: [
       { label: "Panel de administración", href: "/administracion", permission: "usuariosyroles", icon: LayoutDashboard },
+      { label: "Usuarios en línea", href: "/administracion/en-linea", permission: "usuariosyroles", icon: Activity },
       { label: "Auditoría", href: "/administracion/auditoria", permission: "usuariosyroles", icon: ClipboardList },
       { label: "Seguridad", href: "/administracion/seguridad", permission: "usuariosyroles", icon: ShieldCheck },
     ],
@@ -663,6 +665,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="orbix-shell min-h-screen">
+      <PresenceBeacon pantalla={currentModule} />
       {mobileOpen && (
         <button
           aria-label="Cerrar menú"

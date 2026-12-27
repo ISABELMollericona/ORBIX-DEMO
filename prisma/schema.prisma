@@ -1456,3 +1456,19 @@ model DetallePedido {
 
   @@map("detalle_pedidos")
 }
+
+// Qué está haciendo cada sesión abierta (pantalla «Usuarios en línea»). Una fila por sesión.
+model PresenciaSesion {
+  sesionId          String    @id @map("sesion_id")
+  usuarioId         Int       @map("usuario_id")
+  sucursalId        Int?      @map("sucursal_id")
+  pantalla          String
+  detalle           String?
+  ultimaAccion      String?   @map("ultima_accion")
+  ultimaAccionEn    DateTime? @map("ultima_accion_en")
+  ultimaInteraccion DateTime  @map("ultima_interaccion")
+  vistoEn           DateTime  @map("visto_en")
+
+  @@index([vistoEn])
+  @@map("presencia_sesion")
+}

@@ -34,6 +34,7 @@ const panelDetails: Record<PanelSection, {
     permission: "usuarios",
     links: [
       { href: "/usuarios", label: "Usuarios y roles", description: "Administra cuentas, roles y permisos.", icon: Users },
+      { href: "/administracion/en-linea", label: "Usuarios en línea", description: "Mira quién está conectado y qué está haciendo.", icon: Users },
       { href: "/administracion/seguridad", label: "Seguridad", description: "Revisa sesiones, accesos e intentos de inicio.", icon: Settings2 },
       { href: "/administracion/auditoria", label: "Auditoría", description: "Consulta los eventos registrados en el sistema.", icon: ClipboardList },
     ],
