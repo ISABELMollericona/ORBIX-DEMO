@@ -576,6 +576,21 @@ export function AppShell({ children }: { children: ReactNode }) {
   }
 
   // branchId 0 = «Todas (consolidado)».
+  // Cada guardado dice con qué sucursal se cargó esta pantalla (ver src/proxy.ts).
+  const shownBranch = branchContext ? (branchContext.consolidated ? 0 : branchContext.selectedBranchId) : null;
+  useEffect(() => {
+    if (shownBranch === null) return;
+    const original = window.fetch;
+    window.fetch = (input, init) => {
+      const url = typeof input === "string" ? input : "";
+      if (!url.startsWith("/api/") || !init?.method || init.method === "GET") return original(input, init);
+      const headers = new Headers(init.headers);
+      headers.set("x-orbix-sucursal", String(shownBranch));
+      return original(input, { ...init, headers });
+    };
+    return () => { window.fetch = original; };
+  }, [shownBranch]);
+
   async function changeBranch(branchId: number) {
     if (!Number.isSafeInteger(branchId) || branchId < 0) {
       setBranchContextError("Selecciona una sucursal válida.");

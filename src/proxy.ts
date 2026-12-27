@@ -72,6 +72,18 @@ function htmlError(code: 403 | 503, message: string) {
 // «Todas (consolidado)» es de solo lectura (como CHAVIX): no se registra nada en sus módulos.
 const branchBoundWrites = /^\/api\/(ventas|caja|compras|pedidos|inventario(?!\/alertas)|lotes|traspasos|cotizaciones|devoluciones|facturas(?!\/\d+\/enviar-correo)|notas-credito-debito|finanzas|contabilidad\/asientos)(\/|$)/;
 
+// Rutas que registran en la sucursal elegida. La pantalla envía con qué sucursal se cargó; si la
+// cambiaron en otra pestaña, no se guarda en la sucursal equivocada. Ventas y caja no: usan la de la caja.
+const selectedBranchWrites = /^\/api\/(compras|pedidos|inventario(?!\/alertas)|traspasos|contabilidad\/asientos)(\/|$)/;
+
+function branchChangedElsewhere(request: NextRequest) {
+  if (["GET", "HEAD", "OPTIONS"].includes(request.method)) return false;
+  if (!selectedBranchWrites.test(request.nextUrl.pathname)) return false;
+  const shown = request.headers.get("x-orbix-sucursal");
+  const selected = request.cookies.get("orbix-sucursal-id")?.value;
+  return shown !== null && selected !== undefined && shown !== selected;
+}
+
 async function blockedByConsolidatedView(request: NextRequest, userId: number) {
   if (["GET", "HEAD", "OPTIONS"].includes(request.method)) return false;
   if (request.cookies.get("orbix-sucursal-id")?.value !== "0") return false;
@@ -99,6 +111,12 @@ export async function proxy(request: NextRequest) {
       return NextResponse.json(
         { error: "Está en la vista consolidada (todas las sucursales). Elija una sucursal para operar." },
         { status: 422 },
+      );
+    }
+    if (branchChangedElsewhere(request)) {
+      return NextResponse.json(
+        { error: "La sucursal activa cambió en otra pestaña. Recargue la página antes de guardar." },
+        { status: 409 },
       );
     }
     // Las rutas API validan su propio permiso; aquí se bloquea abrir la pantalla.

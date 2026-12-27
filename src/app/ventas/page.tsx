@@ -81,20 +81,40 @@ const chargeKey = "orbix_cobro";
 const customerKey = "orbix_cliente_venta";
 const discountKey = "orbix_descuento_venta";
 
+// Identifica esta pestaña: dos cajas iguales cobrando a la vez son dos ventas.
+let tabMark = "";
+
 // Marca de un cobro. Si falla la señal y se vuelve a cobrar lo mismo (hasta 10 minutos
 // después), se manda la misma marca y el servidor no crea otra venta.
 function chargeId(sale: string) {
+  tabMark ||= String(Math.random());
   try {
-    const last = JSON.parse(window.localStorage.getItem(chargeKey) ?? "null") as { sale: string; id: string; at: number } | null;
-    if (last && last.sale === sale && Date.now() - last.at < 600_000) return last.id;
+    const last = JSON.parse(window.localStorage.getItem(chargeKey) ?? "null") as { sale: string; id: string; at: number; tab?: string; busy?: boolean } | null;
+    // La marca de otra pestaña solo se reutiliza si aquel cobro ya no está en curso.
+    if (last && last.sale === sale && Date.now() - last.at < 600_000 && (!last.busy || last.tab === tabMark)) {
+      window.localStorage.setItem(chargeKey, JSON.stringify({ ...last, tab: tabMark, busy: true }));
+      return last.id;
+    }
   } catch {
     // Si lo guardado no se entiende, se crea una marca nueva.
   }
   // randomUUID no existe cuando se entra por la red local sin https.
   const id = window.crypto.randomUUID?.() ?? [Date.now(), Math.random(), Math.random()].map((part) => part.toString(36).replace(".", "")).join("-");
-  window.localStorage.setItem(chargeKey, JSON.stringify({ sale, id, at: Date.now() }));
+  window.localStorage.setItem(chargeKey, JSON.stringify({ sale, id, at: Date.now(), tab: tabMark, busy: true }));
   return id;
 }
+
+/** El cobro de esta pestaña terminó sin éxito: se puede reintentar con la misma marca. */
+function releaseCharge() {
+  try {
+    const last = JSON.parse(window.localStorage.getItem(chargeKey) ?? "null") as { tab?: string } | null;
+    if (last && last.tab === tabMark) window.localStorage.setItem(chargeKey, JSON.stringify({ ...last, busy: false }));
+  } catch {
+    // Sin marca legible no hay nada que liberar.
+  }
+}
+// Si se recarga o cierra la pestaña a media venta, el reintento usa la misma marca.
+if (typeof window !== "undefined") window.addEventListener("pagehide", releaseCharge);
 const daysUntil = (date: string) => Math.ceil((new Date(`${date}T12:00:00`).getTime() - Date.now()) / 86_400_000);
 
 export default function PointOfSalePage() {
@@ -620,6 +640,7 @@ export default function PointOfSalePage() {
     } catch (saleError) {
       setError(saleError instanceof Error ? saleError.message : "No se pudo registrar la venta.");
     } finally {
+      releaseCharge();
       sellingRef.current = false;
       setSelling(false);
     }
