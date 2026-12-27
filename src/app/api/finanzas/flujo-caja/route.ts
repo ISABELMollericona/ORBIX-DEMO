@@ -70,7 +70,7 @@ export async function GET(request: Request) {
   const debtPayments = { sucursalId, OR: [{ tipo: "INGRESO", referencia: { startsWith: "CXC#" } }, { tipo: "EGRESO", referencia: { startsWith: "CXP#" }, NOT: { referencia: { in: credit.voided } } }] };
 
   const [sales, purchases, manual, prevSales, prevPurchases, prevManual, settlements, prevSettlements] = await Promise.all([
-    !tipo || tipo === "VENTA"
+    !concepto && (!tipo || tipo === "VENTA")
       ? prisma.factura.findMany({
           where: {
             ...salesWhere,
@@ -84,7 +84,7 @@ export async function GET(request: Request) {
           },
         })
       : [],
-    !tipo || tipo === "COMPRA"
+    !concepto && (!tipo || tipo === "COMPRA")
       ? prisma.compra.findMany({
           where: {
             ...purchasesWhere,
@@ -124,6 +124,7 @@ export async function GET(request: Request) {
             createdAt: { gte: from, lte: to },
             ...(tipo ? { tipo: tipo === "VENTA" ? "INGRESO" : "EGRESO" } : {}),
             ...(metodo ? { metodoPago: { contains: metodo, mode: "insensitive" as const } } : {}),
+            ...(concepto ? { concepto: { contains: concepto, mode: "insensitive" as const } } : {}),
           },
         })
       : [],

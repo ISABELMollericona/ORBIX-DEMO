@@ -60,6 +60,8 @@ export function buildAuditoriaWhere(params: URLSearchParams): Prisma.AuditoriaSy
 
 type FilaBd = { id: number; tabla: string; accion: string; registroId: number | null; datosAntes: unknown; datosDespues: unknown; idUsuario: number | null; ip: string | null; createdAt: Date };
 
+export const ipDePeticion = (request: Request) => request.headers.get("x-forwarded-for")?.split(",")[0]?.trim().slice(0, 100) ?? null;
+
 export function ipDeFila(r: FilaBd) {
   const d = r.datosDespues as { ip?: unknown } | null;
   return r.ip ?? (d && typeof d.ip === "string" ? d.ip : null);

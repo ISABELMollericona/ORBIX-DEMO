@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { availableStock, brandNames } from "../lookups";
+import { availableStock, brandNames, movementDate, movementDateWhere } from "../lookups";
 import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
@@ -58,6 +58,7 @@ export async function GET(request: Request) {
       prisma.lote.findMany({
         where: {
           sucursalId: branchId,
+          producto: { estado: "ACTIVO" },
           estado: { not: "DESCARTADO" },
           fechaVencimiento: range === "vencido" ? { lt: start } : { gte: start, lte: addMonths(day, months) },
         },
@@ -71,7 +72,7 @@ export async function GET(request: Request) {
           stockLotes: { select: { cantidad: true } },
         },
       }),
-      prisma.lote.count({ where: { sucursalId: branchId, estado: { not: "DESCARTADO" }, fechaVencimiento: { lt: start } } }),
+      prisma.lote.count({ where: { sucursalId: branchId, producto: { estado: "ACTIVO" }, estado: { not: "DESCARTADO" }, fechaVencimiento: { lt: start } } }),
     ]);
     return NextResponse.json({
       expired,
@@ -91,6 +92,7 @@ export async function GET(request: Request) {
   const [products, brands, stock] = await Promise.all([prisma.producto.findMany({
     where: {
       controlInventario: true,
+      estado: "ACTIVO",
       ...(id(params.get("marca")) ? { idMarca: id(params.get("marca")) } : {}),
       ...(id(params.get("subcategoria")) ? { idSubcategoria: id(params.get("subcategoria")) } : {}),
       ...(category ? { OR: [{ subcategoria: { idCategoria: category } }, { idSubcategoria: null, idCategoria: category }] } : {}),
@@ -142,9 +144,10 @@ export async function GET(request: Request) {
       where: {
         sucursalId: branchId,
         idProducto: { in: ids },
-        createdAt: { gte: new Date(`${from}T00:00:00.000-04:00`), lte: new Date(`${to}T23:59:59.999-04:00`) },
+        // Sin fecha final: lo posterior al rango sirve para calcular la cantidad anterior.
+        ...movementDateWhere(from),
       },
-      select: { idProducto: true, tipo: true, subtipo: true, cantidad: true, stockAnterior: true, stockPosterior: true },
+      select: { idProducto: true, tipo: true, subtipo: true, cantidad: true, stockAnterior: true, stockPosterior: true, fechaDocumento: true, createdAt: true },
     }),
     prisma.lote.groupBy({
       by: ["idProducto"],
@@ -155,6 +158,8 @@ export async function GET(request: Request) {
 
   // Cada movimiento cuenta en una sola columna; las anulaciones restan de la suya.
   const totals = new Map<number, { compras: number; ingresos: number; ventas: number; salidas: number }>();
+  const sinceStart = new Map<number, number>();
+  const rangeEnd = new Date(`${to}T23:59:59.999-04:00`);
   for (const movement of movements) {
     const total = totals.get(movement.idProducto) ?? { compras: 0, ingresos: 0, ventas: 0, salidas: 0 };
     totals.set(movement.idProducto, total);
@@ -162,7 +167,11 @@ export async function GET(request: Request) {
     const sign = movement.tipo === "AJUSTE"
       ? Math.sign(Number(movement.stockPosterior ?? 0) - Number(movement.stockAnterior ?? 0))
       : movement.tipo === "INGRESO" ? 1 : -1;
-    if (movement.subtipo?.includes("COMPRA")) total.compras += sign * amount;
+    sinceStart.set(movement.idProducto, (sinceStart.get(movement.idProducto) ?? 0) + sign * amount);
+    if (movementDate(movement) > rangeEnd) continue;
+    // Un traspaso cancelado no salió: resta de salidas en vez de contar como ingreso.
+    if (movement.subtipo === "TRASPASO_CANCELADO") total.salidas -= amount;
+    else if (movement.subtipo?.includes("COMPRA")) total.compras += sign * amount;
     else if (movement.subtipo?.includes("VENTA") && movement.subtipo !== "DEVOLUCION_VENTA") total.ventas -= sign * amount;
     else if (sign >= 0) total.ingresos += sign * amount;
     else total.salidas += amount;
@@ -176,7 +185,7 @@ export async function GET(request: Request) {
         id: row.id,
         codigo: row.codigo,
         nombre: row.nombre,
-        anterior: roundQuantity(Math.max(0, row.stock - total.compras - total.ingresos + total.ventas + total.salidas)),
+        anterior: roundQuantity(Math.max(0, row.stock - (sinceStart.get(row.id) ?? 0))),
         compras: roundQuantity(total.compras),
         ingresos: roundQuantity(total.ingresos),
         ventas: roundQuantity(total.ventas),

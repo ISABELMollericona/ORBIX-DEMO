@@ -53,6 +53,11 @@ function daysLeft(value: string | null) {
   return Math.round((Date.parse(`${value.slice(0, 10)}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000);
 }
 
+// Un lote descartado o sin existencia sigue en la lista, pero no suma ni alerta.
+function hasStock(lot: Lot) {
+  return lot.estado !== "DESCARTADO" && lot.cantidadDisponible > 0;
+}
+
 export default function LotsPage() {
   const touchLayout = useTouchLayout();
   const [branches, setBranches] = useState<Branch[]>([]);
@@ -119,8 +124,7 @@ export default function LotsPage() {
   }, [branchId, refreshVersion]);
 
   const withDays = lots.map((lot) => ({ lot, days: daysLeft(lot.fechaVencimiento) }));
-  // Un lote descartado sigue en la lista, pero ya no suma en las tarjetas ni se vuelve a descartar.
-  const current = withDays.filter(({ lot }) => lot.estado !== "DESCARTADO");
+  const current = withDays.filter(({ lot }) => hasStock(lot));
   const expired = current.filter(({ days }) => days !== null && days < 0).length;
   const soon = current.filter(({ days }) => days !== null && days >= 0 && days < 30).length;
 
@@ -133,6 +137,7 @@ export default function LotsPage() {
     if (filters.product && String(lot.producto.id) !== filters.product) return false;
     if (filters.from && (!expiry || expiry < filters.from)) return false;
     if (filters.to && (!expiry || expiry > filters.to)) return false;
+    if (status !== "todos" && !hasStock(lot)) return false;
     if (status === "vencidos") return days !== null && days < 0;
     if (status === "proximos") return days !== null && days >= 0 && days < 30;
     return true;
@@ -246,7 +251,9 @@ export default function LotsPage() {
                       <td className="px-5 py-3.5">{formatDate(lot.fechaVencimiento)}</td>
                       <td className="px-5 py-3.5 tabular-nums">{days === null ? "—" : `${days} días`}</td>
                       <td className="px-5 py-3.5">
-                        {days !== null && days < 30 && (
+                        {!hasStock(lot) ? (
+                          <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[10px] font-semibold text-slate-600">{lot.estado === "DESCARTADO" ? "DESCARTADO" : "AGOTADO"}</span>
+                        ) : days !== null && days < 30 && (
                           <span className={`rounded-full px-2.5 py-1 text-[10px] font-semibold ${days < 0 ? "bg-rose-100 text-rose-800" : days < 7 ? "bg-orange-100 text-orange-800" : "bg-amber-100 text-amber-800"}`}>
                             {days < 0 ? "VENCIDO" : days < 7 ? "CRÍTICO" : "PRÓXIMO"}
                           </span>
@@ -267,7 +274,7 @@ export default function LotsPage() {
             {touchLayout === "mobile" && (
               <ul className="gd-cards">
                 {shown.map(({ lot, days }) => {
-                  const tone = days === null ? "gd-lot-ok" : days < 0 ? "gd-lot-expired" : days < 7 ? "gd-lot-critical" : days < 30 ? "gd-lot-soon" : "gd-lot-ok";
+                  const tone = !hasStock(lot) || days === null ? "gd-lot-ok" : days < 0 ? "gd-lot-expired" : days < 7 ? "gd-lot-critical" : days < 30 ? "gd-lot-soon" : "gd-lot-ok";
                   return (
                     <li key={lot.id} className={`gd-card ${tone}`}>
                       <div className="gd-card-head">
@@ -304,7 +311,9 @@ export default function LotsPage() {
                         <div>
                           <dt>Alerta</dt>
                           <dd>
-                            {days !== null && days < 30 ? (
+                            {!hasStock(lot) ? (
+                              <span className="gd-badge">{lot.estado === "DESCARTADO" ? "DESCARTADO" : "AGOTADO"}</span>
+                            ) : days !== null && days < 30 ? (
                               <span className={`gd-badge ${days < 0 ? "gd-badge-bad" : "gd-badge-warn"}`}>
                                 {days < 0 ? "VENCIDO" : days < 7 ? "CRÍTICO" : "PRÓXIMO"}
                               </span>

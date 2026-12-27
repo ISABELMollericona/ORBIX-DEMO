@@ -25,14 +25,18 @@ const salesWhere = ({ from, to, branchIds }: Range) => ({
 async function salesByProduct(range: Range) {
   const lines = await prisma.detalleFactura.findMany({
     where: { factura: salesWhere(range) },
-    select: { idProducto: true, cantidad: true, subtotal: true, producto: { select: { nombre: true, precioCompra: true } } },
+    select: { idFactura: true, idProducto: true, cantidad: true, subtotal: true, factura: { select: { total: true } }, producto: { select: { nombre: true, precioCompra: true } } },
   });
+  // El descuento general está en la factura, no en las líneas: se reparte en proporción para que el ingreso sea lo cobrado.
+  const gross = new Map<number, number>();
+  for (const line of lines) gross.set(line.idFactura, (gross.get(line.idFactura) ?? 0) + num(line.subtotal));
   const byProduct = new Map<number, { id: number; nombre: string; costo: number; unidades: number; ingresos: number }>();
   for (const line of lines) {
     const item = byProduct.get(line.idProducto)
       ?? { id: line.idProducto, nombre: line.producto.nombre, costo: num(line.producto.precioCompra), unidades: 0, ingresos: 0 };
     item.unidades += num(line.cantidad);
-    item.ingresos += num(line.subtotal);
+    const invoiceGross = gross.get(line.idFactura) ?? 0;
+    item.ingresos += invoiceGross > 0 ? (num(line.subtotal) * num(line.factura.total)) / invoiceGross : 0;
     byProduct.set(line.idProducto, item);
   }
   return [...byProduct.values()];

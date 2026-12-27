@@ -1,3 +1,4 @@
+import { ipDePeticion } from "@/lib/auditoria-utils";
 import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { getBranchPrices } from "@/lib/branch-prices";
@@ -657,6 +658,7 @@ export async function POST(request: Request) {
             data: {
               tabla: "facturas",
               accion: "CREAR_VENTA",
+              ip: ipDePeticion(request),
               registroId: invoice.id,
               idUsuario: userId,
               datosDespues: { envio: requestId, total: netTotalCents / 100 },

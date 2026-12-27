@@ -73,7 +73,7 @@ function periodRange(period: string) {
   }
   return { from: end, to: end };
 }
-const sum = (items: Purchase[], key: "total" | "subTotal" | "giftCard" | "discount" | "payable" | "paid" | "balance") =>
+const sum = (items: Purchase[], key: "total" | "subTotal" | "giftCard" | "discount" | "payable" | "paid" | "balance" | "ice" | "iehd" | "ipj" | "rates" | "notSubject" | "exempt" | "zeroRate") =>
   items.reduce((value, item) => value + item[key], 0);
 
 export default function PurchaseReportsPage() {
@@ -193,7 +193,7 @@ export default function PurchaseReportsPage() {
     if (activeReport === "registro") {
       await exportXlsx([
         ["NIT", "Razón Social", "Cód. Autorización", "Nro Factura", "Nro. DUI/DIM", "Fecha Factura", "Importe Total", "Importe ICE", "Importe IEHD", "Importe IPJ", "Tasas", "Otr NoSuje CF", "Imp. Exentos", "Imp. TasaCero", "Sub Total"],
-        ...loaded.map((c) => [c.nit, c.name, c.authorization, c.invoice, c.customs, c.date, c.total, c.ice, c.iehd, c.ipj, c.rates, c.notSubject, c.exempt, c.zeroRate, c.subTotal]),
+        ...totalsSource.map((c) => [c.nit, c.name, c.authorization, c.invoice, c.customs, c.date, c.total, c.ice, c.iehd, c.ipj, c.rates, c.notSubject, c.exempt, c.zeroRate, c.subTotal]),
       ], "registro_compras", "Registro");
     } else if (activeReport === "informe") {
       await exportXlsx([
@@ -257,9 +257,11 @@ export default function PurchaseReportsPage() {
             rows: rows.map((c) => [showDate(c.date), c.invoice, trunc(c.nit, 10), c.name, num(c.payable), num(c.paid), num(c.balance), c.paymentMethod, c.days, showDate(c.dueDate), c.overdueDays, c.overdueNote, c.user]),
           };
 
-  const registroTotals: Array<[string, number]> = [
-    ["ICE", 0], ["IEHD", 0], ["IPJ", 0], ["Tasas", 0], ["No Sujeto", 0], ["Exentos", 0], ["Tasa Cero", 0],
-  ];
+  const registroTotals: Array<[string, number]> = ([
+    ["ICE", "ice"], ["IEHD", "iehd"], ["IPJ", "ipj"], ["Tasas", "rates"], ["No Sujeto", "notSubject"], ["Exentos", "exempt"], ["Tasa Cero", "zeroRate"],
+  ] as const).map(([label, key]) => [label, sum(totalsSource, key)]);
+  // Base del crédito fiscal: el importe menos lo que no lo genera (impuestos, exentos, descuentos y gift card).
+  const creditBase = Math.max(0, sum(totalsSource, "total") - sum(totalsSource, "discount") - sum(totalsSource, "giftCard") - registroTotals.reduce((value, [, amount]) => value + amount, 0));
   const control = "h-8 rounded border border-slate-300 bg-white px-2 text-sm";
 
   return (
@@ -371,7 +373,7 @@ export default function PurchaseReportsPage() {
                 </thead>
                 <tbody>
                   {table.rows.map((row, index) => (
-                    <tr key={rows[index].id} className="hover:bg-emerald-50">
+                    <tr key={rows[index].id} title={rows[index].status === "ANULADO" ? "Compra anulada" : undefined} className={`hover:bg-emerald-50 ${activeReport === "registro" && rows[index].status === "ANULADO" ? "text-slate-400 line-through" : ""}`}>
                       {row.map((value, cell) => <td key={cell} data-label={touchLayout !== "desktop" ? table.headers[cell] : undefined} className="whitespace-nowrap border border-slate-200 px-2 py-1">{value}</td>)}
                     </tr>
                   ))}
@@ -409,8 +411,8 @@ export default function PurchaseReportsPage() {
                 <div className="flex justify-end gap-4 text-slate-500">
                   <span className="text-red-600">Descuentos/Bonificaciones: <strong>{num(sum(totalsSource, "discount"))}</strong></span>
                   <span className="text-emerald-700">Gift Card: <strong>{num(sum(totalsSource, "giftCard"))}</strong></span>
-                  <span>Base CF: <strong>{num(0)}</strong></span>
-                  <span>Crédito Fiscal: <strong>{num(Math.round(sum(totalsSource, "total") * 13) / 100)}</strong></span>
+                  <span>Base CF: <strong>{num(creditBase)}</strong></span>
+                  <span>Crédito Fiscal: <strong>{num(Math.round(creditBase * 13) / 100)}</strong></span>
                 </div>
               )}
             </div>

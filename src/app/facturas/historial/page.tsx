@@ -5,7 +5,7 @@ import { PrintFormatSelector } from "@/components/print-format-selector";
 import { comprobanteTicketHtml } from "@/lib/impresion/ventas-ticket";
 import { PrintPreview } from "@/components/print-preview";
 import { empresaActual, fetchEmpresaImpresion } from "@/lib/impresion/empresa-cliente";
-import { comprobanteCartaHtml } from "@/lib/impresion/ventas-carta";
+import { comprobanteCartaHtml, descuentosComprobante } from "@/lib/impresion/ventas-carta";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import {
   ChevronLeft,
@@ -196,6 +196,22 @@ export default function InvoiceHistoryPage() {
         icon: <Eye size={14} />,
         onSelect: () => { void openInvoiceDetails(invoice.id); },
       },
+      // En celular y tablet los botones del pie quedan debajo de todas las fichas.
+      ...(mobileCards
+        ? [
+            {
+              label: "Imprimir",
+              icon: <Printer size={14} />,
+              onSelect: () => { setSelectedInvoiceId(invoice.id); setChooseFormat(true); },
+            },
+            {
+              label: "Anular factura",
+              icon: <X size={14} />,
+              disabled: invoice.estado.startsWith("ANULADA"),
+              onSelect: () => { setCancelTarget(invoice); setCancelReason(""); setCancelError(""); setNotice(""); },
+            },
+          ]
+        : []),
       ...(retryAnulation || retryEmission
         ? [{
             label: retryAnulation ? "Reintentar anulación en SIAT" : "Reintentar emisión en SIAT",
@@ -830,8 +846,8 @@ export default function InvoiceHistoryPage() {
                     </table>
                   </div>
                   <dl className="ml-auto grid max-w-sm grid-cols-2 gap-x-5 gap-y-1 text-xs">
-                    <dt className="text-slate-500">Subtotal</dt><dd className="text-right tabular-nums">{money.format(detail.total)}</dd>
-                    <dt className="text-slate-500">Descuento</dt><dd className="text-right tabular-nums">-{money.format(detail.descuento)}</dd>
+                    <dt className="text-slate-500">Subtotal</dt><dd className="text-right tabular-nums">{money.format(descuentosComprobante(detail).subtotal)}</dd>
+                    <dt className="text-slate-500">Descuento</dt><dd className="text-right tabular-nums">-{money.format(descuentosComprobante(detail).descuento)}</dd>
                     <dt className="border-t border-slate-200 pt-1 font-semibold">Total</dt><dd className="border-t border-slate-200 pt-1 text-right font-semibold tabular-nums">{money.format(detail.montoTotal)}</dd>
                     <dt className="text-slate-500">Pago ({detail.metodoPago})</dt><dd className="text-right tabular-nums">{money.format(detail.montoPago)}</dd>
                     <dt className="text-slate-500">Cambio</dt><dd className="text-right tabular-nums">{money.format(detail.cambio)}</dd>
@@ -856,14 +872,14 @@ export default function InvoiceHistoryPage() {
                 <>
                   <p className="text-xs text-slate-500">Escribe el correo del destinatario. Se enviará el documento seleccionado.</p>
                   <label className="block text-xs font-medium text-slate-600">
-                    Correo electrónico
+                    Correo electrónico <span className="text-rose-600">*</span>
                     <input type="email" maxLength={254} autoComplete="email" value={shareTo} onChange={(event) => setShareTo(event.target.value)} className="mt-1 h-9 w-full rounded-md border border-slate-300 px-2.5 text-sm" />
                   </label>
                 </>
               ) : (
                 <>
                   <label className="block text-xs font-medium text-slate-600">
-                    Número de WhatsApp
+                    Número de WhatsApp <span className="text-rose-600">*</span>
                     <input type="tel" inputMode="tel" maxLength={25} placeholder="Ej.: 71234567 o 59171234567" value={shareTo} onChange={(event) => setShareTo(event.target.value)} className="mt-1 h-9 w-full rounded-md border border-slate-300 px-2.5 text-sm" />
                     <small className="mt-1 block text-slate-500">Celulares de Bolivia de 8 dígitos se completan con 591. Para otro país escribe su código.</small>
                   </label>

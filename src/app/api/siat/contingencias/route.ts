@@ -4,6 +4,7 @@ import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
 import { decryptSiatCredential, isSiatCredentialEncrypted } from "@/lib/siat-credentials";
+import { formatDateTime } from "@/lib/siat-inspector";
 
 // Datos del Panel SIAT (Contingencias — Envío por Paquete), como /api/siat/contingencias/* de CHAVIX.
 const eventNames: Record<number, string> = {
@@ -15,8 +16,8 @@ const eventNames: Record<number, string> = {
   6: "Cambio de Infraestructura o Falla de Hardware",
   7: "Corte de Suministro de Energía Eléctrica",
 };
-const pad = (n: number) => String(n).padStart(2, "0");
-const stamp = (d: Date | null) => d ? `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}` : null;
+// Hora de Bolivia (el servidor publicado está en UTC).
+const stamp = (d: Date | null) => formatDateTime(d)?.slice(0, 16) ?? null;
 const plain = (value: string | null | undefined) => {
   if (!value) return "";
   try { return isSiatCredentialEncrypted(value) ? decryptSiatCredential(value) : value; } catch { return ""; }

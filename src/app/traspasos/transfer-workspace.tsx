@@ -27,6 +27,9 @@ const statusLabels: Record<string, string> = { EN_TRANSITO: "En tránsito", RECI
 const productList = (transfer: Transfer) =>
   transfer.detalles.map((detail) => `${detail.producto.nombre} (${detail.cantidad})`).join(", ");
 type TransferLine = { productId: number; quantity: number };
+// Fecha de Bolivia, no la UTC (después de las 20:00 salía el día siguiente).
+const dayFormat = new Intl.DateTimeFormat("en-CA", { timeZone: "America/La_Paz" });
+const localDay = (value: string) => dayFormat.format(new Date(value));
 
 export function TransferWorkspace() {
   const layout = useTouchLayout();
@@ -105,7 +108,7 @@ export function TransferWorkspace() {
       headers: ["ID", "Fecha", "Origen", "Destino", "Productos", "Estado"],
       rows: shownTransfers.map((transfer) => [
         transfer.id,
-        transfer.createdAt.slice(0, 10),
+        localDay(transfer.createdAt),
         transfer.sucursalOrigen.nombre,
         transfer.sucursalDestino.nombre,
         productList(transfer),
@@ -287,7 +290,7 @@ export function TransferWorkspace() {
                 {shownTransfers.map((transfer) => (
                   <article key={transfer.id} className="ge-card">
                     <header>
-                      <strong>Traspaso #{transfer.id}<small>{transfer.createdAt.slice(0, 10)}</small></strong>
+                      <strong>Traspaso #{transfer.id}<small>{localDay(transfer.createdAt)}</small></strong>
                       <span className="ge-badge" data-kind={transfer.estado}>{statusLabels[transfer.estado] ?? transfer.estado}</span>
                     </header>
                     <div className="ge-card-grid">
@@ -315,7 +318,7 @@ export function TransferWorkspace() {
                   {shownTransfers.map((transfer) => (
                     <tr key={transfer.id}>
                       <td className="px-4 py-3">{transfer.id}</td>
-                      <td className="whitespace-nowrap px-4 py-3">{transfer.createdAt.slice(0, 10)}</td>
+                      <td className="whitespace-nowrap px-4 py-3">{localDay(transfer.createdAt)}</td>
                       <td className="px-4 py-3">{transfer.sucursalOrigen.nombre}</td>
                       <td className="px-4 py-3">{transfer.sucursalDestino.nombre}</td>
                       <td className="px-4 py-3" title={transfer.observacion ?? ""}>{productList(transfer)}</td>

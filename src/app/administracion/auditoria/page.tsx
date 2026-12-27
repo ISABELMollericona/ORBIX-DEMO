@@ -48,7 +48,7 @@ export default function AuditPage() {
   const cambiar = (patch: Partial<{ desde: string; hasta: string; accion: string; modulo: string }>) => {
     const f = { desde, hasta, accion, modulo, ...patch };
     setDesde(f.desde); setHasta(f.hasta); setAccion(f.accion); setModulo(f.modulo);
-    void cargar(pagina, f);
+    void cargar(1, f);
   };
   const limpiar = () => { setDesde(""); setHasta(""); setAccion(""); setModulo(""); void cargar(1, { desde: "", hasta: "", accion: "", modulo: "" }); };
   const exportar = () => {

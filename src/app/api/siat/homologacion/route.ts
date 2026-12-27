@@ -1,3 +1,4 @@
+import { ipDePeticion } from "@/lib/auditoria-utils";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
@@ -20,7 +21,6 @@ export async function GET() {
         nombre: true,
         nombreGenerico: true,
         codigoProductoSin: true,
-        homologacion: { select: { codigoProductoSin: true, activo: true } },
       },
     }),
     prisma.siatProductoServicio.findMany({
@@ -34,7 +34,8 @@ export async function GET() {
     codigo: product.codigo,
     nombre: product.nombre,
     nombreGenerico: product.nombreGenerico,
-    effectiveCode: (product.homologacion?.activo ? product.homologacion.codigoProductoSin : null) ?? product.codigoProductoSin,
+    // El código vigente es el del producto: Productos también lo cambia y no toca la tabla de homologación.
+    effectiveCode: product.codigoProductoSin,
   }));
   const homologated = mapped.filter((product) => product.effectiveCode !== null).length;
   return NextResponse.json({
@@ -104,6 +105,7 @@ export async function POST(request: Request) {
           data: {
             tabla: "homologacion_productos",
             accion: "QUITAR_HOMOLOGACION",
+            ip: ipDePeticion(request),
             idUsuario: access.userId,
             datosAntes: { productIds },
             datosDespues: { productIds, productosActualizados: productUpdate.count, homologacionesEliminadas: homologationDelete.count },
@@ -138,6 +140,7 @@ export async function POST(request: Request) {
         data: {
           tabla: "homologacion_productos",
           accion: "ASIGNAR_HOMOLOGACION",
+            ip: ipDePeticion(request),
           idUsuario: access.userId,
           datosAntes: { productIds },
           datosDespues: { productIds, codigoProductoSin, codigoActividad },

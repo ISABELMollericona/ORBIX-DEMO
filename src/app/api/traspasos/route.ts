@@ -218,6 +218,9 @@ export async function POST(request: Request) {
             new Prisma.Decimal(0),
           );
           const previous = new Prisma.Decimal(stock.cantidadDisponible);
+          if (quantity.gt(previous)) {
+            throw new TransferError(`Inventario insuficiente para ${product.nombre} (hay ${previous.toString()}).`, 409);
+          }
           if (trackedQuantity.gt(previous)) {
             throw new TransferError(
               `Las cantidades por lote de ${product.nombre} superan la existencia registrada.`,

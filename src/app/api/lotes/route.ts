@@ -60,6 +60,8 @@ export async function GET(request: Request) {
                 estado: "ACTIVO",
                 fechaVencimiento: { lte: expiryLimit },
                 stockLotes: { some: { cantidad: { gt: 0 } } },
+                // Los productos inactivos no generan alertas.
+                producto: { estado: "ACTIVO" },
               }
             : {}),
         },

@@ -45,6 +45,7 @@ type Line = {
 type Movement = {
   id: number;
   motivo: string | null;
+  subtipo: string | null;
   tipoDocumento: string | null;
   cantidad: number;
   observacion: string | null;
@@ -82,7 +83,7 @@ const dateTime = (value: string) => new Date(value).toLocaleString("es-BO", {
   timeZone: "America/La_Paz", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
 });
 const number = (value: string) => Number.parseFloat(value) || 0;
-const capitalize = (value: string | null) => (value ? value.charAt(0).toUpperCase() + value.slice(1) : "N/A");
+const capitalize = (value: string | null) => (value ? (value.charAt(0).toUpperCase() + value.slice(1)).replaceAll("_", " ") : "N/A");
 
 const field = "h-9 rounded-lg border border-slate-200 bg-white px-2 text-sm text-slate-800 read-only:bg-slate-100 disabled:bg-slate-100";
 const th = "px-2 py-2 text-left text-xs font-semibold";
@@ -111,7 +112,7 @@ export function OutflowWorkspace() {
   const [configuredRate, setConfiguredRate] = useState("");
   const [barcode, setBarcode] = useState("");
   const [lines, setLines] = useState<Line[]>([]);
-  const [editing, setEditing] = useState<{ createdAt: string; locked: boolean } | null>(null);
+  const [editing, setEditing] = useState<{ createdAt: string; locked: boolean; other: boolean } | null>(null);
   const [saving, setSaving] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -189,6 +190,7 @@ export function OutflowWorkspace() {
 
   function reset() {
     setLines([]);
+    setDocumentType("Venta");
     setDocumentNumber("");
     setSavedDocument("");
     setNote("");
@@ -250,7 +252,7 @@ export function OutflowWorkspace() {
 
   async function save() {
     if (saving) return;
-    if (editing?.locked) return toast("Esta salida no puede editarse. Han pasado más de 24 horas desde su creación.", "error");
+    if (editing?.locked) return toast(editing.other ? "Esta salida se registró en otra pantalla y aquí solo se puede consultar." : "Esta salida no puede editarse. Han pasado más de 24 horas desde su creación.", "error");
     if (lines.length === 0) return toast("No hay productos en el detalle.", "warning");
     for (const line of lines) {
       const quantity = number(line.cantidad);
@@ -315,15 +317,17 @@ export function OutflowWorkspace() {
     const movements = result.movements as Movement[];
     const first = movements[0];
     const loadedAt = new Date().getTime();
-    const locked = loadedAt - new Date(first.createdAt).getTime() > 86_400_000;
+    // Ventas, traspasos y compras solo se consultan; las salidas manuales se muestran tal como se guardaron.
+    const other = first.subtipo !== "SALIDA_MANUAL";
+    const locked = other || loadedAt - new Date(first.createdAt).getTime() > 86_400_000;
     setNow(loadedAt);
-    setEditing({ createdAt: first.createdAt, locked });
+    setEditing({ createdAt: first.createdAt, locked, other });
     setDocumentType(documentTypes.includes(first.tipoDocumento ?? "") ? first.tipoDocumento! : capitalize(first.motivo));
     setNote(first.observacion ?? "");
     setSavedDocument(first.documentoReferencia ?? "");
     setDocumentNumber((first.documentoReferencia ?? "").replace(/^SA-?/i, ""));
-    setDate(first.fechaDocumento ?? new Intl.DateTimeFormat("en-CA", { timeZone: "America/La_Paz" }).format(new Date(first.createdAt)));
-    const savedRate = first.tipoCambio?.toFixed(2) ?? configuredRate;
+    setDate(first.fechaDocumento ?? (other ? new Intl.DateTimeFormat("en-CA", { timeZone: "America/La_Paz" }).format(new Date(first.createdAt)) : ""));
+    const savedRate = first.tipoCambio?.toFixed(2) ?? (other ? configuredRate : "");
     setRate(savedRate);
     const exchange = number(savedRate) || 1;
     setLines(movements.map((movement) => {
@@ -337,9 +341,10 @@ export function OutflowWorkspace() {
         nombre: movement.producto.nombre,
         cantidad: String(movement.cantidad),
         compra: (movement.costoUnitario ?? movement.producto.precioCompra).toFixed(2),
-        compraTc: (movement.precioCompraTc ?? (movement.costoUnitario ?? movement.producto.precioCompra) * exchange).toFixed(2),
-        venta: (movement.precioVenta ?? movement.producto.precioVenta).toFixed(2),
-        ventaTc: (movement.precioVentaTc ?? (movement.precioVenta ?? movement.producto.precioVenta) * exchange).toFixed(2),
+        // Lo que se dejó vacío sigue vacío al volver a abrir.
+        compraTc: movement.precioCompraTc?.toFixed(2) ?? (other ? ((movement.costoUnitario ?? movement.producto.precioCompra) * exchange).toFixed(2) : ""),
+        venta: movement.precioVenta?.toFixed(2) ?? (other ? movement.producto.precioVenta.toFixed(2) : ""),
+        ventaTc: movement.precioVentaTc?.toFixed(2) ?? (other ? ((movement.precioVenta ?? movement.producto.precioVenta) * exchange).toFixed(2) : ""),
         existencia: product?.existencia ?? 0,
         lotes: [...lots, ...saved],
         // Lo que ya salió sin lote vuelve a contar como disponible sin lote al editar.
@@ -458,7 +463,9 @@ export function OutflowWorkspace() {
             {editing && (
               <p className={`rounded-lg border px-2 py-1 text-center text-xs font-semibold sm:col-span-3 ${locked ? "border-rose-200 bg-rose-50 text-rose-800" : "border-emerald-200 bg-emerald-50 text-emerald-800"}`}>
                 {locked
-                  ? `NO EDITABLE - Pasaron ${Math.floor((now - new Date(editing.createdAt).getTime()) / 3_600_000)}h desde la creación`
+                  ? editing.other
+                    ? "SOLO CONSULTA - Se registró en otra pantalla"
+                    : `NO EDITABLE - Pasaron ${Math.floor((now - new Date(editing.createdAt).getTime()) / 3_600_000)}h desde la creación`
                   : `EDITABLE - Tiempo restante: ${Math.floor(minutesLeft / 60)}h ${minutesLeft % 60}m`}
               </p>
             )}
@@ -669,7 +676,7 @@ export function OutflowWorkspace() {
                     <tbody className="divide-y divide-slate-100">
                       {shownHistory.map((movement) => (
                         <tr key={movement.id} tabIndex={0} {...(mobile ? { onClick: () => { void openMovement(movement.id); setMtab("lineas"); } } : {})} onContextMenu={(event) => productMenu.open(event, products.find((product) => product.id === movement.idProducto))} title="Doble clic para ver el detalle" onDoubleClick={() => void openMovement(movement.id)} onKeyDown={(event) => { if (event.key === "Enter") void openMovement(movement.id); }} className="cursor-pointer hover:bg-emerald-50">
-                          <td className={td}>{movement.tipoDocumento || capitalize(movement.motivo)}</td>
+                          <td className={td}>{capitalize(movement.tipoDocumento || movement.motivo)}</td>
                           <td className={td}>{movement.fechaDocumento ? shortDay(movement.fechaDocumento) : dateTime(movement.createdAt)}</td>
                           <td className={td}>
                             {movement.observacion}

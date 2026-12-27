@@ -13,7 +13,7 @@ type Product = {
   codigoBarras: string | null;
   nombre: string;
   minimo: number;
-  cantidadPedido: number;
+  cantMinPedido: number | null;
   precioCompra: number;
   disponible: number;
 };
@@ -58,7 +58,8 @@ export default function ReorderSuggestionsPage() {
   const suggested = products
     .filter((product) => product.disponible < product.minimo)
     .map((product) => {
-      const sugerido = Math.max(0, product.cantidadPedido - product.disponible);
+      // Lo que falta para llegar al mínimo, sin bajar del pedido mínimo del producto.
+      const sugerido = Math.max(product.minimo - product.disponible, product.cantMinPedido ?? 0);
       return { ...product, sugerido, costoEstimado: sugerido * product.precioCompra };
     });
   const suggestionList = useShowMore(suggested, { resetKey: branchId });

@@ -13,8 +13,10 @@ export function UnitsView({ units }: { units: Unit[] }) {
   const touchLayout = useTouchLayout();
   const [query, setQuery] = useState("");
   const term = query.trim().toLocaleLowerCase("es");
+  // El estado se compara desde el inicio: «activo» no debe traer también las inactivas.
   const visible = units.filter((unit) =>
-    [unit.codigoSiat, unit.nombre, unit.abreviatura, unit.estado].join(" ").toLocaleLowerCase("es").includes(term),
+    [unit.codigoSiat, unit.nombre, unit.abreviatura].join(" ").toLocaleLowerCase("es").includes(term)
+      || unit.estado.toLocaleLowerCase("es").startsWith(term),
   );
 
   return (
@@ -90,6 +92,9 @@ export function UnitsView({ units }: { units: Unit[] }) {
                     </td>
                   </tr>
                 ))}
+                {!visible.length && (
+                  <tr><td colSpan={4} className="px-3.5 py-6 text-center text-slate-500">Sin resultados</td></tr>
+                )}
               </tbody>
             </table>
           </div>

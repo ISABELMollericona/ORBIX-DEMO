@@ -36,7 +36,7 @@ type SavedNote = {
   descuentoGeneral: string | null;
   totalFactura: string | null;
   descuentoDevolucion: string | null;
-  detalles: { id: number; seccion: string; idProducto: number | null; descripcion: string | null; cantidad: string; precioUnitario: string; subtotal: string }[];
+  detalles: { id: number; seccion: string; idProducto: number | null; descripcion: string | null; cantidad: string; precioUnitario: string; subtotal: string; marca: string; unidad: string }[];
 };
 
 const siatPending = "El envío de notas ante el SIN todavía no está conectado en ORBIX.";
@@ -148,8 +148,8 @@ export default function CreditDebitNotesPage() {
     const toItem = (line: SavedNote["detalles"][number]): Item => ({
       productId: line.idProducto ?? -line.id,
       nombre: line.descripcion ?? "",
-      marca: "",
-      unidad: "",
+      marca: line.marca,
+      unidad: line.unidad,
       cantidad: Number(line.cantidad),
       precio: Number(line.precioUnitario),
       descuento: Math.max(0, Number(line.cantidad) * Number(line.precioUnitario) - Number(line.subtotal)),
@@ -347,7 +347,7 @@ export default function CreditDebitNotesPage() {
                       <button type="button" className="ga-row-button ga-row-button-bad" aria-label={`Quitar ${row.nombre}`} onClick={() => setReturns((current) => current.filter((line) => line.productId !== row.productId))}>Quitar</button>
                     )
                   ) : (
-                    <button type="button" className="ga-row-button" aria-label={`Agregar ${row.nombre} a la devolución`} onClick={() => addReturn(row)}>Agregar</button>
+                    savedId === null && <button type="button" className="ga-row-button" aria-label={`Agregar ${row.nombre} a la devolución`} onClick={() => addReturn(row)}>Agregar</button>
                   )}
                 </td>
               )}
@@ -448,7 +448,7 @@ export default function CreditDebitNotesPage() {
           <aside className="w-[360px] shrink-0 space-y-2 rounded-lg border border-slate-300 bg-white p-2 text-xs ga-notes-aside">
             <div className="flex items-center gap-1" role="tablist">
               {(["nota", "venta"] as const).map((tab) => (
-                <button key={tab} type="button" role="tab" aria-selected={panelTab === tab} onClick={() => { setPanelRows([]); setPanelTab(tab); }} className={`h-8 rounded px-3 font-semibold ${panelTab === tab ? "bg-[var(--orbix-brand-soft)] text-[var(--orbix-brand)]" : "text-slate-600"}`}>
+                <button key={tab} type="button" role="tab" aria-selected={panelTab === tab} onClick={() => { if (tab !== panelTab) { setPanelRows([]); setPanelTab(tab); } }} className={`h-8 rounded px-3 font-semibold ${panelTab === tab ? "bg-[var(--orbix-brand-soft)] text-[var(--orbix-brand)]" : "text-slate-600"}`}>
                   {tab === "nota" ? "Nota" : "Venta"}
                 </button>
               ))}

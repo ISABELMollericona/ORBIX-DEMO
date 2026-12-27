@@ -1,3 +1,4 @@
+import { ipDePeticion } from "@/lib/auditoria-utils";
 import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { createAutomaticJournalEntry, decimalAmount, splitVat } from "@/lib/accounting";
@@ -39,7 +40,7 @@ async function loadSale(client: Client, id: number, branchIds: number[]) {
               controlInventario: true,
               presentacion: true,
               marca: { select: { nombre: true } },
-              stock: { where: { sucursalId: { in: branchIds } }, select: { cantidadDisponible: true } },
+              stock: { where: { sucursalId: { in: branchIds } }, select: { sucursalId: true, cantidadDisponible: true } },
             },
           },
         },
@@ -64,7 +65,7 @@ async function loadSale(client: Client, id: number, branchIds: number[]) {
       unidad: line.producto.presentacion ?? "",
       precio: Number(line.precioUnitario),
       vencimiento: current?.vencimiento ?? line.lote?.fechaVencimiento ?? null,
-      existencia: line.producto.stock.reduce((sum, stock) => sum + Number(stock.cantidadDisponible), 0),
+      existencia: line.producto.stock.filter((stock) => stock.sucursalId === invoice.sucursalId).reduce((sum, stock) => sum + Number(stock.cantidadDisponible), 0),
       devuelto: returned.get(line.idProducto) ?? 0,
       cantidad: (current?.cantidad ?? 0) + Number(line.cantidad),
       descuento: (current?.descuento ?? 0) + Math.max(0, gross - Number(line.subtotal)),
@@ -92,7 +93,8 @@ export async function GET(request: Request) {
         fecha: sale.invoice.fecha,
         nit: sale.invoice.nitCi,
         nombre: sale.invoice.nombreCliente,
-        importe: Number(sale.invoice.total),
+        // factura.total ya viene neto: el importe es lo pagado más el descuento general.
+        importe: (cents(sale.invoice.montoTotal) + cents(sale.invoice.descuento)) / 100,
         descuento: Number(sale.invoice.descuento),
         total: Number(sale.invoice.montoTotal),
         items: sale.items,
@@ -106,7 +108,20 @@ export async function GET(request: Request) {
       include: { detalles: { orderBy: { id: "asc" } } },
     });
     if (!note) return NextResponse.json({ error: "Nota no encontrada." }, { status: 404 });
-    return NextResponse.json({ note });
+    const products = await prisma.producto.findMany({
+      where: { id: { in: note.detalles.flatMap((line) => line.idProducto ?? []) } },
+      select: { id: true, presentacion: true, marca: { select: { nombre: true } } },
+    });
+    const byId = new Map(products.map((product) => [product.id, product]));
+    return NextResponse.json({
+      note: {
+        ...note,
+        detalles: note.detalles.map((line) => {
+          const product = byId.get(line.idProducto ?? 0);
+          return { ...line, marca: product?.marca?.nombre ?? "", unidad: product?.presentacion ?? "" };
+        }),
+      },
+    });
   }
 
   const from = params.get("desde") ?? "";
@@ -157,7 +172,7 @@ export async function GET(request: Request) {
   const notes = await prisma.notaCreditoDebito.findMany({
     where: {
       sucursalId: { in: branchIds },
-      createdAt: range,
+      fechaNota: range,
       ...(!search
         ? {}
         : field === "nro_nota"
@@ -170,7 +185,7 @@ export async function GET(request: Request) {
                 ? { nombreRazonSocial: contains }
                 : { OR: [{ nroNota: contains }, { facturaNo: contains }, { nitCiCex: contains }, { nombreRazonSocial: contains }] }),
     },
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    orderBy: [{ fechaNota: "desc" }, { id: "desc" }],
     take: 200,
   });
   return NextResponse.json({
@@ -255,7 +270,7 @@ export async function POST(request: Request) {
             fechaNota: new Date(`${noteDate}T12:00:00-04:00`),
             notaNo: number,
             glosaObservacion: gloss || null,
-            importeFactura: invoice.total,
+            importeFactura: decimalAmount(cents(invoice.montoTotal) + cents(invoice.descuento)),
             descuentoGeneral: invoice.descuento,
             totalFactura: invoice.montoTotal,
             importeDevolucion: decimalAmount(amountCents),
@@ -315,6 +330,7 @@ export async function POST(request: Request) {
           data: {
             tabla: "notas_credito_debito",
             accion: "CREAR_NOTA_CREDITO",
+            ip: ipDePeticion(request),
             registroId: note.id,
             idUsuario: access.userId,
             datosDespues: { nroNota: number, idFactura: invoice.id, total: totalCents / 100 },

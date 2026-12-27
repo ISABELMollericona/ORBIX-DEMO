@@ -21,13 +21,21 @@ export async function GET() {
     });
   }
 
-  const [pendingInvoices, sentCount, packages, config] = await Promise.all([
+  // Las listas van recortadas; las tarjetas cuentan todo.
+  const pendingWhere = {
+    sucursalId: { in: branchIds },
+    estado: { in: ["PENDIENTE_SIAT", "OBSERVADA"] },
+    siatFactura: { isNot: { estado: { in: ["ENVIADA", "ACEPTADA"] } } },
+  };
+  const packageWhere = { idEvento: null, estadoPaquete: { not: "anulado" } };
+  const problemStates = ["ERROR", "RECHAZADA", "FALLIDO"].flatMap((value) => [
+    { estadoEnvio: { equals: value, mode: "insensitive" as const } },
+    { estadoPaquete: { equals: value, mode: "insensitive" as const } },
+  ]);
+
+  const [pendingInvoices, sentCount, packages, config, pendingCount, packageCount, failedPackages] = await Promise.all([
     prisma.factura.findMany({
-      where: {
-        sucursalId: { in: branchIds },
-        estado: { in: ["PENDIENTE_SIAT", "OBSERVADA"] },
-        siatFactura: { isNot: { estado: { in: ["ENVIADA", "ACEPTADA"] } } },
-      },
+      where: pendingWhere,
       orderBy: { id: "asc" },
       take: 500,
       select: {
@@ -51,7 +59,7 @@ export async function GET() {
       },
     }),
     prisma.siatPaquete.findMany({
-      where: { idEvento: null, estadoPaquete: { not: "anulado" } },
+      where: packageWhere,
       orderBy: { id: "desc" },
       take: 50,
       select: {
@@ -72,17 +80,16 @@ export async function GET() {
       },
     }),
     prisma.siatConfig.findFirst({ where: { activo: true }, orderBy: { id: "desc" }, select: { cufd: true, codigoPuntoVenta: true } }),
+    prisma.factura.count({ where: pendingWhere }),
+    prisma.siatPaquete.count({ where: packageWhere }),
+    prisma.siatPaquete.count({ where: { ...packageWhere, OR: problemStates } }),
   ]);
-  const failedPackages = packages.filter((item) =>
-    ["ERROR", "RECHAZADA", "FALLIDO"].includes(item.estadoEnvio.toUpperCase()) ||
-    ["ERROR", "RECHAZADA", "FALLIDO"].includes(item.estadoPaquete.toUpperCase()),
-  ).length;
 
   return NextResponse.json({
     branches,
     cufdActivo: maskCredential(config?.cufd),
     puntoVenta: config?.codigoPuntoVenta ?? "0",
-    summary: { pending: pendingInvoices.length, sent: sentCount, packages: packages.length, failedPackages },
+    summary: { pending: pendingCount, sent: sentCount, packages: packageCount, failedPackages },
     pendingInvoices: pendingInvoices.map((invoice) => ({
       id: invoice.id,
       number: invoice.numeroFactura,

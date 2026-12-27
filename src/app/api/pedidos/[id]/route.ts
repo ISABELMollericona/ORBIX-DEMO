@@ -146,7 +146,10 @@ export async function PUT(
         where: { id },
         select: { updatedAt: true },
         data: {
-          ...(requestedSupplierId !== null ? { idProveedor: supplier?.id ?? null } : {}),
+          // Un proveedor inactivo no está en la lista (llega 0): si el nombre no cambió, se conserva el enlace.
+          ...(requestedSupplierId !== null && !(requestedSupplierId === 0 && supplierName === order.proveedor)
+            ? { idProveedor: supplier?.id ?? null }
+            : {}),
           // Vaciar el proveedor (opcional) también se guarda.
           proveedor: supplierName || "Sin proveedor",
           observacion: "observation" in body && typeof body.observation === "string" ? body.observation.trim().slice(0, 500) || null : order.observacion,

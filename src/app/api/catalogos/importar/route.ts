@@ -7,9 +7,15 @@ import { conflictMessage, isTransactionConflict, lockByName, runInventoryTransac
 type CatalogEntity = "categoria" | "subcategoria" | "marca" | "unidad";
 type ImportError = { row: number; reason: string };
 const maxRows = 500;
+const catalogModules = {
+  categoria: "catalogo_categorias",
+  subcategoria: "catalogo_subcategorias",
+  marca: "catalogo_marcas",
+  unidad: "sistema_unidades_medida",
+} as const;
 
 export async function POST(request: Request) {
-  const access = await requirePermission("productos", "CREAR");
+  const access = await requirePermission(Object.values(catalogModules), "CREAR");
   if ("error" in access) {
     return NextResponse.json({ error: access.error }, { status: access.status });
   }
@@ -33,6 +39,11 @@ export async function POST(request: Request) {
   }
 
   const entity = body.entity;
+  // El permiso es el del catálogo que se importa, igual que al crear a mano.
+  const entityAccess = await requirePermission(catalogModules[entity], "CREAR");
+  if ("error" in entityAccess) {
+    return NextResponse.json({ error: entityAccess.error }, { status: entityAccess.status });
+  }
   if (entity === "unidad") {
     return NextResponse.json({ error: "Las unidades de medida son el catálogo oficial del SIAT y no se pueden modificar." }, { status: 403 });
   }

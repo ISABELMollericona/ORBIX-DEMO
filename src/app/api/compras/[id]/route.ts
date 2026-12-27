@@ -293,8 +293,11 @@ export async function PUT(
       if (payableCents <= 0) throw new PurchaseMutationError("El total a pagar debe ser mayor a cero.", 400);
 
       for (const line of lines) {
-        const product = await transaction.producto.findFirst({ where: { id: line.productId, estado: "ACTIVO" } });
-        if (!product) throw new PurchaseMutationError("Uno o más productos ya no están disponibles.", 409);
+        const product = await transaction.producto.findFirst({ where: { id: line.productId } });
+        // Un producto inactivado después sigue editable en su compra; no se pueden agregar otros inactivos.
+        if (!product || (product.estado !== "ACTIVO" && !purchase.detalles.some((detail) => detail.idProducto === line.productId))) {
+          throw new PurchaseMutationError("Uno o más productos ya no están disponibles.", 409);
+        }
         // Igual que al registrar: el costo corregido pasa al producto (una línea a 0 no lo borra).
         if (line.unitCostCents > 0) {
           await transaction.producto.update({

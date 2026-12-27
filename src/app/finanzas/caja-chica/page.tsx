@@ -89,7 +89,7 @@ export default function PettyCashPage() {
     if (!dialog) return;
     const { observaciones } = form;
     if (dialog.kind === "solicitar") {
-      if (!(Number(form.montoFondo) > 0)) return toast("El monto debe ser mayor a cero", "warning");
+      if (!(Number(form.montoFondo) >= 1)) return toast("El monto debe ser al menos 1", "warning");
       if (!form.beneficiario.trim()) return toast("Ingrese el beneficiario", "warning");
       if (!form.concepto) return toast("Seleccione el concepto", "warning");
       void send({ ...form, accion: "SOLICITAR" }, "Solicitud registrada correctamente");

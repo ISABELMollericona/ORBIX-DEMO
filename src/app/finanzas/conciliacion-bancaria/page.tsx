@@ -2,7 +2,7 @@
 
 // Disposición de CHAVIX (finanzas/conciliacion-bancaria.blade.php). Extras de ORBIX conservados:
 // filtros Sucursal y Estado, observación de la diferencia y resolver/desvincular.
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Download, Filter, Link2, RefreshCw, Table, Upload, University } from "lucide-react";
 import { toast } from "@/lib/notify";
 import { useTouchLayout } from "@/lib/use-touch-layout";
@@ -75,14 +75,20 @@ export default function BankReconciliationPage() {
   const [documentId, setDocumentId] = useState("");
   const [note, setNote] = useState("");
 
+  // Al cambiar filtros seguido, una respuesta vieja no debe pisar a la nueva.
+  const latest = useRef(0);
+
   const load = useCallback(async () => {
+    const request = ++latest.current;
     const params = new URLSearchParams({ desde: from, hasta: to });
     if (type) params.set("tipo", type);
     if (branchId) params.set("sucursalId", branchId);
     if (status) params.set("estado", status);
     try {
-      setData(await api<ReconciliationData>(`${url}?${params}`));
+      const result = await api<ReconciliationData>(`${url}?${params}`);
+      if (request === latest.current) setData(result);
     } catch (error) {
+      if (request !== latest.current) return;
       setData(null);
       toast(errorText(error), "error");
     } finally {

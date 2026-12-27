@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
+import { dayEnd, dayStart } from "@/lib/analysis-scope";
 import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
@@ -60,15 +61,16 @@ export async function GET(request: Request) {
       pageSize,
       total: 0,
       pages: 0,
-      summary: { pending: 0, sent: 0, accepted: 0, rejected: 0, errors: 0 },
+      summary: { total: 0, pending: 0, sent: 0, accepted: 0, rejected: 0, errors: 0 },
       serverTime: new Date().toISOString(),
     });
   }
 
-  const until = to ? new Date(to.getTime() + 24 * 60 * 60 * 1000) : undefined;
+  const since = dayStart(fromValue);
+  const until = dayEnd(toValue);
   const invoiceScope: Prisma.FacturaWhereInput = {
     sucursalId: { in: branchIds },
-    ...(from || until ? { fecha: { ...(from ? { gte: from } : {}), ...(until ? { lt: until } : {}) } } : {}),
+    ...(since || until ? { fecha: { ...(since ? { gte: since } : {}), ...(until ? { lte: until } : {}) } } : {}),
   };
   const searchConditions: Prisma.SiatFacturaWhereInput[] = search
     ? [
@@ -128,11 +130,11 @@ export async function GET(request: Request) {
   const summary = groups.reduce((result, group) => {
     if (group.estado === "PENDIENTE") result.pending += group._count._all;
     if (group.estado === "ENVIADA") result.sent += group._count._all;
-    if (group.estado === "ACEPTADA") result.accepted += group._count._all;
+    if (group.estado === "ACEPTADA" || group.estado === "VALIDADA") result.accepted += group._count._all;
     if (group.estado === "RECHAZADA") result.rejected += group._count._all;
     if (group.estado === "ERROR") result.errors += group._count._all;
     return result;
-  }, { pending: 0, sent: 0, accepted: 0, rejected: 0, errors: 0 });
+  }, { total: groups.reduce((sum, group) => sum + group._count._all, 0), pending: 0, sent: 0, accepted: 0, rejected: 0, errors: 0 });
 
   return NextResponse.json({
     branches,

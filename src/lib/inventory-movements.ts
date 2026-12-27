@@ -203,6 +203,9 @@ export async function registerOutflow(tx: Tx, input: OutflowInput) {
   const discarding = input.reason === "descarte" || input.reason === "merma";
   const today = getBoliviaDateStartUtc();
 
+  // Al editar se conserva el saldo que había cuando se registró, para no alterar el kardex.
+  let originalStock: Prisma.Decimal | null = null;
+
   // Edición (solo dentro de las 24 h): primero se devuelve lo que salió.
   if (input.movementId) {
     const previous = await tx.movimientoInventario.findFirst({
@@ -226,6 +229,7 @@ export async function registerOutflow(tx: Tx, input: OutflowInput) {
       : undefined;
     if (previousLot) await addToLot(tx, previousLot, new Prisma.Decimal(previous.cantidad));
     await addToStock(tx, input.productId, input.branchId, new Prisma.Decimal(previous.cantidad));
+    originalStock = previous.stockAnterior;
   }
 
   const stock = await readStock(tx, input.productId, input.branchId);
@@ -265,7 +269,7 @@ export async function registerOutflow(tx: Tx, input: OutflowInput) {
     where: { id: input.productId },
     select: { precioCompra: true },
   });
-  let current = stock.total;
+  let current = originalStock ?? stock.total;
   let reuse = input.movementId;
   for (const portion of portions) {
     if (portion.lot) await takeFromLot(tx, portion.lot, portion.quantity);

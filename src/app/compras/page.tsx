@@ -280,6 +280,8 @@ export default function PurchasesPage() {
 
   function newPurchase() {
     window.localStorage.removeItem(draftKey);
+    // El T.C. de la compra editada no pasa a la compra nueva.
+    if (editingId) setExchangeRate("6.96");
     setForm(emptyForm());
     setLines([]);
     setEditingId(null);
@@ -569,7 +571,7 @@ export default function PurchasesPage() {
                 <input aria-label="Con factura" type="checkbox" checked={form.invoiceChecked} onChange={(event) => setForm((current) => ({ ...current, invoiceChecked: event.target.checked }))} />
                 <input aria-label="Número de factura" {...field("invoiceNumber")} maxLength={100} className={`${underline} w-24`} />
               </div>
-              <label className="flex items-center gap-2 whitespace-nowrap">Fecha de Factura: {star}<input type="date" {...field("invoiceDate")} className="h-7 rounded border border-slate-300 px-2" /></label>
+              <label className="flex items-center gap-2 whitespace-nowrap"><span>Fecha de Factura: {star}</span><input type="date" {...field("invoiceDate")} className="h-7 rounded border border-slate-300 px-2" /></label>
               <label className="flex min-w-60 flex-1 items-center gap-2 whitespace-nowrap">Código de Autorización:<input {...field("authorizationCode")} maxLength={100} className={`${underline} min-w-0 flex-1`} /></label>
             </div>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -608,7 +610,7 @@ export default function PurchasesPage() {
                   <tr key={`${line.productId}-${index}`} className="border-b border-slate-200 even:bg-slate-50">
                     <td className="px-2 py-2 font-semibold">{line.name}</td>
                     <td className="px-2 py-2">{line.brand || "—"}</td>
-                    <td className="px-2 py-2 font-mono text-xs">{line.barcode || line.lots[0]?.number || "—"}</td>
+                    <td className="px-2 py-2 font-mono text-xs">{line.lots[0]?.number || "—"}</td>
                     <td className="px-2 py-2"><input aria-label={`Cantidad de ${line.name}`} type="number" min="1" step="1" value={line.quantity} onChange={(event) => changeQuantity(index, event.target.value)} className={`${cellInput} !w-16 text-center`} /></td>
                     <td className="px-2 py-2"><input aria-label={`Precio unitario de ${line.name}`} type="number" min="0" step="0.01" value={line.unitCost} onChange={(event) => updateLine(index, { unitCost: Math.max(0, round(Number(event.target.value) || 0)) })} className={cellInput} /></td>
                     <td className="px-2 py-2 text-right font-bold tabular-nums text-green-600">{(line.quantity * line.unitCost).toFixed(2)}</td>

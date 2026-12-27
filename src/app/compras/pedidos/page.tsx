@@ -58,18 +58,23 @@ async function readApiResponse<T>(response: Response, fallbackError: string): Pr
   return payload;
 }
 
-function readOrderDraft(): { supplierName: string; discount: number; lines: DraftLine[] } {
-  const empty = { supplierName: "", discount: 0, lines: [] };
+type Draft = { supplierName: string; discount: number; lines: DraftLine[]; editingOrderId: number | null; editingVersion?: string };
+
+function readOrderDraft(): Draft {
+  const empty: Draft = { supplierName: "", discount: 0, lines: [], editingOrderId: null };
   if (typeof window === "undefined") return empty;
   try {
     const draft = JSON.parse(window.localStorage.getItem("pedidoTemporal") ?? "null") as
-      | { supplierName?: string; discount?: number; lines?: DraftLine[]; savedAt?: number }
+      | (Partial<Draft> & { savedAt?: number })
       | null;
     if (!draft || (draft.savedAt && Date.now() - draft.savedAt > 7 * 24 * 60 * 60 * 1000)) return empty;
     return {
       supplierName: draft.supplierName ?? "",
       discount: draft.discount ?? 0,
       lines: Array.isArray(draft.lines) ? draft.lines : [],
+      // Si se estaba editando un pedido, se sigue editando ese (no se crea otro).
+      editingOrderId: draft.editingOrderId ?? null,
+      editingVersion: draft.editingVersion,
     };
   } catch {
     return empty;
@@ -90,9 +95,9 @@ export default function PurchaseOrdersPage() {
   const [barcode, setBarcode] = useState("");
   const [saving, setSaving] = useState(false);
   const [menu, setMenu] = useState<"top" | "order" | null>(null);
-  const [editingOrderId, setEditingOrderId] = useState<number | null>(null);
+  const [editingOrderId, setEditingOrderId] = useState<number | null>(() => readOrderDraft().editingOrderId);
   // Versión del pedido abierto: si otra persona lo cambió, no se pisa.
-  const [editingVersion, setEditingVersion] = useState<string | undefined>(undefined);
+  const [editingVersion, setEditingVersion] = useState<string | undefined>(() => readOrderDraft().editingVersion);
   const [orderToCancel, setOrderToCancel] = useState<Order | null>(null);
   const [formatFor, setFormatFor] = useState<PrintOrder | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
@@ -143,8 +148,8 @@ export default function PurchaseOrdersPage() {
   }, [fetchPageData]);
 
   useEffect(() => {
-    window.localStorage.setItem("pedidoTemporal", JSON.stringify({ supplierName, discount, lines, savedAt: Date.now() }));
-  }, [supplierName, discount, lines]);
+    window.localStorage.setItem("pedidoTemporal", JSON.stringify({ supplierName, discount, lines, editingOrderId, editingVersion, savedAt: Date.now() }));
+  }, [supplierName, discount, lines, editingOrderId, editingVersion]);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -200,7 +205,7 @@ export default function PurchaseOrdersPage() {
 
   const findSupplier = (name: string) => data?.suppliers.find((supplier) => lower(supplier.nombreFiscal) === lower(name.trim()));
 
-  function printData(number: string, date: string, name: string, items: PrintOrder["lines"]): PrintOrder {
+  function printData(number: string, date: string, name: string, items: PrintOrder["lines"], orderDiscount: number): PrintOrder {
     const supplier = findSupplier(name);
     return {
       number,
@@ -208,6 +213,7 @@ export default function PurchaseOrdersPage() {
       company: data!.company,
       supplier: { name, nit: supplier?.numeroDocumento ?? "", phone: supplier?.telefono ?? "", address: supplier?.direccion ?? "" },
       lines: items,
+      discount: orderDiscount,
     };
   }
 
@@ -270,7 +276,7 @@ export default function PurchaseOrdersPage() {
     if (!order) return;
     setEditingOrderId(order.id);
     setEditingVersion(order.updatedAt);
-    setFormatFor(printData(String(order.id), new Date().toISOString(), supplierName || "Sin especificar", items));
+    setFormatFor(printData(String(order.id), new Date().toISOString(), supplierName || "Sin especificar", items, discount));
     await reload(viewValue);
   }
 
@@ -302,7 +308,7 @@ export default function PurchaseOrdersPage() {
       name: detail.producto,
       quantity: detail.cantidad,
       unitCost: detail.precioUnitario,
-    }))));
+    })), order.descuento ?? 0));
   }
 
   const field = "h-8 rounded border border-slate-300 bg-white px-2 text-sm text-slate-800";

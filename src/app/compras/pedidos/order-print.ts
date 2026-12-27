@@ -8,6 +8,7 @@ export type PrintOrder = {
   company: { name: string; nit: string; phone: string; address: string };
   supplier: { name: string; nit: string; phone: string; address: string };
   lines: Array<{ name: string; quantity: number; unitCost: number }>;
+  discount: number;
 };
 
 const money = (value: number) => `Bs. ${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -16,6 +17,7 @@ const money = (value: number) => `Bs. ${value.toLocaleString("en-US", { minimumF
 export function orderPrintHtml(order: PrintOrder, format: "letter" | "thermal") {
   const e = escapeHtml;
   const subtotal = order.lines.reduce((sum, line) => sum + line.quantity * line.unitCost, 0);
+  const total = Math.max(0, subtotal - order.discount);
   const date = new Date(order.date).toLocaleDateString("es-BO", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "America/La_Paz" });
   const orNA = (value: string) => e(value || "N/A");
   if (format === "thermal") {
@@ -27,7 +29,7 @@ export function orderPrintHtml(order: PrintOrder, format: "letter" | "thermal") 
 <div class="c"><strong>PEDIDO DE COMPRA</strong><br>No. ${e(order.number)}<br>${date}</div><div class="sep"></div>
 <strong>Proveedor</strong><br>${orNA(order.supplier.name)}<br>NIT: ${orNA(order.supplier.nit)}<div class="sep"></div>
 ${order.lines.map((line) => `<div class="row"><span>${line.quantity}</span><span style="flex:1">${e(line.name.slice(0, 20))}</span><span>${money(line.quantity * line.unitCost)}</span></div><div style="color:#666">@ ${money(line.unitCost)}</div>`).join("")}
-<div class="sep"></div><div class="row"><span>Subtotal:</span><span>${money(subtotal)}</span></div><div class="row"><strong>TOTAL:</strong><strong>${money(subtotal)}</strong></div>
+<div class="sep"></div><div class="row"><span>Subtotal:</span><span>${money(subtotal)}</span></div>${order.discount > 0 ? `<div class="row"><span>Descuento:</span><span>${money(order.discount)}</span></div>` : ""}<div class="row"><strong>TOTAL:</strong><strong>${money(total)}</strong></div>
 <div class="sep"></div><div class="c">Formato: Papel Térmico (80mm)<br>Generado por ORBIX</div>
 <div class="c" style="margin-top:35px"><span style="border-top:1px solid #000;padding-top:3px">Firma / Sello</span></div>
 </body></html>`;
@@ -50,7 +52,10 @@ ${order.lines.map((line) => `<div class="row"><span>${line.quantity}</span><span
         filas: order.lines.map((line, index) => [index + 1, line.name, f2(line.quantity), f2(line.unitCost), f2(line.quantity * line.unitCost)]),
         marcaAgua: emp.fondoCarta || emp.logo,
       }),
-      totalesHtml([["TOTAL PEDIDO:", money(subtotal), { grande: true }]]),
+      totalesHtml([
+        ...(order.discount > 0 ? [["SUBTOTAL:", money(subtotal)] as [string, string], ["DESCUENTO:", money(order.discount)] as [string, string]] : []),
+        ["TOTAL PEDIDO:", money(total), { grande: true }],
+      ]),
     ],
   });
 }

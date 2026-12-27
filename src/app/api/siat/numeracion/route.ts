@@ -1,3 +1,4 @@
+import { ipDePeticion } from "@/lib/auditoria-utils";
 import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { runLocked } from "@/lib/admin-lock";
@@ -173,6 +174,7 @@ export async function POST(request: Request) {
           data: {
             tabla: "facturas",
             accion: "RENUMERAR",
+            ip: ipDePeticion(request),
             idUsuario: access.userId,
             datosAntes: { changes: changes.map((change) => ({ id: change.id, numero: change.before })) },
             datosDespues: { changes: changes.map((change) => ({ id: change.id, numero: change.after })), motivo: (body.reason as string).trim() },

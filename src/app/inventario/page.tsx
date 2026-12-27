@@ -47,6 +47,30 @@ const dateTime = new Intl.DateTimeFormat("es-BO", {
   timeStyle: "short",
 });
 
+const movementLabels: Record<string, string> = {
+  AJUSTE: "Ajuste",
+  ANULACION_COMPRA: "Anulación de compra",
+  ANULACION_VENTA: "Anulación de venta",
+  COMPRA: "Compra",
+  CONTEO_FISICO: "Conteo físico",
+  DESCARTE: "Descarte",
+  DEVOLUCION_VENTA: "Devolución de venta",
+  EDICION_COMPRA: "Edición de compra",
+  INGRESO: "Ingreso",
+  INGRESO_MANUAL: "Ingreso manual",
+  SALIDA: "Salida",
+  SALIDA_MANUAL: "Salida manual",
+  TRASPASO_CANCELADO: "Traspaso cancelado",
+  TRASPASO_ENTRADA: "Traspaso recibido",
+  TRASPASO_SALIDA: "Traspaso enviado",
+  VENTA: "Venta",
+};
+
+function movementLabel(movement: InventoryMovement) {
+  const code = movement.subtipo || movement.tipo;
+  return movementLabels[code] ?? code.replaceAll("_", " ").toLowerCase();
+}
+
 export default function InventoryPage() {
   const touchLayout = useTouchLayout();
   const [branches, setBranches] = useState<Branch[]>([]);
@@ -348,7 +372,7 @@ export default function InventoryPage() {
                       id: movement.producto.id,
                       name: movement.producto.nombre,
                       fields: [
-                        { label: "Movimiento", value: movement.subtipo || movement.tipo },
+                        { label: "Movimiento", value: movementLabel(movement) },
                         { label: "Motivo", value: movement.motivo ?? "—" },
                         { label: "Cantidad", value: movement.cantidad.toLocaleString("es-BO") },
                         { label: "Existencia anterior", value: movement.stockAnterior?.toLocaleString("es-BO") ?? "—" },
@@ -359,7 +383,7 @@ export default function InventoryPage() {
                   >
                     <td className="whitespace-nowrap px-5 py-3 text-slate-500">{dateTime.format(new Date(movement.createdAt))}</td>
                     <td className="px-5 py-3 font-medium text-slate-800">{movement.producto.nombre}</td>
-                    <td className="px-5 py-3 text-slate-600">{movement.subtipo || movement.tipo}</td>
+                    <td className="px-5 py-3 text-slate-600">{movementLabel(movement)}</td>
                     <td className="max-w-[280px] truncate px-5 py-3 text-slate-500" title={movement.motivo || ""}>{movement.motivo || "—"}</td>
                     <td className="px-5 py-3 text-right tabular-nums text-slate-700">
                       {movement.stockAnterior === null || movement.stockPosterior === null
@@ -382,7 +406,7 @@ export default function InventoryPage() {
                     </div>
                   </div>
                   <dl className="gd-card-grid">
-                    <div><dt>Movimiento</dt><dd>{movement.subtipo || movement.tipo}</dd></div>
+                    <div><dt>Movimiento</dt><dd>{movementLabel(movement)}</dd></div>
                     <div>
                       <dt>Existencia</dt>
                       <dd className="gd-strong">
@@ -495,7 +519,7 @@ function InventoryAdjustmentForm({
       </div>
       {error && <p role="alert" className="mb-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</p>}
       {products.length ? (
-        <form onSubmit={submit} className="gd-count-form grid gap-3 md:grid-cols-[minmax(0,1.3fr)_minmax(150px,0.65fr)_minmax(200px,1.4fr)_auto] md:items-end">
+        <form onSubmit={submit} className="gd-count-form grid gap-3 md:grid-cols-2 md:items-end xl:grid-cols-[minmax(0,1.3fr)_minmax(150px,0.65fr)_minmax(200px,1.4fr)_auto]">
           <label className="space-y-1 text-xs font-medium text-slate-600">
             Producto *
             <select required value={productId} onChange={(event) => {
@@ -521,7 +545,7 @@ function InventoryAdjustmentForm({
             {submitting ? "Guardando…" : "Aplicar ajuste"}
           </button>
           {selectedProduct && (
-            <p className="text-xs text-slate-500 md:col-span-4">
+            <p className="text-xs text-slate-500 md:col-span-2 xl:col-span-4">
               Existencia registrada: {selectedProduct.disponible.toLocaleString("es-BO")}
             </p>
           )}

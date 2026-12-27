@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { brandNames } from "../lookups";
+import { brandNames, movementDate, movementDateWhere } from "../lookups";
 import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
@@ -66,6 +66,7 @@ export async function GET(request: Request) {
     prisma.detalleCompra.findMany({
       where: {
         activo: true,
+        producto: { controlInventario: true },
         ...(productId ? { idProducto: productId } : {}),
         compra: {
           sucursalId: branchScope,
@@ -95,6 +96,7 @@ export async function GET(request: Request) {
     }),
     prisma.detalleFactura.findMany({
       where: {
+        producto: { controlInventario: true },
         ...(productId ? { idProducto: productId } : {}),
         factura: {
           sucursalId: branchScope,
@@ -124,7 +126,8 @@ export async function GET(request: Request) {
     prisma.movimientoInventario.findMany({
       where: {
         sucursalId: branchScope,
-        createdAt: { gte: fromDate, lte: toDate },
+        ...movementDateWhere(from ?? `${new Date().getFullYear()}-01-01`, to ?? undefined),
+        producto: { controlInventario: true },
         ...(productId ? { idProducto: productId } : {}),
       },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
@@ -144,6 +147,7 @@ export async function GET(request: Request) {
         numeroLote: true,
         fechaVencimientoLote: true,
         createdAt: true,
+        fechaDocumento: true,
         producto: {
           select: { id: true, nombre: true, codigo: true, codigoBarras: true, precioVenta: true },
         },
@@ -172,7 +176,25 @@ export async function GET(request: Request) {
     expiry: Date | null;
     lot: string;
     user: string;
+    /** De un documento anulado o cancelado: se lista, pero no suma en las tarjetas. */
+    voided?: boolean;
   };
+  // Documentos anulados a los que pertenecen los movimientos.
+  const references = (pattern: RegExp) => inventoryMovements
+    .map((movement) => Number(movement.documentoReferencia?.match(pattern)?.[1]))
+    .filter((value) => value > 0);
+  const salePattern = /Venta #(\d+)/i;
+  const purchasePattern = /Compra #(\d+)/i;
+  const transferPattern = /TRASPASO #(\d+)/i;
+  const [voidSales, voidPurchases, voidTransfers] = await Promise.all([
+    prisma.factura.findMany({ where: { id: { in: references(salePattern) }, estado: "ANULADA" }, select: { id: true } }),
+    prisma.compra.findMany({ where: { id: { in: references(purchasePattern) }, estado: "ANULADA" }, select: { id: true } }),
+    prisma.traspaso.findMany({ where: { id: { in: references(transferPattern) }, estado: "CANCELADO" }, select: { id: true } }),
+  ]);
+  const voidDocuments = ([[salePattern, voidSales], [purchasePattern, voidPurchases], [transferPattern, voidTransfers]] as const)
+    .map(([pattern, rows]) => ({ pattern, ids: new Set(rows.map((row) => row.id)) }));
+  const isVoided = (reference: string | null) =>
+    voidDocuments.some(({ pattern, ids }) => ids.has(Number(reference?.match(pattern)?.[1])));
   const purchaseDetailKeys = new Set(
     purchaseDetails.map((detail) => `${detail.compra.id}:${detail.producto.id}`),
   );
@@ -249,7 +271,8 @@ export async function GET(request: Request) {
               : "MOVIMIENTO";
         return {
           id: `movement-${movement.id}`,
-          date: movement.createdAt,
+          date: movementDate(movement),
+          voided: isVoided(movement.documentoReferencia),
           type: movement.tipo,
           source,
           transactionKey:
@@ -303,10 +326,11 @@ export async function GET(request: Request) {
     saleDetails.length === 1_000 ||
     inventoryMovements.length === 1_000;
   const resultRows = truncated ? filteredRows.slice(-1_000) : filteredRows;
-  const purchaseRows = filteredRows.filter((row) => row.source === "COMPRA");
-  const saleRows = filteredRows.filter((row) => row.source === "VENTA");
-  const entryRows = filteredRows.filter((row) => row.entry > 0);
-  const exitRows = filteredRows.filter((row) => row.exit > 0);
+  const counted = filteredRows.filter((row) => !row.voided);
+  const purchaseRows = counted.filter((row) => row.source === "COMPRA");
+  const saleRows = counted.filter((row) => row.source === "VENTA");
+  const entryRows = counted.filter((row) => row.entry > 0);
+  const exitRows = counted.filter((row) => row.exit > 0);
   const matchedProductIds = new Set(filteredRows.map((row) => row.productId));
   const finalBalances = new Map<number, number>();
   for (const row of allResultRows) {

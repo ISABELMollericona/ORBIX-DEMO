@@ -28,6 +28,7 @@ export default function PurchasePaymentsPage() {
   const [concepts, setConcepts] = useState<Concept[]>([]);
   const [form, setForm] = useState<Form | null>(null);
   const [saving, setSaving] = useState(false);
+  const [newConcept, setNewConcept] = useState<string | null>(null);
 
   const load = useCallback(() => {
     api<Data>("/api/finanzas/pagos/compras").then(setData).catch((error) => toast(errorText(error), "error"));
@@ -36,16 +37,17 @@ export default function PurchasePaymentsPage() {
     api<Concept[]>("/api/finanzas/pagos/conceptos").then(setConcepts).catch((error) => toast(errorText(error), "error"));
   }, []);
   useEffect(() => { load(); loadConcepts(); }, [load, loadConcepts]);
-  const close = useCallback(() => setForm(null), []);
+  const close = useCallback(() => { setForm(null); setNewConcept(null); }, []);
   const set = (key: keyof Form, value: string) => setForm((current) => current && { ...current, [key]: value });
 
   async function addConcept() {
-    const nombre = window.prompt("Nombre del nuevo concepto:")?.trim();
-    if (!nombre) return;
+    const nombre = newConcept?.trim();
+    if (!nombre) return toast("Ingrese el nombre del concepto", "warning");
     try {
       const created = await api<Concept>("/api/finanzas/pagos/conceptos", { nombre });
       loadConcepts();
       set("idConcepto", String(created.id));
+      setNewConcept(null);
     } catch (error) {
       toast(errorText(error), "error");
     }
@@ -62,7 +64,7 @@ export default function PurchasePaymentsPage() {
     setSaving(true);
     try {
       await api("/api/finanzas/pagos/compras", form);
-      setForm(null);
+      close();
       toast("Pago registrado correctamente", "success");
       load();
     } catch (error) {
@@ -125,8 +127,14 @@ export default function PurchasePaymentsPage() {
               </select>
             </label>
             <button type="button" className={secondaryButton} title="Recargar" aria-label="Recargar" onClick={loadConcepts}><RotateCw size={15} /></button>
-            <button type="button" className={secondaryButton} title="Agregar concepto" aria-label="Agregar concepto" onClick={() => void addConcept()}><Plus size={15} /></button>
+            <button type="button" className={secondaryButton} title="Agregar concepto" aria-label="Agregar concepto" onClick={() => setNewConcept((current) => current === null ? "" : null)}><Plus size={15} /></button>
           </div>
+          {newConcept !== null && (
+            <div className="flex items-end gap-2">
+              <label className={`${labelClass} flex-1`}>Nuevo concepto: *<input className={fieldClass} autoFocus maxLength={200} value={newConcept} onChange={(event) => setNewConcept(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void addConcept(); }} /></label>
+              <button type="button" className={secondaryButton} onClick={() => void addConcept()}>Agregar</button>
+            </div>
+          )}
           <label className={labelClass}>Glosa / Descripción:<textarea className={areaClass} rows={2} value={form.glosa} onChange={(event) => set("glosa", event.target.value)} /></label>
           <label className={labelClass}>Responsable de pago:
             <select className={fieldClass} value={form.responsable} onChange={(event) => set("responsable", event.target.value)}>

@@ -1062,7 +1062,8 @@
     right: 12px;
     left: 12px;
     z-index: 24;
-    width: auto;
+    /* Gana al ancho completo de los filtros: si no, se salía por la derecha. */
+    width: calc(100% - 24px) !important;
     border-color: var(--orbix-brand);
     background: #fff;
     box-shadow: 0 8px 20px rgb(2 6 23 / 22%);

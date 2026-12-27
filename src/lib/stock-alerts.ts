@@ -14,6 +14,8 @@ type AlertProduct = {
  */
 export async function syncStockAlerts(branchIds: number[], products: AlertProduct[]) {
   const low = new Map<string, { productId: number; branchId: number; stock: number; minimum: number }>();
+  // En "Todas" no se abren alertas donde el producto nunca estuvo, pero las ya abiertas se conservan.
+  const unseen = new Set<string>();
   for (const branchId of branchIds) {
     for (const product of products) {
       const stock = product.stock
@@ -23,6 +25,8 @@ export async function syncStockAlerts(branchIds: number[], products: AlertProduc
       const known = branchIds.length === 1 || product.stock.some((row) => row.sucursalId === branchId);
       if (known && stock <= product.minimum) {
         low.set(`${product.id}:${branchId}`, { productId: product.id, branchId, stock, minimum: product.minimum });
+      } else if (!known) {
+        unseen.add(`${product.id}:${branchId}`);
       }
     }
   }
@@ -54,6 +58,7 @@ export async function syncStockAlerts(branchIds: number[], products: AlertProduc
   for (const [key, alert] of open) {
     const item = low.get(key);
     const again = crossed.get(key);
+    if (!item && unseen.has(key)) continue;
     // Se cierra si ya se repuso, o si se repuso y volvió a bajar desde la última consulta.
     if (!item || (again && again > alert.createdAt)) {
       closed.push(alert.id);

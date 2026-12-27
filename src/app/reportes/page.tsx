@@ -103,7 +103,6 @@ export default function SalesReportsPage() {
   const [data, setData] = useState<ReportData | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
   const [printing, setPrinting] = useState<CashRow | null>(null);
   const [cashHtml, setCashHtml] = useState<string | null>(null);
   const touch = useTouchLayout() !== "desktop";
@@ -157,7 +156,6 @@ export default function SalesReportsPage() {
     setOpenTabs((current) => (current.includes(id) ? current : [...current, id]));
     setActive(id);
     setMenuOpen(false);
-    setNotice("");
   }
 
   function closeTab(id: ReportId) {
@@ -226,7 +224,7 @@ export default function SalesReportsPage() {
               const label = reports.find((report) => report.id === id)!.label;
               return (
                 <div key={id} className={`flex h-9 shrink-0 items-center border border-b-0 ${active === id ? "border-slate-300 bg-white" : "border-transparent"}`}>
-                  <button type="button" aria-current={active === id ? "page" : undefined} onClick={() => { setActive(id); setNotice(""); }} className={`h-full whitespace-nowrap px-3 text-[11px] font-semibold uppercase ${active === id ? "text-slate-900" : "text-slate-500"}`}>{label}</button>
+                  <button type="button" aria-current={active === id ? "page" : undefined} onClick={() => setActive(id)} className={`h-full whitespace-nowrap px-3 text-[11px] font-semibold uppercase ${active === id ? "text-slate-900" : "text-slate-500"}`}>{label}</button>
                   <button type="button" aria-label={`Cerrar ${label}`} onClick={() => closeTab(id)} className="mr-1 rounded p-0.5 text-rose-600 hover:bg-rose-50"><X size={12} /></button>
                 </div>
               );
@@ -283,11 +281,10 @@ export default function SalesReportsPage() {
             </div>
             <div id="sales-report" className="min-h-0 flex-1 overflow-auto bg-slate-50 p-3 ga-scroll">
               {error && <p role="alert" className="mb-3 rounded border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</p>}
-              {notice && <p role="status" className="mb-3 rounded border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-900">{notice}</p>}
               {!ready ? (
                 <p className="p-8 text-center text-sm text-slate-500">{loading || !error ? "Cargando..." : ""}</p>
               ) : (
-                <Report data={data} onView={(id) => setNotice(`Ver detalle arqueo #${id}`)} onPrint={setPrinting} />
+                <Report data={data} onPrint={setPrinting} />
               )}
             </div>
           </>
@@ -317,7 +314,7 @@ function Totals({ items }: { items: string[] }) {
 
 const Empty = ({ text }: { text: string }) => <p className="p-8 text-center text-sm text-slate-500">{text}</p>;
 
-function Report({ data, onView, onPrint }: { data: ReportData; onView: (id: number) => void; onPrint: (row: CashRow) => void }) {
+function Report({ data, onPrint }: { data: ReportData; onPrint: (row: CashRow) => void }) {
   if (data.informe === "record-ventas") {
     const products = data.products ?? [];
     const customers = data.customers ?? [];
@@ -367,7 +364,7 @@ function Report({ data, onView, onPrint }: { data: ReportData; onView: (id: numb
               <td className={row.diferencia < 0 ? "text-rose-700" : "text-emerald-700"}>{row.diferencia.toFixed(2)}</td>
               <td>{row.observacion || "-"}</td>
               <td>
-                <button type="button" onClick={() => onView(row.id)} className="mr-1 rounded bg-sky-600 px-2 py-0.5 text-[10px] font-semibold text-white">Ver</button>
+                <button type="button" onClick={() => onPrint(row)} className="mr-1 rounded bg-sky-600 px-2 py-0.5 text-[10px] font-semibold text-white">Ver</button>
                 <button type="button" onClick={() => onPrint(row)} className="rounded bg-slate-600 px-2 py-0.5 text-[10px] font-semibold text-white">Print</button>
               </td>
             </tr>
@@ -400,13 +397,15 @@ function Report({ data, onView, onPrint }: { data: ReportData; onView: (id: numb
             </tr>
           ))}
         </Table>
-        <Totals items={[`Total Notas: ${rows.length}`, `Total Monto: ${sum(rows, (row) => row.total)}`]} />
+        <Totals items={[`Total Notas: ${rows.length}`, `Total Monto: ${sum(rows.filter((row) => row.estado !== "ANULADA"), (row) => row.total)}`]} />
       </>
     );
   }
 
   const invoices = (data.rows ?? []) as Invoice[];
   const profitRate = data.utilidadPorcentaje ?? 15;
+  // Las anuladas se ven en la lista pero no suman.
+  const valid = invoices.filter((row) => row.estado !== "ANULADA");
 
   if (data.informe === "registro-siat") {
     if (!invoices.length) return <Empty text="No hay facturas para el período seleccionado" />;
@@ -416,7 +415,7 @@ function Report({ data, onView, onPrint }: { data: ReportData; onView: (id: numb
           {invoices.map((row) => (
             <tr key={row.id}>
               <td>{day(row.fecha)} {hour(row.fecha)}</td>
-              <td>{row.numeroFactura}</td>
+              <td>{row.numeroFactura}{row.estado === "ANULADA" && <strong className="ml-1 text-rose-700">ANULADA</strong>}</td>
               <td>-----</td>
               <td>{row.nit || "1"}</td>
               <td>{row.nombre || "CONSUMIDOR FINAL"}</td>
@@ -427,7 +426,7 @@ function Report({ data, onView, onPrint }: { data: ReportData; onView: (id: numb
             </tr>
           ))}
         </Table>
-        <Totals items={[`Total facturas: ${invoices.length}`, `TOTAL Importe: ${sum(invoices, (row) => row.total)}`, "ICE: 0.00", "IEHD: 0.00", "IPI: 0.00"]} />
+        <Totals items={[`Total facturas: ${valid.length}`, `TOTAL Importe: ${sum(valid, (row) => row.total)}`, "ICE: 0.00", "IEHD: 0.00", "IPI: 0.00"]} />
       </>
     );
   }
@@ -436,33 +435,34 @@ function Report({ data, onView, onPrint }: { data: ReportData; onView: (id: numb
     if (!invoices.length) return <Empty text="No hay datos para el período seleccionado" />;
     // Mismas fórmulas que el informe de CHAVIX: la utilidad es un porcentaje del importe y la fila muestra ese porcentaje.
     const profit = (row: Invoice) => (row.total > 0 ? row.total * (profitRate / 100) : 0);
+    const paid = (row: Invoice) => (row.estado === "ANULADA" ? 0 : row.total);
     return (
       <>
         <Table headers={["Fecha Factura", "Estado", "Nro. Factura", "NIT", "Nombre/Razón Social", "Código Venta", "Importe Total", "Descuentos/ Bonificaciones", "Total Pagar", "Total Pagado", "Total Saldo", "Utilidad Neta", "Responsable Ventas"]}>
           {invoices.map((row) => (
             <tr key={row.id}>
               <td>{day(row.fecha)}</td>
-              <td className="text-center"><span className="rounded-[3px] bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white">{row.estado || "ACTIVO"}</span></td>
+              <td className="text-center"><span className={`rounded-[3px] px-1.5 py-0.5 text-[10px] font-bold text-white ${row.estado === "ANULADA" ? "bg-rose-600" : "bg-emerald-600"}`}>{row.estado || "ACTIVO"}</span></td>
               <td className="text-center"><strong>{row.numeroFactura || "-"}</strong></td>
               <td className="text-center">{row.nit || "1"}</td>
               <td>{row.nombre || "Consumidor Final"}</td>
               <td className="text-center">{row.id}</td>
-              <td className="text-right">{row.total.toFixed(2)}</td>
+              <td className="text-right">{(row.total + row.descuento).toFixed(2)}</td>
               <td className="text-right">{row.descuento.toFixed(2)}</td>
-              <td className="text-right"><strong>{(row.total - row.descuento).toFixed(2)}</strong></td>
-              <td className="text-right">{row.total.toFixed(2)}</td>
+              <td className="text-right"><strong>{row.total.toFixed(2)}</strong></td>
+              <td className="text-right">{paid(row).toFixed(2)}</td>
               <td className="text-right">0.00</td>
-              <td className="text-right">{(row.total > 0 ? profitRate : 0).toFixed(2)}%</td>
+              <td className="text-right">{(paid(row) > 0 ? profitRate : 0).toFixed(2)}%</td>
               <td>{row.responsable}</td>
             </tr>
           ))}
         </Table>
-        <Totals items={[`Total ventas: ${invoices.length}`, `TOTAL Importe: ${sum(invoices, (row) => row.total)}`, `Descuento: ${sum(invoices, (row) => row.descuento)}`, `Total: ${sum(invoices, (row) => row.total - row.descuento)}`, `A Cuenta: ${sum(invoices, (row) => row.total)}`, "Saldo: 0.00", `UTILIDAD Neta: ${sum(invoices, profit)}`]} />
+        <Totals items={[`Total ventas: ${valid.length}`, `TOTAL Importe: ${sum(valid, (row) => row.total + row.descuento)}`, `Descuento: ${sum(valid, (row) => row.descuento)}`, `Total: ${sum(valid, (row) => row.total)}`, `A Cuenta: ${sum(valid, (row) => row.total)}`, "Saldo: 0.00", `UTILIDAD Neta: ${sum(valid, profit)}`]} />
       </>
     );
   }
 
-  const lines = invoices.flatMap((invoice, index) => invoice.detalles.map((line) => ({ invoice, index, line })));
+  const lines = valid.flatMap((invoice, index) => invoice.detalles.map((line) => ({ invoice, index, line })));
   if (!lines.length) return <Empty text="No hay datos para mostrar" />;
   return (
     <>

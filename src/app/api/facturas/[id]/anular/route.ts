@@ -1,3 +1,4 @@
+import { ipDePeticion } from "@/lib/auditoria-utils";
 import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { getBranchAccess } from "@/lib/branch-access";
@@ -138,6 +139,7 @@ export async function POST(
           data: {
             tabla: "facturas",
             accion: "ANULAR_VENTA",
+            ip: ipDePeticion(request),
             registroId: invoiceId,
             idUsuario: access.userId,
             datosAntes: { estado: invoice.estado },

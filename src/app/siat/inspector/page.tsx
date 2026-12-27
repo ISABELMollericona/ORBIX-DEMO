@@ -38,7 +38,7 @@ type InspectorData = {
   pageSize: number;
   total: number;
   pages: number;
-  summary: { pending: number; sent: number; accepted: number; rejected: number; errors: number };
+  summary: { total: number; pending: number; sent: number; accepted: number; rejected: number; errors: number };
   serverTime: string;
 };
 type MonitorCard = {
@@ -444,14 +444,14 @@ export default function SiatInspectorPage() {
   }
 
   const summary = data?.summary;
-  const totalAll = summary ? summary.pending + summary.sent + summary.accepted + summary.rejected + summary.errors : null;
+  const totalAll = summary?.total ?? null;
   const fmt = (value: number | null | undefined) => value === null || value === undefined ? "—" : value.toLocaleString("es-BO");
 
   const previewCards = preview ? [
     { label: "WSDL", val: preview.wsdl, mono: true, small: true },
     { label: "Método SOAP", val: `${preview.metodo}()`, color: "#4fc3f7", sub: "Sector 1 = Compra-Venta" },
-    { label: "NIT", val: preview.nit, bold: true },
-    { label: "Código Sistema", val: preview.codigo_sistema, bold: true },
+    { label: "NIT", val: preview.nit || "(sin configurar)", bold: true },
+    { label: "Código Sistema", val: preview.codigo_sistema || "(sin configurar)", bold: true },
     { label: "Sucursal / PV", val: `Sucursal ${preview.sucursal} · PV ${preview.pv}` },
     { label: "Modalidad / Emisión", val: `Modalidad ${preview.modalidad} · codigoEmision ${preview.emision}` },
     { label: "CUIS activo", val: preview.cuis, mono: true, small: true, sub: preview.vigencia_cuis ? `Vigencia: ${preview.vigencia_cuis}` : "" },

@@ -97,6 +97,7 @@ export async function GET(request: Request) {
               { nombreCliente: contains },
               { nitCi: contains },
               { detalles: { some: { producto: { OR: [{ nombre: contains }, { codigo: contains }] } } } },
+              ...(report === "record-ventas" ? [{ usuario: { OR: [{ nombre: contains }, { apellidos: contains }] } }] : []),
             ],
           }
         : {}),
@@ -134,7 +135,7 @@ export async function GET(request: Request) {
       prisma.factura.findMany({
         where: emitted,
         orderBy: invoiceQuery.orderBy,
-        select: { fecha: true, idCliente: true, nombreCliente: true, nitCi: true, montoTotal: true },
+        select: { fecha: true, idCliente: true, nombreCliente: true, nitCi: true, montoTotal: true, cliente: { select: { nombre: true, nitCi: true } } },
       }),
       prisma.detalleFactura.groupBy({
         by: ["idProducto"],
@@ -156,7 +157,7 @@ export async function GET(request: Request) {
       const day = days.get(fecha) ?? { fecha, facturas: 0, monto: 0 };
       days.set(fecha, { fecha, facturas: day.facturas + 1, monto: day.monto + total });
       if (invoice.idCliente !== null) {
-        const customer = customers.get(invoice.idCliente) ?? { nombre: invoice.nombreCliente ?? "", nit: invoice.nitCi ?? "", compras: 0, monto: 0 };
+        const customer = customers.get(invoice.idCliente) ?? { nombre: invoice.cliente?.nombre ?? invoice.nombreCliente ?? "", nit: invoice.cliente?.nitCi ?? invoice.nitCi ?? "", compras: 0, monto: 0 };
         customers.set(invoice.idCliente, { ...customer, compras: customer.compras + 1, monto: customer.monto + total });
       }
     }
@@ -180,7 +181,12 @@ export async function GET(request: Request) {
     branches,
     // CHAVIX usa un 15 % fijo; en ORBIX se puede cambiar en Configuraciones.
     utilidadPorcentaje: Number(profitSetting?.valor || 15),
-    rows: invoices.map((invoice) => ({
+    rows: invoices.map((invoice) => {
+      // El descuento de toda la venta se reparte entre sus líneas; la última lleva el resto.
+      const discountCents = Math.round(Number(invoice.descuento) * 100);
+      const linesCents = invoice.detalles.reduce((total, line) => total + Math.round(Number(line.subtotal) * 100), 0);
+      let remainingCents = discountCents;
+      return {
       id: invoice.id,
       numeroFactura: invoice.numeroFactura ?? `F-${String(invoice.id).padStart(6, "0")}`,
       fecha: invoice.fecha,
@@ -190,8 +196,13 @@ export async function GET(request: Request) {
       total: Number(invoice.montoTotal),
       descuento: Number(invoice.descuento),
       responsable: fullName(invoice.usuario),
-      detalles: invoice.detalles.map((line) => {
-        const subtotal = Number(line.subtotal);
+      detalles: invoice.detalles.map((line, index) => {
+        const lineCents = Math.round(Number(line.subtotal) * 100);
+        const shareCents = index === invoice.detalles.length - 1 || linesCents <= 0
+          ? remainingCents
+          : Math.min(remainingCents, Math.round((discountCents * lineCents) / linesCents));
+        remainingCents -= shareCents;
+        const subtotal = (lineCents - shareCents) / 100;
         const gross = Math.round(Number(line.cantidad) * Number(line.precioUnitario) * 100) / 100;
         const discount = Math.max(0, Math.round((gross - subtotal) * 100) / 100);
         return {
@@ -208,6 +219,7 @@ export async function GET(request: Request) {
           total: subtotal,
         };
       }),
-    })),
+      };
+    }),
   });
 }

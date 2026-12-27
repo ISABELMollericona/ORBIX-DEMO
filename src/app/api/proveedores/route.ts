@@ -72,6 +72,9 @@ export async function POST(request: Request) {
   if (!body || typeof body !== "object" || !("nombreFiscal" in body)) {
     return NextResponse.json({ error: "Ingresa la razón social del proveedor." }, { status: 400 });
   }
+  if (typeof body.nombreFiscal !== "string" || body.nombreFiscal.trim().length < 2) {
+    return NextResponse.json({ error: "Ingresa la razón social del proveedor (mínimo 2 letras)." }, { status: 400 });
+  }
   if (
     !("tipoDocumento" in body) ||
     typeof body.tipoDocumento !== "string" ||
@@ -177,6 +180,9 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ ok: true, id: body.id, estado: body.estado });
   }
 
+  if (!("nombreFiscal" in body) || typeof body.nombreFiscal !== "string" || body.nombreFiscal.trim().length < 2) {
+    return NextResponse.json({ error: "Ingresa la razón social del proveedor (mínimo 2 letras)." }, { status: 400 });
+  }
   if (
     !("nombreFiscal" in body) ||
     typeof body.nombreFiscal !== "string" ||

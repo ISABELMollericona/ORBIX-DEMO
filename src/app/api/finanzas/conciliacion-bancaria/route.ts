@@ -1,3 +1,4 @@
+import { ipDePeticion } from "@/lib/auditoria-utils";
 import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
@@ -187,6 +188,8 @@ export async function GET(request: Request) {
     ...(typeParam ? { tipo: typeParam } : {}),
     ...(statusParam ? { estadoConciliacion: statusParam } : {}),
   };
+  // Facturas y compras llevan hora: su día es el de Bolivia (UTC-4), no el de UTC.
+  const bolivia = (date: Date) => new Date(date.getTime() + 4 * 60 * 60 * 1000);
   const [movements, groups, invoiceCandidates, purchaseCandidates] = await Promise.all([
     prisma.movimientoBancario.findMany({
       where,
@@ -208,7 +211,7 @@ export async function GET(request: Request) {
     }),
     branchIds.length && from && until
       ? prisma.factura.findMany({
-          where: { sucursalId: { in: branchIds }, fecha: { gte: from, lt: until }, estado: { not: "ANULADA" } },
+          where: { sucursalId: { in: branchIds }, fecha: { gte: bolivia(from), lt: bolivia(until) }, estado: { not: "ANULADA" } },
           orderBy: { fecha: "desc" },
           take: 500,
           select: { id: true, sucursalId: true, numeroFactura: true, nombreCliente: true, montoTotal: true, fecha: true },
@@ -216,7 +219,7 @@ export async function GET(request: Request) {
       : Promise.resolve([]),
     branchIds.length && from && until
       ? prisma.compra.findMany({
-          where: { sucursalId: { in: branchIds }, createdAt: { gte: from, lt: until }, estado: "ACTIVA" },
+          where: { sucursalId: { in: branchIds }, createdAt: { gte: bolivia(from), lt: bolivia(until) }, estado: "ACTIVA" },
           orderBy: { createdAt: "desc" },
           take: 500,
           select: { id: true, sucursalId: true, nroFactura: true, razonSocial: true, totalPagar: true, createdAt: true },
@@ -337,7 +340,7 @@ async function matchPeriod(transaction: Prisma.TransactionClient, userId: number
   return summary;
 }
 
-async function reconcilePeriod(userId: number, branchIds: number[], from: Date, until: Date) {
+async function reconcilePeriod(userId: number, branchIds: number[], from: Date, until: Date, ip: string | null) {
   const run = () => prisma.$transaction(
     (transaction) => matchPeriod(transaction, userId, branchIds, from, until),
     { maxWait: 15_000, timeout: 60_000 },
@@ -348,7 +351,7 @@ async function reconcilePeriod(userId: number, branchIds: number[], from: Date, 
     throw error;
   });
   await prisma.auditoriaSystem.create({
-    data: { tabla: "movimientos_bancarios", accion: "RECONCILIAR", idUsuario: userId, datosDespues: { desde: from.toISOString().slice(0, 10), ...summary } },
+    data: { tabla: "movimientos_bancarios", accion: "RECONCILIAR", ip, idUsuario: userId, datosDespues: { desde: from.toISOString().slice(0, 10), ...summary } },
   });
   return summary;
 }
@@ -382,7 +385,7 @@ export async function POST(request: Request) {
       ? branchAccess.branchIds.filter((id) => id === body.branchId)
       : branchAccess.branchIds;
     if (!branchIds.length) return NextResponse.json({ error: "No tienes acceso a esta sucursal." }, { status: 403 });
-    const summary = await reconcilePeriod(access.userId, branchIds, from, new Date(to.getTime() + DAY_MS));
+    const summary = await reconcilePeriod(access.userId, branchIds, from, new Date(to.getTime() + DAY_MS), ipDePeticion(request));
     return NextResponse.json({ summary });
   }
 
@@ -429,7 +432,7 @@ export async function POST(request: Request) {
         await transaction.auditoriaSystem.create({
           data: {
             tabla: "movimientos_bancarios",
-            accion: "IMPORTAR_CSV",
+            accion: "IMPORTAR_CSV", ip: ipDePeticion(request),
             idUsuario: user.id,
             datosDespues: {
               sucursalId: branchId,
@@ -525,7 +528,7 @@ export async function POST(request: Request) {
         await transaction.auditoriaSystem.create({
           data: {
             tabla: "movimientos_bancarios",
-            accion: difference.isZero() ? "CONCILIAR" : "REGISTRAR_VARIACION",
+            accion: difference.isZero() ? "CONCILIAR" : "REGISTRAR_VARIACION", ip: ipDePeticion(request),
             registroId: movement.id,
             idUsuario: access.userId,
             datosAntes: { estado: movement.estadoConciliacion, documentoFacturaId: movement.idFactura, documentoCompraId: movement.idCompra },
@@ -543,7 +546,7 @@ export async function POST(request: Request) {
         });
         if (updated.count !== 1) throw new ReconciliationError("La variación cambió. Actualiza la página e inténtalo otra vez.", 409);
         await transaction.auditoriaSystem.create({
-          data: { tabla: "movimientos_bancarios", accion: "ACEPTAR_VARIACION", registroId: movement.id, idUsuario: access.userId, datosAntes: { estado: movement.estadoConciliacion, diferencia: movement.diferencia?.toString() ?? null }, datosDespues: { estado: "CONCILIADA", nota: (body.note as string).trim() } },
+          data: { tabla: "movimientos_bancarios", accion: "ACEPTAR_VARIACION", ip: ipDePeticion(request), registroId: movement.id, idUsuario: access.userId, datosAntes: { estado: movement.estadoConciliacion, diferencia: movement.diferencia?.toString() ?? null }, datosDespues: { estado: "CONCILIADA", nota: (body.note as string).trim() } },
         });
         return { movementId: movement.id, state: "CONCILIADA" };
       }
@@ -555,7 +558,7 @@ export async function POST(request: Request) {
       });
       if (updated.count !== 1) throw new ReconciliationError("El movimiento cambió. Actualiza la página e inténtalo otra vez.", 409);
       await transaction.auditoriaSystem.create({
-        data: { tabla: "movimientos_bancarios", accion: "DESVINCULAR", registroId: movement.id, idUsuario: access.userId, datosAntes: { estado: movement.estadoConciliacion, documentoFacturaId: movement.idFactura, documentoCompraId: movement.idCompra }, datosDespues: { estado: "PENDIENTE", nota: (body.note as string).trim() } },
+        data: { tabla: "movimientos_bancarios", accion: "DESVINCULAR", ip: ipDePeticion(request), registroId: movement.id, idUsuario: access.userId, datosAntes: { estado: movement.estadoConciliacion, documentoFacturaId: movement.idFactura, documentoCompraId: movement.idCompra }, datosDespues: { estado: "PENDIENTE", nota: (body.note as string).trim() } },
       });
       return { movementId: movement.id, state: "PENDIENTE" };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });

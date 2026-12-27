@@ -58,13 +58,13 @@ export async function GET() {
       select: { id: true, nombre: true, username: true },
     }),
     prisma.auditoriaSystem.findMany({
-      where: { tabla: { in: ["usuarios", "roles", "usuario", "seguridad"] } },
+      where: { tabla: { in: ["usuarios", "roles", "usuario", "seguridad", "sesiones_usuario"] } },
       orderBy: { createdAt: "desc" },
       take: 100,
       select: { id: true, tabla: true, accion: true, registroId: true, datosAntes: true, datosDespues: true, idUsuario: true, createdAt: true },
     }),
     prisma.sesionUsuario.findMany({
-      where: { expiresAt: { gt: new Date() } },
+      where: { activa: true, expiresAt: { gt: new Date() }, usuario: { estado: "ACTIVO" } },
       orderBy: { createdAt: "desc" },
       take: 200,
       select: { id: true, usuarioId: true, ip: true, agente: true, activa: true, expiresAt: true, revokedAt: true, createdAt: true, usuario: { select: { nombre: true, username: true } } },
@@ -78,7 +78,7 @@ export async function GET() {
 
   const usersByRole = users.filter((user) => user.estado === "ACTIVO");
   const usersWithoutActiveRole = usersByRole.filter((user) => user.rol.estado !== 1);
-  const rolesWithoutPermissions = roles.filter((role) => !role.esAdmin && role.permisos.length === 0);
+  const rolesWithoutPermissions = roles.filter((role) => role.estado === 1 && !role.esAdmin && role.permisos.length === 0);
   const modulesWithoutPermissions = modules.filter((module) => module.permisos.length === 0);
   const duplicatePermissions = duplicateGroups.filter((group) => group._count._all > 1);
   const activeUsers = users.filter((user) => user.estado === "ACTIVO");
@@ -101,7 +101,7 @@ export async function GET() {
       activeUsers: activeUsers.length,
       inactiveUsers: inactiveUsers.length,
       adminUsers: adminUsers.length,
-      roles: roles.length,
+      roles: roles.filter((role) => role.estado === 1).length,
       permissions: permissions.length,
       modules: modules.length,
     },

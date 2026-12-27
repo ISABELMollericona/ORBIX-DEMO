@@ -51,7 +51,7 @@ const panelDetails: Record<PanelSection, {
   ventas: {
     title: "Panel de ventas",
     description: "Actividad de ventas de hoy y accesos al punto de venta y su seguimiento.",
-    permission: "ventas",
+    permission: "reportes_ventas",
     links: [
       { href: "/ventas", label: "Punto de venta", description: "Inicia una venta y consulta el catálogo disponible.", icon: ShoppingCart },
       { href: "/cotizaciones", label: "Cotizaciones", description: "Prepara cotizaciones para tus clientes.", icon: ClipboardList },
@@ -94,6 +94,8 @@ function getDateBoundaries(date = new Date()) {
   return {
     startOfDay: new Date(Date.UTC(year, month - 1, day, 4)),
     startOfMonth: new Date(Date.UTC(year, month - 1, 1, 4)),
+    // Para fechas sin hora (fecha de factura), que se guardan como día calendario.
+    monthDays: { gte: new Date(Date.UTC(year, month - 1, 1)), lt: new Date(Date.UTC(year, month, 1)) },
   };
 }
 
@@ -118,13 +120,18 @@ async function loadPanelMetrics(section: PanelSection, userId: number): Promise<
   const branchAccess = await getBranchAccess(userId);
   const branchIds = branchAccess?.branchIds ?? [];
   const branchScope = { in: branchIds };
-  const { startOfDay, startOfMonth } = getDateBoundaries();
+  const { startOfDay, startOfMonth, monthDays } = getDateBoundaries();
 
   if (section === "compras") {
     const [pendingOrders, monthPurchases, suppliers] = await Promise.all([
       prisma.pedido.count({ where: { estado: "PENDIENTE" } }),
       prisma.compra.count({
-        where: { sucursalId: branchScope, estado: { not: "ANULADA" }, createdAt: { gte: startOfMonth } },
+        // Por fecha de factura, igual que Informes de compras.
+        where: {
+          sucursalId: branchScope,
+          estado: { not: "ANULADA" },
+          OR: [{ fechaFactura: monthDays }, { fechaFactura: null, createdAt: { gte: startOfMonth } }],
+        },
       }),
       prisma.proveedor.count({ where: { estado: "ACTIVO" } }),
     ]);
@@ -138,7 +145,8 @@ async function loadPanelMetrics(section: PanelSection, userId: number): Promise<
   if (section === "ventas") {
     const sales = await prisma.factura.aggregate({
       where: {
-        sucursalId: branchScope,
+        // La sucursal elegida arriba, como en Reportes; todas solo en la vista consolidada.
+        sucursalId: branchAccess?.consolidated ? branchScope : branchAccess?.selectedBranchId ?? branchScope,
         fecha: { gte: startOfDay },
         estado: { not: "ANULADA" },
       },
@@ -155,10 +163,22 @@ async function loadPanelMetrics(section: PanelSection, userId: number): Promise<
   if (section === "inventario") {
     const [activeProducts, monthMovements, activeLots] = await Promise.all([
       prisma.producto.count({ where: { estado: "ACTIVO" } }),
+      // Por la fecha del formulario, igual que Ingresos y Salidas.
       prisma.movimientoInventario.count({
-        where: { sucursalId: branchScope, createdAt: { gte: startOfMonth } },
+        where: {
+          sucursalId: branchScope,
+          OR: [{ fechaDocumento: monthDays }, { fechaDocumento: null, createdAt: { gte: startOfMonth } }],
+        },
       }),
-      prisma.lote.count({ where: { estado: "ACTIVO", sucursalId: branchScope } }),
+      // Ni lotes agotados ni de productos inactivos.
+      prisma.lote.count({
+        where: {
+          estado: "ACTIVO",
+          sucursalId: branchScope,
+          producto: { estado: "ACTIVO" },
+          stockLotes: { some: { cantidad: { gt: 0 } } },
+        },
+      }),
     ]);
     return [
       { label: "Productos activos", value: activeProducts.toLocaleString("es-BO"), detail: "En el catálogo" },
@@ -167,17 +187,25 @@ async function loadPanelMetrics(section: PanelSection, userId: number): Promise<
     ];
   }
 
-  const [movements, openCashSessions] = await Promise.all([
+  const [movements, manualMovements, openCashSessions] = await Promise.all([
     prisma.cobroIngreso.aggregate({
       where: { sucursalId: branchScope, createdAt: { gte: startOfMonth } },
       _count: { _all: true },
       _sum: { monto: true },
     }),
+    // Ingresos y salidas manuales de Flujo de Caja, por la fecha del formulario.
+    prisma.flujoCajaMovimiento.aggregate({
+      where: { sucursalId: branchScope, estado: "ACTIVO", tipo: { in: ["INGRESO", "SALIDA"] }, fecha: monthDays },
+      _count: { _all: true },
+      _sum: { monto: true },
+    }),
     prisma.cajaSesion.count({ where: { sucursalId: branchScope, estado: "ABIERTA" } }),
   ]);
+  const movementCount = movements._count._all + manualMovements._count._all;
+  const movedAmount = Number(movements._sum.monto ?? 0) + Number(manualMovements._sum.monto ?? 0);
   return [
-    { label: "Movimientos del mes", value: movements._count._all.toLocaleString("es-BO"), detail: "En tus sucursales" },
-    { label: "Importe movido", value: formatMoney(Number(movements._sum.monto ?? 0)), detail: "Ingresos y egresos del mes" },
+    { label: "Movimientos del mes", value: movementCount.toLocaleString("es-BO"), detail: "En tus sucursales" },
+    { label: "Importe movido", value: formatMoney(movedAmount), detail: "Ingresos y egresos del mes" },
     { label: "Cajas abiertas", value: openCashSessions.toLocaleString("es-BO"), detail: "En tus sucursales" },
     { label: "Sucursales asignadas", value: branchIds.length.toLocaleString("es-BO"), detail: "Con acceso de usuario" },
   ];

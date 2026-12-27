@@ -38,6 +38,7 @@ export default function JournalPage() {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
   const nextKey = useRef(1);
+  const savedRef = useRef<Draft | null>(null);
   const filtersRef = useRef(filters);
   const termRef = useRef(term);
   const editorRef = useRef<HTMLElement>(null);
@@ -91,7 +92,7 @@ export default function JournalPage() {
   }
 
   function open(entry: Entry) {
-    setDraft({
+    const saved: Draft = {
       id: entry.id, numero: entry.numero, estado: entry.estado, fecha: entry.fecha,
       tipoAsiento: entry.tipoAsiento, referencia: entry.referencia, glosa: entry.glosa,
       lines: entry.detalles.map((line) => ({
@@ -102,7 +103,9 @@ export default function JournalPage() {
         debe: line.debe ? line.debe.toFixed(2) : "",
         haber: line.haber ? line.haber.toFixed(2) : "",
       })),
-    });
+    };
+    savedRef.current = saved;
+    setDraft(saved);
   }
 
   function create() {
@@ -150,6 +153,9 @@ export default function JournalPage() {
 
   async function changeState(accion: "aprobar" | "anular") {
     if (!draft?.id) return;
+    // Aprobar y anular no guardan lo escrito: se avisa para no perderlo.
+    const saved = savedRef.current;
+    if (accion === "aprobar" && JSON.stringify(draft) !== JSON.stringify(saved)) { toast("Guarde los cambios antes de aprobar", "warning"); return; }
     const question = accion === "aprobar" ? "¿Aprobar este asiento? No podrá modificarse después." : "¿Anular este asiento?";
     if (!await confirmDialog(question)) return;
     setSaving(true);
@@ -162,7 +168,8 @@ export default function JournalPage() {
       const result = (await response.json().catch(() => ({}))) as { error?: string; message?: string };
       if (!response.ok) throw new Error(result.error || "No se pudo completar la operación.");
       toast(result.message ?? "", "success");
-      change({ estado: accion === "aprobar" ? "APROBADO" : "ANULADO" });
+      // Se muestra lo que quedó guardado, no lo escrito sin guardar.
+      if (saved) setDraft({ ...saved, estado: accion === "aprobar" ? "APROBADO" : "ANULADO" });
       await load();
     } catch (error) {
       toast(errorText(error), "error");

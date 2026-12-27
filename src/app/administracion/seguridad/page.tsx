@@ -30,6 +30,28 @@ type SecurityData = {
 
 const dateTime = new Intl.DateTimeFormat("es-BO", { dateStyle: "medium", timeStyle: "short", timeZone: "America/La_Paz" });
 
+const loginReasons: Record<string, string> = {
+  LOGIN_EXITOSO: "Ingreso correcto",
+  CREDENCIALES_INVALIDAS: "Contraseña incorrecta",
+  USUARIO_NO_EXISTENTE: "Usuario no encontrado",
+  BLOQUEADO_POR_LIMITE: "Bloqueado por demasiados intentos",
+  EN_CURSO: "En curso",
+};
+
+function readable(code: string) {
+  const text = code.replaceAll("_", " ").toLowerCase().replace("sesion", "sesión");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+function deviceName(agent: string | null) {
+  if (!agent) return "Dispositivo no registrado";
+  if (agent.includes("Electron")) return "Aplicación de escritorio";
+  const system = /iPhone|iPad/.test(agent) ? "iPhone o iPad" : agent.includes("Android") ? "Android" : agent.includes("Windows") ? "Windows" : agent.includes("Mac OS") ? "Mac" : agent.includes("Linux") ? "Linux" : null;
+  if (!system) return "Otro dispositivo";
+  const browser = agent.includes("Edg/") ? "Edge" : agent.includes("Firefox/") ? "Firefox" : agent.includes("Chrome/") ? "Chrome" : "Safari";
+  return `${browser} en ${system}`;
+}
+
 export default function SecurityPage() {
   const [data, setData] = useState<SecurityData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -122,7 +144,7 @@ export default function SecurityPage() {
     <div className="space-y-7">
       <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div><p className="text-sm font-semibold uppercase tracking-[0.16em] text-emerald-700">Administración</p><h1 className="mt-2 text-3xl font-semibold tracking-tight text-slate-950">Seguridad</h1><p className="mt-2 max-w-3xl text-sm text-slate-500">Audita roles, cuentas, sesiones e intentos de inicio de sesión.</p></div>
-        <button type="button" disabled={loading} onClick={() => void loadSecurity()} className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-700 disabled:opacity-50"><RefreshCw size={15} /> Ejecutar auditoría</button>
+        <button type="button" disabled={loading} onClick={() => void loadSecurity().then(() => toast("Auditoría actualizada.", "success")).catch(() => toast("No se pudo ejecutar la auditoría.", "error"))} className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-700 disabled:opacity-50"><RefreshCw size={15} /> Ejecutar auditoría</button>
       </header>
       {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</p>}
 
@@ -148,18 +170,18 @@ export default function SecurityPage() {
           <section className="gg-sec-list overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
             <div className="border-b border-slate-100 px-5 py-4"><h2 className="text-sm font-semibold text-slate-800">Sesiones activas</h2></div>
             {data.sessions.length === 0 ? <p className="px-5 py-8 text-center text-sm text-slate-500">No hay sesiones registradas.</p> : <div className="divide-y divide-slate-100">{data.sessions.map((session) => (
-              <div key={session.id} className="flex flex-wrap items-center gap-3 px-5 py-4"><div className="min-w-0 flex-1"><p className="font-medium text-slate-800">{session.usuario.nombre}</p><p className="text-xs text-slate-500">{session.ip ?? "IP no registrada"} · {session.agente ?? "Agente no registrado"}</p></div><span className="rounded-full bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-700">{session.activa ? "Activa" : "Revocada"}</span>{session.activa && <button type="button" disabled={saving} onClick={() => void revokeSession(session.id, session.usuarioId)} className="h-8 rounded-lg border border-rose-200 px-3 text-xs font-semibold text-rose-700">Revocar</button>}</div>
+              <div key={session.id} className="flex flex-wrap items-center gap-3 px-5 py-4"><div className="min-w-0 flex-1"><p className="font-medium text-slate-800">{session.usuario.nombre}</p><p className="text-xs text-slate-500">{session.ip ?? "IP no registrada"} · {deviceName(session.agente)}</p></div><span className="rounded-full bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-700">{session.activa ? "Activa" : "Revocada"}</span>{session.activa && <button type="button" disabled={saving} onClick={() => void revokeSession(session.id, session.usuarioId)} className="h-8 rounded-lg border border-rose-200 px-3 text-xs font-semibold text-rose-700">Revocar</button>}</div>
             ))}</div>}
           </section>
 
           <section className="gg-sec-list overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
             <div className="border-b border-slate-100 px-5 py-4"><h2 className="text-sm font-semibold text-slate-800">Últimos intentos de inicio</h2></div>
             {data.loginAttempts.length === 0 ? <p className="px-5 py-8 text-center text-sm text-slate-500">No hay intentos registrados.</p> : <div className="divide-y divide-slate-100">{data.loginAttempts.map((attempt) => (
-              <div key={attempt.id} className="flex flex-wrap items-center gap-3 px-5 py-3"><span className={`rounded-full px-2 py-1 text-[10px] font-semibold ${attempt.exitoso ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"}`}>{attempt.exitoso ? "Exitoso" : "Fallido"}</span><span className="text-sm">{attempt.identifier}</span><span className="text-xs text-slate-500">{attempt.ip ?? "IP no registrada"} · {attempt.motivo ?? "Sin motivo"}</span><span className="ml-auto text-xs text-slate-400">{dateTime.format(new Date(attempt.createdAt))}</span></div>
+              <div key={attempt.id} className="flex flex-wrap items-center gap-3 px-5 py-3"><span className={`rounded-full px-2 py-1 text-[10px] font-semibold ${attempt.exitoso ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"}`}>{attempt.exitoso ? "Exitoso" : "Fallido"}</span><span className="text-sm">{attempt.identifier}</span><span className="text-xs text-slate-500">{attempt.ip ?? "IP no registrada"} · {attempt.motivo ? loginReasons[attempt.motivo] ?? readable(attempt.motivo) : "Sin motivo"}</span><span className="ml-auto text-xs text-slate-400">{dateTime.format(new Date(attempt.createdAt))}</span></div>
             ))}</div>}
           </section>
 
-          {data.auditRecords.length > 0 && <section className="gg-sec-audit overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"><div className="border-b border-slate-100 px-5 py-4"><h2 className="text-sm font-semibold text-slate-800">Actividad auditada</h2></div>{data.auditRecords.slice(0, 30).map((record) => <div key={record.id} className="border-b border-slate-100 px-5 py-3 text-sm"><span className="font-medium">{record.accion}</span><span className="ml-2 text-xs text-slate-500">{record.tabla} · {dateTime.format(new Date(record.createdAt))}</span></div>)}</section>}
+          {data.auditRecords.length > 0 && <section className="gg-sec-audit overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"><div className="border-b border-slate-100 px-5 py-4"><h2 className="text-sm font-semibold text-slate-800">Actividad auditada</h2></div>{data.auditRecords.slice(0, 30).map((record) => <div key={record.id} className="border-b border-slate-100 px-5 py-3 text-sm"><span className="font-medium">{readable(record.accion)}</span><span className="ml-2 text-xs text-slate-500">{record.tabla === "sesiones_usuario" ? "Sesiones" : readable(record.tabla)} · {dateTime.format(new Date(record.createdAt))}</span></div>)}</section>}
         </>
       )}
 

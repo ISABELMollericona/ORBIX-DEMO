@@ -55,10 +55,10 @@ export async function POST(request: Request) {
     const stateAccess = await requirePermission("contabilidad_plancuentas", "ESTADO");
     if ("error" in stateAccess) return fail(stateAccess.error, stateAccess.status);
     if (await prisma.planCuenta.count({ where: { idPadre: id } })) {
-      return fail("No se puede eliminar, tiene subcuentas asociadas", 422);
+      return fail("No se puede inactivar, tiene subcuentas asociadas", 422);
     }
     if (await prisma.detalleLibroDiario.count({ where: { idCuenta: id, activo: true } })) {
-      return fail("No se puede eliminar, tiene movimientos contables", 422);
+      return fail("No se puede inactivar, tiene movimientos contables", 422);
     }
   }
 
