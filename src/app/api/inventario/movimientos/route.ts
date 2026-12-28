@@ -6,8 +6,11 @@ import { getBranchPrices } from "@/lib/branch-prices";
 import { discardLot, MovementError, registerIncome, registerOutflow } from "@/lib/inventory-movements";
 import { conflictMessage, isTransactionConflict, runInventoryTransaction } from "@/lib/inventory-transaction";
 import { prisma } from "@/lib/prisma";
+import { BusySalesError, runSaleTransaction } from "@/lib/sale-transaction";
 import { requirePermission } from "@/lib/require-permission";
+import { fechaDelEnvio, sinDuplicar } from "@/lib/offline/servidor";
 
+const boliviaDay = new Intl.DateTimeFormat("en-CA", { timeZone: "America/La_Paz" });
 const incomeReasons = ["ajuste", "devolucion_proveedor", "donacion", "merma"];
 const outflowReasons: Record<string, string> = {
   Venta: "venta",
@@ -223,7 +226,7 @@ export async function GET(request: Request) {
   return NextResponse.json({ movements: [...groups.values()].slice(0, 50) });
 }
 
-export async function POST(request: Request) {
+async function registrar(request: Request) {
   let body: Record<string, unknown>;
   try {
     body = (await request.json()) as Record<string, unknown>;
@@ -244,11 +247,14 @@ export async function POST(request: Request) {
 
   const run = async (work: (tx: Prisma.TransactionClient) => Promise<void>) => {
     try {
-      await runInventoryTransaction(work);
+      // Las salidas tocan las mismas existencias que las ventas: hacen la misma fila
+      // para no cancelarse entre sí cuando varias cajas guardan a la vez.
+      if (type === "INGRESO") await runInventoryTransaction(work);
+      else await runSaleTransaction(work, { timeout: 60_000, busyMessage: conflictMessage });
       return null;
     } catch (error) {
       if (error instanceof MovementError) return fail(error.message, error.status);
-      if (isTransactionConflict(error)) return fail(conflictMessage, 409);
+      if (error instanceof BusySalesError || isTransactionConflict(error)) return fail(conflictMessage, 409);
       console.error("No se pudo registrar el movimiento de inventario.", error);
       return fail("No se pudo registrar el movimiento por un error interno.", 500);
     }
@@ -276,7 +282,9 @@ export async function POST(request: Request) {
   const reason = type === "INGRESO" ? String(body.motivo ?? "") : outflowReasons[documentType];
   if (!reason || (type === "INGRESO" && !incomeReasons.includes(reason))) return fail("Motivo inválido.", 400);
 
-  const date = calendarDay(body.fecha);
+  // Si no se eligió fecha y el registro llega tarde, vale el día en que se hizo.
+  const ocurrido = fechaDelEnvio(request);
+  const date = calendarDay(body.fecha || (ocurrido && boliviaDay.format(ocurrido)));
   if (body.fecha && !date) return fail("Fecha inválida.", 400);
   const exchange = amount(body.tipoCambio, 10_000) || null;
 
@@ -294,11 +302,18 @@ export async function POST(request: Request) {
     if (typeof quantity !== "number" || !Number.isInteger(quantity) || quantity < 1 || quantity > 1_000_000) {
       return fail(`Error en producto ${index + 1}: la cantidad debe ser un número entero mayor a 0.`, 422);
     }
+    // Un lote mal escrito no se cambia por otro en silencio.
+    if (type === "SALIDA" && line.loteId != null && !positiveId(line.loteId)) {
+      return fail(`Error en producto ${index + 1}: lote inválido.`, 422);
+    }
     if (type === "INGRESO") {
+      if (!line.vencimiento && !line.numeroLote) {
+        return fail(`Error en producto ${index + 1}: Todo ingreso requiere lote: indique número de lote (Nro. Documento) y fecha de vencimiento.`, 422);
+      }
       if (line.vencimiento && !line.numeroLote) {
         return fail(`Error en producto ${index + 1}: Para registrar un lote indique el número de lote (Nro. Documento).`, 422);
       }
-      if (line.numeroLote && !line.vencimiento) {
+      if (line.numeroLote && (typeof line.vencimiento !== "string" || !isDay(line.vencimiento))) {
         return fail(`Error en producto ${index + 1}: Para registrar un lote indique la fecha de vencimiento.`, 422);
       }
     }
@@ -363,3 +378,5 @@ export async function POST(request: Request) {
       : `${lines.length} salida(s) registrada(s) correctamente.`,
   });
 }
+
+export const POST = sinDuplicar(registrar);

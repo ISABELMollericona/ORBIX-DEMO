@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
 import { cashOnHandCents, creditNoteReturns, paidShareCents, returnableByLine } from "@/lib/sale-money";
 import { BusySalesError, runMoneyTransaction } from "@/lib/sale-transaction";
+import { fechaDelEnvio, sinDuplicar } from "@/lib/offline/servidor";
 
 class ReturnError extends Error {
   constructor(message: string, readonly status: number) {
@@ -115,7 +116,7 @@ export async function GET() {
   });
 }
 
-export async function POST(request: Request) {
+async function registrar(request: Request) {
   const access = await requirePermission("devoluciones", "CREAR");
   if ("error" in access) {
     return NextResponse.json({ error: access.error }, { status: access.status });
@@ -220,7 +221,7 @@ export async function POST(request: Request) {
             estado: "PENDIENTE",
             idUsuarioRegistra: access.userId,
             sucursalId: invoice.sucursalId,
-            fechaDevolucion: new Date(),
+            fechaDevolucion: fechaDelEnvio(request) ?? new Date(),
           },
           select: { id: true, idFactura: true, cantidad: true, estado: true },
         });
@@ -550,3 +551,5 @@ export async function PATCH(request: Request) {
     throw error;
   }
 }
+
+export const POST = sinDuplicar(registrar);

@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Download, RotateCw } from "lucide-react";
+import { RotateCw } from "lucide-react";
 import { BranchViewSelect } from "@/components/branch-view-select";
 import { useShowMore } from "@/components/show-more";
-import { exportXlsx } from "@/lib/export-xlsx";
 import { toast } from "@/lib/notify";
 import { useTouchLayout } from "@/lib/use-touch-layout";
+import { BotonesExportar, type Informe } from "@/components/exportar";
 
 type Movement = {
   id: number;
@@ -98,22 +98,23 @@ export default function InventoryMovementsPage() {
     setFilters({ ...filters, ...patch });
   }
 
-  async function exportData() {
-    try {
-      const result = await load({ desde: filters.desde, hasta: filters.hasta, ver: view, exportar: "1" });
-      if (!result.movements.length) return toast("No hay datos para exportar.", "warning");
-      const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/La_Paz" }).format(new Date());
-      await exportXlsx(
-        [
-          ["Fecha", "Tipo", "Producto", "Cantidad", "Stock Anterior", "Stock Nuevo", "Usuario"],
-          ...result.movements.map((item) => [formatDate(item.createdAt), typeName(item.tipo), item.producto, item.cantidad, item.stockAnterior, item.stockNuevo, item.usuario]),
-        ],
-        `movimientos_inventario_${today}`,
-        "Movimientos",
-      );
-    } catch (error) {
-      toast(error instanceof Error ? error.message : "Error al exportar", "error");
-    }
+  // Todas las filas (no solo la página) con los mismos filtros que la pantalla.
+  async function informe(): Promise<Informe> {
+    const result = await load({ ...filters, ver: view, exportar: "1" });
+    const day = (value: string) => value.split("-").reverse().join("/");
+    return {
+      title: "Movimientos de inventario",
+      tables: [{
+        headers: ["Fecha", "Tipo", "Producto", "Cantidad", "Stock Anterior", "Stock Nuevo", "Usuario"],
+        rows: result.movements.map((item) => [formatDate(item.createdAt), typeName(item.tipo), item.producto, item.cantidad, item.stockAnterior, item.stockNuevo, item.usuario]),
+      }],
+      summary: [
+        ["Período", filters.desde || filters.hasta ? `${filters.desde ? day(filters.desde) : "inicio"} al ${filters.hasta ? day(filters.hasta) : "hoy"}` : "Todos"],
+        ["Tipo", typeOptions.find(([value]) => value === filters.tipo)?.[1] ?? "Todos"],
+        ...(filters.buscar ? [["Producto", filters.buscar] as [string, string]] : []),
+        ["Registros", String(result.movements.length)],
+      ],
+    };
   }
 
   const control = "h-9 rounded-lg border border-slate-200 bg-white px-2 text-sm";
@@ -128,7 +129,7 @@ export default function InventoryMovementsPage() {
         <h1 className="text-3xl font-semibold">Análisis de Movimientos de Inventario</h1>
         <div className="flex gap-2">
           <button type="button" onClick={() => setVersion((current) => current + 1)} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-700 px-3 text-sm font-semibold text-white"><RotateCw size={15} /> Actualizar</button>
-          <button type="button" onClick={() => void exportData()} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-500 px-3 text-sm font-semibold text-white"><Download size={15} /> Exportar</button>
+          <BotonesExportar informe={informe} />
         </div>
       </header>
 

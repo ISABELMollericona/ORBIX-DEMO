@@ -8,6 +8,7 @@ import { ActionsMenu } from "@/components/actions-menu";
 import { ModalDialog } from "@/components/modal-dialog";
 import { confirmDialog, toast } from "@/lib/notify";
 import { useTouchLayout } from "@/lib/use-touch-layout";
+import { useExportar } from "@/components/exportar";
 
 type CatalogEntity = "categoria" | "subcategoria" | "marca";
 type CatalogImportValue = string | number | boolean;
@@ -324,6 +325,18 @@ function CatalogGroup({
     }
   }
 
+  const output = useExportar();
+  function printCatalog() {
+    const sub = entity === "subcategoria";
+    output.pdf(() => ({
+      title: entityNames[entity],
+      tables: [{
+        headers: [...(sub ? ["Categoría"] : []), "Nombre", "Descripción", "Mostrar en tienda", "Estado"],
+        rows: visibleItems.map((item) => [...(sub ? [item.categoriaNombre ?? ""] : []), item.nombre, item.descripcion ?? "", item.mostrarEnTienda ? "Sí" : "No", item.estado]),
+      }],
+    }));
+  }
+
   async function exportCatalog() {
     try {
       const workbook = new ExcelJS.Workbook();
@@ -472,6 +485,7 @@ function CatalogGroup({
             placeholder="Buscar..."
             className="h-9 min-w-0 flex-1 rounded-md border border-slate-300 px-3 text-sm outline-none focus:border-[var(--orbix-brand)]"
           />
+          {output.preview}
           <ActionsMenu
             label="Opciones"
             items={[
@@ -485,7 +499,7 @@ function CatalogGroup({
               {
                 label: "Exportar",
                 icon: <FileSpreadsheet size={15} />,
-                children: [{ label: "Excel", icon: <FileSpreadsheet size={15} />, onSelect: () => void exportCatalog() }],
+                children: [{ label: "Excel", icon: <FileSpreadsheet size={15} />, onSelect: () => void exportCatalog() }, { label: "PDF", icon: <FileSpreadsheet size={15} />, onSelect: printCatalog }],
               },
               { label: "Actualizar", hint: "F5", icon: <RefreshCw size={15} />, onSelect: () => router.refresh() },
             ]}
@@ -715,11 +729,11 @@ function CatalogForm({
           ...(item ? { id: item.id } : {}),
         }),
       });
-      const result = (await response.json()) as { error?: string };
+      const result = (await response.json()) as { error?: string; message?: string; offline?: boolean };
       if (!response.ok) throw new Error(result.error || "No se pudo guardar el registro.");
-      toast(`${feminineNames[entity]} ${item ? "actualizada" : "creada"} correctamente`, "success");
+      toast(result.offline ? result.message ?? "" : `${feminineNames[entity]} ${item ? "actualizada" : "creada"} correctamente`, "success");
       onCancel();
-      router.refresh();
+      if (!result.offline) router.refresh();
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "No se pudo guardar el registro.");
     } finally {

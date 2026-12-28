@@ -8,6 +8,7 @@ import {
   labelClass, primaryButton, secondaryButton, shortDate, todayInBolivia,
 } from "../finance-ui";
 import { Payables } from "./payables";
+import { BotonesExportar } from "@/components/exportar";
 
 type Payment = {
   id: number; fecha: string; nroDocumento: string | null; pagarA: string; concepto: string | null;
@@ -83,6 +84,12 @@ export default function PurchasePaymentsPage() {
       <FinanceHeader title="Pagos y Compras" subtitle="Registro de pagos realizados a proveedores y terceros">
         <button type="button" className={primaryButton} onClick={() => setForm(emptyForm())}><CirclePlus size={16} /> Nuevo Pago</button>
       </FinanceHeader>
+
+      <div className="flex justify-end"><BotonesExportar disabled={!data} informe={() => ({
+        title: "Pagos registrados",
+        tables: [{ headers: ["#", "Fecha", "Nro. Doc.", "Pagar a", "Concepto", "Glosa", "Responsable", "Total Bs", "Total $us"], rows: (data?.pagos ?? []).map((row, index) => [index + 1, shortDate(row.fecha), row.nroDocumento ?? "", row.pagarA, row.concepto ?? "", row.glosa ?? "", row.responsable ?? "", row.totalBs.toFixed(2), row.totalSus.toFixed(2)]) }],
+        summary: [["Total Bs", decimal(data?.totalBs ?? 0)], ["Total $us", decimal(data?.totalSus ?? 0)]],
+      })} /></div>
 
       <TableCard
         title="Pagos Registrados"

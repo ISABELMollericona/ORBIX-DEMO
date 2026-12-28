@@ -16,6 +16,7 @@ import {
   isPurchaseCurrency,
   isValidPurchaseExchangeRate,
 } from "@/lib/purchase-currency";
+import { fechaDelEnvio, sinDuplicar } from "@/lib/offline/servidor";
 
 class PurchaseError extends Error {
   constructor(
@@ -183,7 +184,7 @@ export async function GET(request: Request) {
   });
 }
 
-export async function POST(request: Request) {
+async function registrar(request: Request) {
   const access = await requirePermission("compras", "CREAR");
   if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
   const { userId } = access;
@@ -529,6 +530,7 @@ export async function POST(request: Request) {
             estado: "ACTIVA",
             sucursalId: branchId,
             idUsuario: userId,
+            createdAt: fechaDelEnvio(request),
           },
           select: { id: true, createdAt: true, totalPagar: true },
         });
@@ -680,6 +682,7 @@ export async function POST(request: Request) {
               observacion: orderNote,
               idUsuario: userId,
               sucursalId: branchId,
+              createdAt: created.createdAt,
             },
           });
         }
@@ -708,3 +711,5 @@ export async function POST(request: Request) {
     );
   }
 }
+
+export const POST = sinDuplicar(registrar);

@@ -202,10 +202,15 @@ export function ProductForm({ productId, onClose, onSaved }: { productId?: numbe
           alertaCaducidadDias: number(values.alertaCaducidadDias),
         }),
       });
-      const result = (await response.json()) as { error?: string; errors?: string[] };
+      const result = (await response.json()) as { error?: string; errors?: string[]; message?: string; offline?: boolean };
       if (!response.ok) {
         setServerErrors(Boolean(result.errors));
         setErrors(result.errors ?? [result.error || "Error al guardar el producto"]);
+        return;
+      }
+      if (result.offline) {
+        toast(result.message ?? "", "success");
+        onClose();
         return;
       }
       const priceError = await saveBranchPrices.current?.();

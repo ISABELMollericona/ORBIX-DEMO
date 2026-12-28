@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { Check, Plus, Printer, RotateCw, Send, X } from "lucide-react";
-import { PrintPreview, tableReportHtml } from "@/components/print-preview";
+import { Check, Plus, RotateCw, Send, X } from "lucide-react";
 import { useTouchLayout } from "@/lib/use-touch-layout";
+import { BotonesExportar, type Informe } from "@/components/exportar";
 
 type Branch = { id: number; nombre: string };
 type Product = { id: number; nombre: string; codigo: string | null; codigoBarras: string | null; granel: boolean; existencia: number };
@@ -38,7 +38,6 @@ export function TransferWorkspace() {
   const [data, setData] = useState<TransferData>({ branches: [], originId: null, products: [], transfers: [] });
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("TODOS");
-  const [preview, setPreview] = useState<string | null>(null);
   const [destinationId, setDestinationId] = useState("");
   const [productId, setProductId] = useState("");
   const [quantity, setQuantity] = useState("1");
@@ -97,29 +96,14 @@ export function TransferWorkspace() {
     }
   }
 
-  function print() {
-    if (!shownTransfers.length) {
-      setError("No hay traspasos para imprimir.");
-      return;
-    }
-    setPreview(tableReportHtml({
-      company: "ORBIX",
-      title: "Listado de traspasos",
-      headers: ["ID", "Fecha", "Origen", "Destino", "Productos", "Estado"],
-      rows: shownTransfers.map((transfer) => [
-        transfer.id,
-        localDay(transfer.createdAt),
-        transfer.sucursalOrigen.nombre,
-        transfer.sucursalDestino.nombre,
-        productList(transfer),
-        statusLabels[transfer.estado] ?? transfer.estado,
-      ]),
-      summary: [
-        ["Filtro estado", statusFilter === "TODOS" ? "Todos" : statusLabels[statusFilter]],
-        ["Total traspasos", String(shownTransfers.length)],
-      ],
-    }));
-  }
+  const informe = (): Informe => ({
+    title: "Listado de traspasos",
+    tables: [{
+      headers: ["ID", "Fecha", "Origen", "Destino", "Productos", "Estado", "Observación"],
+      rows: shownTransfers.map((transfer) => [transfer.id, localDay(transfer.createdAt), transfer.sucursalOrigen.nombre, transfer.sucursalDestino.nombre, productList(transfer), statusLabels[transfer.estado] ?? transfer.estado, transfer.observacion ?? ""]),
+    }],
+    summary: [["Filtro estado", statusFilter === "TODOS" ? "Todos" : statusLabels[statusFilter]], ["Total traspasos", String(shownTransfers.length)]],
+  });
 
   function addLine() {
     const id = Number(productId);
@@ -169,12 +153,12 @@ export function TransferWorkspace() {
           items: lines,
         }),
       });
-      const result = (await response.json()) as { transfer?: { codigo: string }; error?: string };
+      const result = (await response.json()) as { transfer?: { codigo: string }; error?: string; message?: string; offline?: boolean };
       if (!response.ok) throw new Error(result.error || "No se pudo enviar el traspaso.");
-      setSuccess(`${result.transfer?.codigo ?? "Traspaso"} enviado. El stock queda reservado hasta recepción o cancelación.`);
+      setSuccess(result.offline ? result.message ?? "" : `${result.transfer?.codigo ?? "Traspaso"} enviado. El stock queda reservado hasta recepción o cancelación.`);
       setLines([]);
       setObservation("");
-      await load();
+      if (!result.offline) await load();
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "No se pudo enviar el traspaso.");
     } finally {
@@ -283,7 +267,7 @@ export function TransferWorkspace() {
                 {Object.entries(statusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
               <button type="button" onClick={() => void refresh()} aria-label="Recargar" title="Recargar" className="grid h-9 w-9 place-items-center rounded-lg border border-slate-200 text-slate-700"><RotateCw size={15} /></button>
-              <button type="button" onClick={print} title="Imprimir lista" className="ml-auto inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-600 px-4 text-sm font-semibold text-white"><Printer size={15} />Imprimir</button>
+              <BotonesExportar informe={informe} className="ml-auto" />
             </div>
             {mobile && (
               <div className="ge-cards">
@@ -336,7 +320,6 @@ export function TransferWorkspace() {
           </section>
         </>
       )}
-      {preview && <PrintPreview title="Listado de traspasos" html={preview} onClose={() => setPreview(null)} />}
     </div>
   );
 }

@@ -3,6 +3,7 @@ import { permissionCatalog } from "@/lib/permission-catalog";
 import { getCurrentUserId } from "@/lib/current-user";
 import { prisma } from "@/lib/prisma";
 import { withDatabaseUnavailableFallback } from "@/lib/database-errors";
+import { sesionDueno } from "@/lib/programador";
 
 async function getPermissions() {
   if (!process.env.DATABASE_URL) {
@@ -38,6 +39,8 @@ async function getPermissions() {
             .filter((slug) => permissionCatalog.some((module) => module.slug === slug)),
         ),
       );
+  // No es un permiso de rol: solo el dueño del sistema ve la guía del programador.
+  if (await sesionDueno()) modules.push("__programador");
   return NextResponse.json({ modules, userName: [user.nombre, user.apellidos].filter(Boolean).join(" ") });
 }
 

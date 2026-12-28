@@ -383,7 +383,12 @@ export default function PurchasesPage() {
           items,
         }),
       });
-      const result = (await response.json()) as { error?: string; supplierCreated?: boolean; purchase?: { id: number } };
+      const result = (await response.json()) as { error?: string; message?: string; offline?: boolean; supplierCreated?: boolean; purchase?: { id: number } };
+      if (response.ok && result.offline) {
+        notify(result.message ?? "");
+        newPurchase();
+        return;
+      }
       if (!response.ok || !result.purchase) throw new Error(result.error || "Error desconocido al guardar");
       let message = editingId
         ? `Compra actualizada correctamente. ID: ${result.purchase.id}`

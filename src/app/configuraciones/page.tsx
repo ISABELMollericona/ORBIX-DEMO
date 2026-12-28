@@ -205,7 +205,6 @@ function ImageSettingField({
   settingKey,
   label,
   hint,
-  value,
   imageUrl,
   onUpload,
   onRemove,
@@ -213,7 +212,6 @@ function ImageSettingField({
   settingKey: ImageSettingKey;
   label: string;
   hint: string;
-  value: string;
   imageUrl?: string;
   onUpload: (key: ImageSettingKey, file: File) => void;
   onRemove: (key: ImageSettingKey) => void;
@@ -221,8 +219,12 @@ function ImageSettingField({
   const fileInput = useRef<HTMLInputElement>(null);
   return (
     <ConfigFieldRow label={label} hint={hint}>
-      <div className="flex min-w-0 items-center gap-2">
-        <input readOnly value={value} placeholder="Ruta de imagen" aria-label={`Ruta de ${label}`} className="orbix-config-input min-w-0 flex-1" />
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="grid h-[88px] w-[132px] place-items-center overflow-hidden rounded-xl border-2 border-dashed border-slate-300 bg-white text-xs text-slate-500">
+          {imageUrl ? (
+            <Image src={imageUrl} alt={`Vista previa de ${label}`} width={128} height={84} unoptimized className="max-h-[84px] w-auto max-w-full object-contain" />
+          ) : "Sin imagen"}
+        </div>
         <input
           ref={fileInput}
           type="file"
@@ -234,21 +236,11 @@ function ImageSettingField({
             event.currentTarget.value = "";
           }}
         />
-        <button type="button" className="orbix-config-secondary-button shrink-0" onClick={() => fileInput.current?.click()}>
-          <Upload size={13} /> Elegir
+        <button type="button" className="orbix-config-save-button" onClick={() => fileInput.current?.click()}>
+          <Upload size={14} /> {imageUrl ? "Cambiar imagen" : "Elegir imagen"}
         </button>
         {imageUrl && (
-          <Image
-            src={imageUrl}
-            alt={`Vista previa de ${label}`}
-            width={44}
-            height={44}
-            unoptimized
-            className="orbix-config-image-preview"
-          />
-        )}
-        {imageUrl && (
-          <button type="button" className="orbix-config-secondary-button shrink-0" onClick={() => onRemove(settingKey)}>Quitar</button>
+          <button type="button" className="orbix-config-secondary-button" onClick={() => onRemove(settingKey)}>Quitar</button>
         )}
       </div>
     </ConfigFieldRow>
@@ -417,13 +409,8 @@ export default function ConfigurationsPage() {
               </div>
             </section>
 
-            <AccordionCard title="Mi Empresa" subtitle="Nombre, NIT, dirección y logos" icon={Building2} iconColor="var(--orbix-brand)" iconBackground="var(--orbix-brand-soft)">
+            <AccordionCard title="Mi Empresa" subtitle="Correo y logos (el nombre, NIT y dirección están arriba)" icon={Building2} iconColor="var(--orbix-brand)" iconBackground="var(--orbix-brand-soft)">
               {[
-                ["razon_social", "Nombre de la empresa", ""],
-                ["nit", "NIT", "Número de identificación tributaria"],
-                ["direccion", "Dirección", ""],
-                ["telefono", "Teléfono", ""],
-                ["municipio", "Ciudad", ""],
                 ["correo_facturacion", "Correo electrónico", ""],
               ].map(([key, label, hint]) => (
                 <ConfigFieldRow key={key} label={label} hint={hint}>
@@ -441,7 +428,6 @@ export default function ConfigurationsPage() {
                   settingKey={key}
                   label={label}
                   hint={hint}
-                  value={values[key] ?? ""}
                   imageUrl={images[key]}
                   onUpload={(imageKey, file) => void uploadImage(imageKey, file)}
                   onRemove={(imageKey) => void removeImage(imageKey)}
@@ -455,7 +441,6 @@ export default function ConfigurationsPage() {
                 settingKey="invoice_letter_background_path"
                 label="Imagen de fondo para hoja carta"
                 hint="Se imprime como marca de agua; si se deja vacío, usa el logo de la empresa"
-                value={values.invoice_letter_background_path ?? ""}
                 imageUrl={images.invoice_letter_background_path}
                 onUpload={(key, file) => void uploadImage(key, file)}
                 onRemove={(key) => void removeImage(key)}

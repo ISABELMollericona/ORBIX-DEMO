@@ -49,8 +49,13 @@ async function attempt<T>(work: (transaction: Transaction) => Promise<T>, { busy
 
 /** En fila: para lo que toca las mismas existencias o la misma caja que las ventas. */
 export function runSaleTransaction<T>(work: (transaction: Transaction) => Promise<T>, options: Options = {}): Promise<T> {
+  return inQueue(() => attempt(work, options));
+}
+
+/** La fila de este servidor: uno a la vez entre todo lo que mueve existencias. */
+export function inQueue<T>(task: () => Promise<T>): Promise<T> {
   const previous = globalForSales.saleQueue ?? Promise.resolve();
-  const result = previous.then(() => attempt(work, options));
+  const result = previous.then(task);
   globalForSales.saleQueue = result.catch(() => undefined);
   return result;
 }

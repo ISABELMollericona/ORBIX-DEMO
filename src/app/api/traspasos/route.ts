@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
 import { decrementBranchLotStocks, findBranchLotStocks } from "@/lib/inventory-lots";
 import { conflictMessage, isTransactionConflict, runInventoryTransaction } from "@/lib/inventory-transaction";
+import { fechaDelEnvio, sinDuplicar } from "@/lib/offline/servidor";
 
 class TransferError extends Error {
   constructor(message: string, readonly status: number) {
@@ -89,7 +90,7 @@ export async function GET() {
   });
 }
 
-export async function POST(request: Request) {
+async function registrar(request: Request) {
   const access = await requirePermission("traspasos", "CREAR");
   if ("error" in access) {
     return NextResponse.json({ error: access.error }, { status: access.status });
@@ -185,6 +186,7 @@ export async function POST(request: Request) {
             estado: "EN_TRANSITO",
             observacion: observation,
             idUsuario: access.userId,
+            createdAt: fechaDelEnvio(request),
             detalles: {
               create: products.map((product) => ({
                 idProducto: product.id,
@@ -287,6 +289,7 @@ export async function POST(request: Request) {
                 numeroLote: part.numeroLote,
                 fechaVencimientoLote: part.fechaVencimiento,
                 sucursalId: originId,
+                createdAt: fechaDelEnvio(request),
               },
             });
             movementStock = next;
@@ -597,3 +600,5 @@ export async function PATCH(request: Request) {
     throw error;
   }
 }
+
+export const POST = sinDuplicar(registrar);

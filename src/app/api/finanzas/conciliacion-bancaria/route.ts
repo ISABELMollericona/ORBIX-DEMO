@@ -194,7 +194,7 @@ export async function GET(request: Request) {
     prisma.movimientoBancario.findMany({
       where,
       orderBy: [{ fecha: "desc" }, { id: "desc" }],
-      take: 200,
+      take: search.get("exportar") === "1" ? 10_000 : 200,
       select: {
         id: true, fecha: true, referencia: true, concepto: true, monto: true, tipo: true,
         conciliado: true, estadoConciliacion: true, diferencia: true, observacion: true,

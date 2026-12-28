@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useTouchLayout } from "@/lib/use-touch-layout";
 import { stackLabels } from "@/app/reportes/stack-labels";
+import { BotonesExportar } from "@/components/exportar";
 
 type Data = {
   total: number;
@@ -83,6 +84,11 @@ export default function SalesDashboardPage() {
         <input type="date" aria-label="Fecha desde" value={from} onChange={(event) => setFrom(event.target.value)} className={input} />
         <input type="date" aria-label="Fecha hasta" value={to} onChange={(event) => setTo(event.target.value)} className={input} />
         <input type="text" aria-label="Buscar factura o cliente" placeholder="Buscar factura/cliente..." value={search} onChange={(event) => setSearch(event.target.value)} className={`${input} w-56`} />
+        <BotonesExportar className="ml-auto max-w-full" disabled={!data} informe={() => ({
+          title: tab === "Listado" ? "Listado de ventas" : tab,
+          tables: [{ headers: columns[tab].map((column) => column.title), rows }],
+          summary: [["Período", `${from.split("-").reverse().join("/")} al ${to.split("-").reverse().join("/")}`], ...(search ? [["Búsqueda", search] as [string, string]] : []), ...cards.map((card): [string, string] => [card.label, card.value])],
+        })} />
       </div>
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
       {tab === "Listado" && data?.listTruncated && <p role="status" className="text-sm text-amber-700">El listado muestra solo las 500 ventas más recientes. Los totales cuentan todas.</p>}

@@ -1,6 +1,6 @@
 "use client";
 
-import { desktopApi, printPage, shareWhatsappDocument, savedTicketPrinter } from "@/lib/desktop";
+import { desktopApi, shareWhatsappDocument, savedTicketPrinter } from "@/lib/desktop";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { Barcode, Eye, Minus, Pencil, Plus, ShoppingCart, Trash2, UserRound } from "lucide-react";
@@ -10,8 +10,9 @@ import { ProductEditDialogLauncher } from "@/components/product-edit-dialog-laun
 import { useRowContextMenu } from "@/components/row-context-menu";
 import { PrintPreview } from "@/components/print-preview";
 import { empresaActual, fetchEmpresaImpresion } from "@/lib/impresion/empresa-cliente";
-import { quotePrintHtml } from "./quote-print";
+import { quotePrintHtml, quoteTicketHtml } from "./quote-print";
 import { useTouchLayout } from "@/lib/use-touch-layout";
+import { BotonesExportar } from "@/components/exportar";
 
 type Branch = { id: number; nombre: string };
 type Customer = { id: number; nombre: string; nitCi: string | null; telefono: string | null };
@@ -91,7 +92,7 @@ export function QuoteWorkspace() {
   const [deliveryLocation, setDeliveryLocation] = useState("");
   const [quoteToPrint, setQuoteToPrint] = useState<Quote | null>(null);
   const [editingProductId, setEditingProductId] = useState<number | null>(null);
-  const [quoteHtml, setQuoteHtml] = useState<string | null>(null);
+  const [quoteView, setQuoteView] = useState<{ quote: Quote; format: "letter" | "thermal"; emp: ReturnType<typeof empresaActual> } | null>(null);
   const [quotePrintFormat, setQuotePrintFormat] = useState<"letter" | "thermal">("letter");
   const [ticketWidthMm, setTicketWidthMm] = useState<58 | 80>(80);
   const [ticketHorizontalOffsetMm, setTicketHorizontalOffsetMm] = useState(0);
@@ -303,13 +304,14 @@ export function QuoteWorkspace() {
   }
 
   function printQuote(quote: Quote, format: "letter" | "thermal") {
-    if (format === "letter") {
-      void fetchEmpresaImpresion().then((emp) => setQuoteHtml(quotePrintHtml(quote, emp ?? empresaActual())));
-      return;
-    }
-    setQuotePrintFormat(format);
-    setQuoteToPrint(quote);
-    window.setTimeout(() => void printPage(format), 50);
+    void fetchEmpresaImpresion().then((emp) => setQuoteView({ quote, format, emp: emp ?? empresaActual() }));
+  }
+
+  function quoteViewHtml({ quote, format, emp }: NonNullable<typeof quoteView>) {
+    if (format === "letter") return quotePrintHtml(quote, emp);
+    const local = savedTicketPrinter();
+    // Con impresora propia del equipo, printDocument aplica su calibración; si no, la general.
+    return quoteTicketHtml(quote, emp, { widthMm: local?.widthMm ?? ticketWidthMm, offsetMm: local ? 0 : ticketHorizontalOffsetMm });
   }
 
   useEffect(() => {
@@ -492,9 +494,13 @@ export function QuoteWorkspace() {
           items: lines,
         }),
       });
-      const result = (await response.json()) as { quote?: { id: number; nroCotizacion: string }; error?: string };
+      const result = (await response.json()) as { quote?: { id: number; nroCotizacion: string }; error?: string; message?: string; offline?: boolean };
       if (!response.ok) throw new Error(result.error || "No se pudo guardar la cotización.");
       newQuote();
+      if (result.offline) {
+        setSuccess(result.message ?? "");
+        return;
+      }
       setSuccess(`Cotización ${result.quote?.nroCotizacion ?? ""} guardada.`);
       const refreshed = await load();
       const savedQuote = refreshed.quotes.find((quote) => quote.id === result.quote?.id);
@@ -864,6 +870,13 @@ export function QuoteWorkspace() {
                   </ul>
                 )}
                 {panelTab === "cotizaciones" && (
+                  <BotonesExportar className="justify-end px-2 py-1" informe={() => ({
+                    title: "Cotizaciones",
+                    tables: [{ headers: ["N.º cotización", "Cliente", "Fecha", "Estado", "Total"], rows: filteredQuotes.map((quote) => [quote.nroCotizacion ?? `COT-${quote.id}`, quote.nombreCliente ?? "Consumidor final", new Date(quote.createdAt).toLocaleDateString("es-BO"), quote.estado, quote.total.toFixed(2)]) }],
+                    summary: [["Cotizaciones", String(filteredQuotes.length)]],
+                  })} />
+                )}
+                {panelTab === "cotizaciones" && (
                   <table className="gd-table w-full min-w-[680px] text-left text-xs">
                     <thead className="sticky top-0 bg-[var(--orbix-brand)] text-white">
                       <tr><th className="px-3 py-2.5">N.º cotización</th><th className="px-3 py-2.5">Cliente</th><th className="px-3 py-2.5">Fecha</th><th className="px-3 py-2.5">Estado</th><th className="px-3 py-2.5 text-right">Total</th><th className="px-3 py-2.5">Acciones</th></tr>
@@ -989,7 +1002,16 @@ export function QuoteWorkspace() {
           <p className="mt-8 border-t border-slate-200 pt-3 text-xs text-slate-500">Cotización sujeta a disponibilidad de stock. Precios en Bolivianos (Bs). No constituye factura.</p>
         </article>
       )}
-      {quoteHtml && <PrintPreview title="Cotización" html={quoteHtml} onClose={() => setQuoteHtml(null)} />}
+      {quoteView && (
+        <PrintPreview
+          title="Cotización"
+          html={quoteViewHtml(quoteView)}
+          onClose={() => setQuoteView(null)}
+          toolbar={([["thermal", "Ticket"], ["letter", "Hoja carta"]] as const).map(([value, label]) => (
+            <button key={value} type="button" aria-pressed={quoteView.format === value} onClick={() => setQuoteView({ ...quoteView, format: value })} className={`h-9 rounded-md px-5 text-sm font-semibold ${quoteView.format === value ? "bg-[var(--orbix-brand)] text-white" : "border border-slate-300 bg-white text-slate-700"}`}>{label}</button>
+          ))}
+        />
+      )}
       {preview && (
         <ModalDialog title="Cotización" description={`${preview.nroCotizacion ?? `COT-${preview.id}`} · ${preview.nombreCliente ?? "Consumidor final"}`} size="lg" scrollable onClose={() => setPreview(null)}>
           <table className="w-full text-left text-xs">

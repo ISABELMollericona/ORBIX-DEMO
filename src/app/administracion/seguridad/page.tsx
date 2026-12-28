@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { KeyRound, RefreshCw, UserCheck, UserMinus } from "lucide-react";
 import { confirmDialog, toast } from "@/lib/notify";
+import { BotonesExportar } from "@/components/exportar";
 
 type SecurityUser = {
   id: number;
@@ -145,6 +146,16 @@ export default function SecurityPage() {
       <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div><p className="text-sm font-semibold uppercase tracking-[0.16em] text-emerald-700">Administración</p><h1 className="mt-2 text-3xl font-semibold tracking-tight text-slate-950">Seguridad</h1><p className="mt-2 max-w-3xl text-sm text-slate-500">Audita roles, cuentas, sesiones e intentos de inicio de sesión.</p></div>
         <button type="button" disabled={loading} onClick={() => void loadSecurity().then(() => toast("Auditoría actualizada.", "success")).catch(() => toast("No se pudo ejecutar la auditoría.", "error"))} className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-700 disabled:opacity-50"><RefreshCw size={15} /> Ejecutar auditoría</button>
+        {data && <BotonesExportar informe={() => ({
+          title: "Informe de seguridad",
+          tables: [
+            { titulo: "Cuentas", headers: ["Nombre", "Usuario", "Rol", "Estado"], rows: data.users.map((user) => [user.nombre, user.username, user.role.nombre, user.estado === "ACTIVO" ? "ACTIVO" : "INACTIVO"]) },
+            { titulo: "Sesiones activas", headers: ["Usuario", "IP", "Equipo", "Estado"], rows: data.sessions.map((session) => [session.usuario.nombre, session.ip ?? "IP no registrada", deviceName(session.agente), session.activa ? "Activa" : "Revocada"]) },
+            { titulo: "Últimos intentos de inicio", headers: ["Resultado", "Usuario", "IP", "Motivo", "Fecha"], rows: data.loginAttempts.map((attempt) => [attempt.exitoso ? "Exitoso" : "Fallido", attempt.identifier, attempt.ip ?? "IP no registrada", attempt.motivo ? loginReasons[attempt.motivo] ?? readable(attempt.motivo) : "Sin motivo", dateTime.format(new Date(attempt.createdAt))]) },
+            { titulo: "Actividad auditada", headers: ["Acción", "Dónde", "Fecha"], rows: data.auditRecords.map((record) => [readable(record.accion), record.tabla === "sesiones_usuario" ? "Sesiones" : readable(record.tabla), dateTime.format(new Date(record.createdAt))]) },
+          ],
+          summary: [["Nivel de seguridad", `${data.level} · ${data.issueCount} hallazgos`]],
+        })} />}
       </header>
       {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</p>}
 

@@ -10,6 +10,8 @@ import { PrintPreview, tableReportHtml } from "@/components/print-preview";
 import { toast } from "@/lib/notify";
 import { useTouchLayout } from "@/lib/use-touch-layout";
 import { GeQty, GeTabs, type GeTab } from "../touch-lines";
+import { BotonesExportar } from "@/components/exportar";
+import { exportXlsxTables } from "@/lib/export-xlsx";
 
 // Pantalla "Ingresos de Inventario", igual a inventario/ingresos de CHAVIX.
 
@@ -218,10 +220,10 @@ export function IncomeWorkspace() {
       productId: line.productId,
       cantidad: line.cantidad,
       vencimiento: line.vencimiento || null,
-      numeroLote: line.vencimiento ? line.lote || documentNumber.trim() || null : null,
+      numeroLote: line.lote || documentNumber.trim() || null,
     }));
-    if (payload.some((line) => line.vencimiento && !line.numeroLote)) {
-      return toast('Hay productos con fecha de vencimiento: elija un lote existente, indique el número de lote en "Nro. Documento", o quite el vencimiento para ingresarlos SIN LOTE.', "warning");
+    if (payload.some((line) => !line.vencimiento || !line.numeroLote)) {
+      return toast('Todo ingreso requiere lote: elija un lote existente o indique el número de lote en "Nro. Documento", y ponga la fecha de vencimiento de cada producto.', "warning");
     }
     setSaving(true);
     try {
@@ -232,9 +234,9 @@ export function IncomeWorkspace() {
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || `Error HTTP ${response.status}`);
-      toast(`¡Éxito! Se guardaron los ${payload.length} productos correctamente`, "success");
+      toast(result.offline ? result.message : `¡Éxito! Se guardaron los ${payload.length} productos correctamente`, "success");
       reset();
-      await Promise.all([loadProducts(), loadHistory()]);
+      if (!result.offline) await Promise.all([loadProducts(), loadHistory()]);
     } catch (saveError) {
       toast(`No se pudo guardar el ingreso.\n\n${saveError instanceof Error ? saveError.message : "Error desconocido"}`, "error");
     } finally {
@@ -288,6 +290,11 @@ export function IncomeWorkspace() {
     }));
   }
 
+  function exportDocument() {
+    if (lines.length === 0) return toast("No hay productos en el ingreso para exportar.", "warning");
+    void exportXlsxTables([{ headers: ["Producto", "Cantidad", "Precio Venta", "Vencimiento", "Existencia"], rows: lines.map((line) => [line.nombre, line.cantidad, line.precio.toFixed(2), line.vencimiento || "-", line.existencia]) }], "ingreso-de-inventario", "Ingreso", [["Motivo", reasonLabel(reason)], ["Nro. Documento", documentNumber || "-"], ["Fecha", date], ["Observación", note || "-"], ["Total Cantidad", totalQuantity.toFixed(2)], ["Total Precio Venta", totalPrice.toFixed(2)]]);
+  }
+
   const term = search.trim().toLowerCase();
   const matches = (values: Record<string, string>) =>
     !term || (column && !mobile ? [values[column] ?? ""] : Object.values(values)).some((value) => value.toLowerCase().includes(term));
@@ -338,7 +345,7 @@ export function IncomeWorkspace() {
             </label>
             <label className="flex items-center gap-2 text-xs font-medium text-slate-600">
               Ocultar panel
-              <input type="checkbox" checked={panel} onChange={(event) => setPanel(event.target.checked)} />
+              <input type="checkbox" role="switch" checked={panel} onChange={(event) => setPanel(event.target.checked)} />
             </label>
           </div>
           <div className="flex flex-wrap gap-3 border-b border-slate-200 px-3 py-2">
@@ -457,6 +464,7 @@ export function IncomeWorkspace() {
             <div className="flex gap-2">
               <button type="button" onClick={reset} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-600 px-4 text-sm font-semibold text-white"><Plus size={15} /> Nuevo</button>
               <button type="button" onClick={print} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-sky-600 px-4 text-sm font-semibold text-white"><Printer size={15} /> Imprimir</button>
+              <button type="button" onClick={exportDocument} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-700"><Download size={15} /> Excel</button>
               <button type="button" onClick={() => void save()} disabled={saving} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-700 px-4 text-sm font-semibold text-white disabled:opacity-50"><Save size={15} /> {saving ? "Guardando..." : "Guardar"}</button>
             </div>
           </div>
@@ -490,6 +498,13 @@ export function IncomeWorkspace() {
                     <input type="date" value={filter.to} onChange={(event) => setFilter({ ...filter, to: event.target.value })} className={`${field} w-full text-xs`} />
                   </label>
                 </div>
+              )}
+              {tab === "ingresos" && (
+                <BotonesExportar className="justify-end" informe={() => ({
+                  title: "Historial de ingresos",
+                  tables: [{ headers: ["Motivo", "Fecha", "Observación", "Cantidad"], rows: shownHistory.map((movement) => [reasonLabel(movement.motivo), shortDate(movement.fechaDocumento ? `${movement.fechaDocumento}T12:00:00Z` : movement.createdAt), movement.observacion ?? "", movement.cantidad]) }],
+                  summary: [["Motivo", filter.reason ? reasonLabel(filter.reason) : "Todos"], ["Desde", filter.from || "-"], ["Hasta", filter.to || "-"], ...(term ? [["Búsqueda", search.trim()] as [string, string]] : [])],
+                })} />
               )}
               <div className="flex gap-2">
                 {!mobile && (

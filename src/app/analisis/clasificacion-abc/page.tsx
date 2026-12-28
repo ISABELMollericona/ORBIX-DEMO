@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Download, RotateCw } from "lucide-react";
+import { RotateCw } from "lucide-react";
 import { BranchViewSelect } from "@/components/branch-view-select";
 import { confirmDialog, toast } from "@/lib/notify";
 import { useTouchLayout } from "@/lib/use-touch-layout";
+import { BotonesExportar, type Informe } from "@/components/exportar";
 
 type Item = {
   idProducto: number;
@@ -87,26 +88,16 @@ export default function AbcClassificationPage() {
     }
   }
 
-  async function exportCsv() {
-    try {
-      const result = await request<Data>({ ver: view, exportar: "1" });
-      const amount = (value: number) => value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-      const cell = (value: string) => (/[;"\s]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value);
-      const csv = [
-        ["Producto", "Clasificación", "Monto Vendido", "Cantidad", "Porcentaje", "Valor Inventario"],
-        ...result.items.map((item) => [item.producto, item.clasificacion, amount(item.monto), String(item.cantidad), `${amount(item.porcentaje)}%`, amount(item.valorInventario)]),
-      ].map((row) => row.map(cell).join(";")).join("\n");
-      const stamp = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/La_Paz", dateStyle: "short", timeStyle: "medium" })
-        .format(new Date()).replace(" ", "_").replace(/:/g, "");
-      const url = URL.createObjectURL(new Blob([`${csv}\n`], { type: "text/csv" }));
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `clasificacion_abc_${stamp}.csv`;
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch (error) {
-      showError(error);
-    }
+  async function informe(): Promise<Informe> {
+    const result = await request<Data>({ ver: view, clase: group, exportar: "1" });
+    return {
+      title: "Clasificación ABC",
+      tables: [{
+        headers: ["Producto", "Clasificación", "Cantidad Vendida", "Monto Vendido", "% Ventas", "Valor Inventario"],
+        rows: result.items.map((item) => [item.producto, item.clasificacion, item.cantidad, item.monto.toFixed(2), `${item.porcentaje.toFixed(2)}%`, item.valorInventario.toFixed(2)]),
+      }],
+      summary: [["Clase", group || "Todas"], ["Productos", String(result.items.length)], ["Ventas Totales", money(result.totalVentas)]],
+    };
   }
 
   const secondary = "inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-500 px-3 text-sm font-semibold text-white disabled:opacity-50";
@@ -119,7 +110,7 @@ export default function AbcClassificationPage() {
         <div className="flex flex-wrap gap-2">
           <button type="button" onClick={() => setVersion((current) => current + 1)} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-700 px-3 text-sm font-semibold text-white"><RotateCw size={15} /> Actualizar</button>
           <button type="button" disabled={busy} onClick={() => void generate()} className={secondary}>Generar Análisis</button>
-          <button type="button" onClick={() => void exportCsv()} className={secondary}><Download size={15} /> Exportar</button>
+          <BotonesExportar informe={informe} />
         </div>
       </header>
 

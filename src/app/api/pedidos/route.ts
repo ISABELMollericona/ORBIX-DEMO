@@ -9,6 +9,7 @@ import { requirePermission } from "@/lib/require-permission";
 import { isDatabaseUnavailableError } from "@/lib/database-errors";
 import { isPedidoItemArray, isValidOrderDiscount, type PedidoItemInput } from "@/lib/purchase-orders";
 import { conflictMessage, isTransactionConflict, runInventoryTransaction } from "@/lib/inventory-transaction";
+import { fechaDelEnvio, sinDuplicar } from "@/lib/offline/servidor";
 
 function isPedidoInput(value: unknown): value is {
   supplierId?: number;
@@ -150,7 +151,7 @@ export async function GET(request: Request) {
   }
 }
 
-export async function POST(request: Request) {
+async function registrar(request: Request) {
   const access = await requirePermission("compras_pedidos", "CREAR");
   if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
 
@@ -227,6 +228,7 @@ export async function POST(request: Request) {
           proveedor: supplierName,
           idUsuario: user.id,
           estado: "PENDIENTE",
+          fechaPedido: fechaDelEnvio(request),
           observacion: body.observation.trim() || null,
           total: payable,
           descuento: new Prisma.Decimal(body.discount.toFixed(2)),
@@ -275,3 +277,5 @@ export async function POST(request: Request) {
     throw error;
   }
 }
+
+export const POST = sinDuplicar(registrar);

@@ -10,6 +10,7 @@ import { BranchViewSelect } from "@/components/branch-view-select";
 import { PrintPreview } from "@/components/print-preview";
 import { QuantityInput } from "@/components/quantity-input";
 import { orderPrintHtml, type PrintOrder } from "./order-print";
+import { BotonesExportar } from "@/components/exportar";
 
 type Supplier = { id: number; nombreFiscal: string; numeroDocumento: string | null; telefono: string | null; direccion: string | null };
 type Product = {
@@ -242,8 +243,9 @@ export default function PurchaseOrdersPage() {
           })),
         }),
       });
-      const result = await readApiResponse<{ order: { id: number; updatedAt: string } }>(response, "Error al guardar");
-      return result.order;
+      const result = await readApiResponse<{ order: { id: number; updatedAt: string }; offline?: boolean }>(response, "Error al guardar");
+      // Sin internet el pedido todavía no tiene número.
+      return result.offline ? "pendiente" as const : result.order;
     } catch (error) {
       window.alert(error instanceof Error ? error.message : "Error al guardar");
       return null;
@@ -255,6 +257,11 @@ export default function PurchaseOrdersPage() {
   async function save() {
     const order = await saveOrder();
     if (!order) return;
+    if (order === "pendiente") {
+      window.alert("Pedido guardado en este equipo. Se enviará solo cuando vuelva el internet.");
+      newOrder();
+      return;
+    }
     window.alert(`Pedido guardado. ID: ${order.id}`);
     newOrder();
     await reload(viewValue);
@@ -274,6 +281,11 @@ export default function PurchaseOrdersPage() {
     }));
     const order = await saveOrder();
     if (!order) return;
+    if (order === "pendiente") {
+      setFormatFor(printData("PENDIENTE", new Date().toISOString(), supplierName || "Sin especificar", items, discount));
+      newOrder();
+      return;
+    }
     setEditingOrderId(order.id);
     setEditingVersion(order.updatedAt);
     setFormatFor(printData(String(order.id), new Date().toISOString(), supplierName || "Sin especificar", items, discount));
@@ -426,7 +438,7 @@ export default function PurchaseOrdersPage() {
             <table className="spreadsheet-grid w-full border-collapse text-xs text-slate-800">
               <thead className="sticky top-0 z-10 text-white">
                 <tr>
-                  {["Nombre Comercial", "Marca", "Cantidad Total", "Precio Unit.", "Precio Total", "P.Unit Venta", "Existencia", "Existencia Total", "☐", "Eliminar"].map((header) => <th key={header} className={th}>{header}</th>)}
+                  {["Nombre Comercial", "Marca", "Cantidad Total", "Precio Unit.", "Precio Total", "P.Unit Venta", "Existencia", "Existencia Total", "Eliminar"].map((header) => <th key={header} className={th}>{header}</th>)}
                 </tr>
               </thead>
               <tbody>
@@ -446,7 +458,6 @@ export default function PurchaseOrdersPage() {
                       <td className={`${td} text-center`}>{fixed(product?.precioVenta ?? 0)}</td>
                       <td className={`${td} text-center`}>{fixed(product?.existencia ?? 0)}</td>
                       <td className={`${td} text-center`}>{fixed(product?.existencia ?? 0)}</td>
-                      <td className={`${td} text-center`}><input type="checkbox" aria-label="Marcar" checked={line.checked ?? false} onChange={(event) => updateLine(line.key, { checked: event.target.checked })} /></td>
                       <td className={`${td} text-center`}>
                         <button type="button" aria-label="Eliminar" onClick={() => removeLine(line.key)} className="text-red-600"><Trash2 size={14} /></button>
                       </td>
@@ -534,6 +545,10 @@ export default function PurchaseOrdersPage() {
         </summary>
         {orders.length ? (
           <div className="gc-hist-wrap overflow-x-auto border-t border-slate-100">
+            <BotonesExportar className="justify-end px-4 py-2" informe={() => ({
+              title: "Historial de pedidos",
+              tables: [{ headers: ["Pedido", "Proveedor", "Productos", "Fecha", "Estado", "Descuento", "Total"], rows: orders.map((order) => [order.nroPedido || `Pedido #${order.id}`, order.proveedor, order.detalles.map(lineText).join(", "), new Intl.DateTimeFormat("es-BO", { dateStyle: "medium", timeZone: "America/La_Paz" }).format(new Date(order.fechaPedido)), order.estado, (order.descuento ?? 0).toFixed(2), order.total.toFixed(2)]) }],
+            })} />
             <table className="gc-hist-table w-full min-w-[780px] text-left text-sm">
               <thead><tr>{["Pedido", "Proveedor", "Productos", "Fecha", "Estado", "Descuento", "Total", "Acciones"].map((header) => <th key={header} className="px-4 py-2.5 font-medium">{header}</th>)}</tr></thead>
               <tbody className="divide-y divide-slate-100">

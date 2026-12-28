@@ -3,8 +3,9 @@ import { NextResponse } from "next/server";
 import { getBranchAccess } from "@/lib/branch-access";
 import { requirePermission } from "@/lib/require-permission";
 import { prisma } from "@/lib/prisma";
-import { decrementBranchLotStocks, findBranchLotStocks } from "@/lib/inventory-lots";
+import { getBoliviaDateStartUtc, findLotsByNumber, decrementBranchLotStocks, findBranchLotStocks } from "@/lib/inventory-lots";
 import { conflictMessage, isTransactionConflict, runInventoryTransaction } from "@/lib/inventory-transaction";
+import { fechaDelEnvio, sinDuplicar } from "@/lib/offline/servidor";
 
 class InventoryAdjustmentError extends Error {
   constructor(
@@ -150,7 +151,7 @@ export async function GET(request: Request) {
   });
 }
 
-export async function POST(request: Request) {
+async function registrar(request: Request) {
   const access = await requirePermission("inventario", "CREAR");
   if ("error" in access) {
     return NextResponse.json({ error: access.error }, { status: access.status });
@@ -167,6 +168,10 @@ export async function POST(request: Request) {
   }
 
   const { branchId, productId, countedQuantity, expectedQuantity, reason } = body;
+  // Si el conteo sube la existencia, lo que sobra entra a un lote: no se crea stock sin lote.
+  const extra = body as { numeroLote?: unknown; vencimiento?: unknown };
+  const lotNumber = typeof extra.numeroLote === "string" ? extra.numeroLote.trim().slice(0, 100) : "";
+  const lotExpiry = typeof extra.vencimiento === "string" ? extra.vencimiento : "";
   const branchAccess = await getBranchAccess(access.userId);
   if (!branchAccess) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
   try {
@@ -261,11 +266,34 @@ export async function POST(request: Request) {
             }
             adjustmentParts.push(...portions);
           }
-        } else if (difference.gt(0)) {
+        } else if (counted.gt(previous)) {
+          const expiry = /^\d{4}-\d{2}-\d{2}$/.test(lotExpiry) ? new Date(`${lotExpiry}T00:00:00.000Z`) : null;
+          if (!lotNumber || !expiry || Number.isNaN(expiry.getTime())) {
+            throw new InventoryAdjustmentError("Para sumar existencia indique el número de lote y la fecha de vencimiento.", 422);
+          }
+          if (expiry <= getBoliviaDateStartUtc()) {
+            throw new InventoryAdjustmentError("No se puede ingresar un lote ya vencido.", 422);
+          }
+          const [existing] = await findLotsByNumber(transaction, product.id, branchId, lotNumber);
+          if (existing?.estado === "DESCARTADO") {
+            throw new InventoryAdjustmentError("El lote está descartado.", 422);
+          }
+          if (existing?.fechaVencimiento && existing.fechaVencimiento.toISOString().slice(0, 10) !== lotExpiry) {
+            throw new InventoryAdjustmentError("El número de lote ya existe con otra fecha de vencimiento.", 422);
+          }
+          const lot = existing ?? await transaction.lote.create({
+            data: { idProducto: product.id, sucursalId: branchId, numeroLote: lotNumber, fechaVencimiento: expiry, cantidadInicial: difference },
+          });
+          const lotStock = await transaction.stockLote.findFirst({ where: { idLote: lot.id }, orderBy: { id: "asc" }, select: { id: true } });
+          if (lotStock) {
+            await transaction.stockLote.update({ where: { id: lotStock.id }, data: { cantidad: { increment: difference } } });
+          } else {
+            await transaction.stockLote.create({ data: { idLote: lot.id, cantidad: difference } });
+          }
           adjustmentParts.push({
-            idLote: null,
-            numeroLote: null,
-            fechaVencimiento: null,
+            idLote: lot.id,
+            numeroLote: lot.numeroLote,
+            fechaVencimiento: lot.fechaVencimiento ?? expiry,
             cantidad: difference,
           });
         }
@@ -321,6 +349,7 @@ export async function POST(request: Request) {
               numeroLote: part.numeroLote,
               fechaVencimientoLote: part.fechaVencimiento,
               sucursalId: branchId,
+              createdAt: fechaDelEnvio(request),
             },
           });
           movementStock = next;
@@ -344,3 +373,5 @@ export async function POST(request: Request) {
     throw error;
   }
 }
+
+export const POST = sinDuplicar(registrar);

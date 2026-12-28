@@ -8,6 +8,7 @@ import { useRowContextMenu } from "@/components/row-context-menu";
 import { BranchViewSelect } from "@/components/branch-view-select";
 import { toast } from "@/lib/notify";
 import { useTouchLayout } from "@/lib/use-touch-layout";
+import { BotonesExportar } from "@/components/exportar";
 
 type Branch = { id: number; nombre: string };
 type Lot = {
@@ -215,6 +216,11 @@ export default function LotsPage() {
             <input type="date" value={filters.from} onChange={(event) => setFilters({ ...filters, from: event.target.value })} aria-label="Vencimiento desde" title="Vencimiento desde" className="h-9 rounded-lg border border-slate-200 bg-white px-2 text-sm" />
             <input type="date" value={filters.to} onChange={(event) => setFilters({ ...filters, to: event.target.value })} aria-label="Vencimiento hasta" title="Vencimiento hasta" className="h-9 rounded-lg border border-slate-200 bg-white px-2 text-sm" />
             <button type="button" onClick={() => { setFilters(emptyFilters); setStatus("todos"); }} className="h-9 rounded-lg bg-slate-500 px-4 text-sm font-semibold text-white">Limpiar</button>
+            <BotonesExportar informe={() => ({
+              title: "Control de Lotes",
+              tables: [{ headers: ["Producto", "Lote", "Stock", "Vencimiento", "Días para Vencer", "Alerta", "Proveedor"], rows: shown.map(({ lot, days }) => [lot.producto.nombre, lot.numeroLote, lot.cantidadDisponible, formatDate(lot.fechaVencimiento), days === null ? "" : days, !hasStock(lot) ? (lot.estado === "DESCARTADO" ? "DESCARTADO" : "AGOTADO") : days !== null && days < 30 ? (days < 0 ? "VENCIDO" : days < 7 ? "CRÍTICO" : "PRÓXIMO") : "", lot.proveedor ?? ""]) }],
+              summary: [["Sucursal", branches.find((branch) => String(branch.id) === branchId)?.nombre ?? "Todas"], ["Ver", status === "proximos" ? "Próximos a vencer" : status === "vencidos" ? "Vencidos" : "Todos"], ["Lotes", String(shown.length)], ...(filters.search.trim() ? [["Búsqueda", filters.search.trim()] as [string, string]] : []), ...(filters.from ? [["Vence desde", filters.from.split("-").reverse().join("/")] as [string, string]] : []), ...(filters.to ? [["Vence hasta", filters.to.split("-").reverse().join("/")] as [string, string]] : [])],
+            })} />
           </div>
           <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
             <div className="overflow-x-auto gd-wide-table">

@@ -10,6 +10,8 @@ import { PrintPreview, tableReportHtml } from "@/components/print-preview";
 import { toast } from "@/lib/notify";
 import { useTouchLayout } from "@/lib/use-touch-layout";
 import { GeQty, GeTabs, type GeTab } from "../touch-lines";
+import { BotonesExportar } from "@/components/exportar";
+import { exportXlsxTables } from "@/lib/export-xlsx";
 
 // Pantalla "Salidas de Inventario", igual a inventario/salidas de CHAVIX.
 
@@ -302,7 +304,7 @@ export function OutflowWorkspace() {
       toast(result.message, "success");
       reset();
       setTab("productos");
-      await Promise.all([loadProducts(), loadHistory()]);
+      if (!result.offline) await Promise.all([loadProducts(), loadHistory()]);
     } catch (saveError) {
       toast(`Error al Guardar:\n\n${saveError instanceof Error ? saveError.message : "Error de conexión"}`, "error");
     } finally {
@@ -364,6 +366,11 @@ export function OutflowWorkspace() {
     { quantity: 0, cost: 0, sale: 0 },
   );
 
+  function exportDocument() {
+    if (lines.length === 0) return toast("No hay productos en la salida para exportar.", "warning");
+    void exportXlsxTables([{ headers: ["Producto", "Cantidad", "Precio Compra", "Precio Venta", "Lote", "Existencia"], rows: lines.map((line) => [line.nombre, line.cantidad, line.compra, line.venta, line.lotes.find((lot) => String(lot.id) === line.lote)?.numeroLote ?? "", line.existencia]) }], "salida-de-inventario", "Salida", [["Motivo", documentType], ["Nro. Documento", documentNumber ? `SA${documentNumber}` : "-"], ["Fecha", date], ["Observación", note || "-"], ["Total Cantidad", totals.quantity.toFixed(2)], ["Total Precio Compra", totals.cost.toFixed(2)], ["Total Precio Venta", totals.sale.toFixed(2)]]);
+  }
+
   function print() {
     if (lines.length === 0) return toast("No hay productos en la salida para imprimir.", "warning");
     setPreview(tableReportHtml({
@@ -414,7 +421,7 @@ export function OutflowWorkspace() {
           </label>
           <label className="flex items-center gap-2 text-xs font-medium text-slate-600">
             {panel ? "Ocultar panel" : "Mostrar panel"}
-            <input type="checkbox" checked={panel} onChange={(event) => setPanel(event.target.checked)} />
+            <input type="checkbox" role="switch" checked={panel} onChange={(event) => setPanel(event.target.checked)} />
           </label>
           <ModuleToolbar links={inventoryToolbarLinks} collapsed={collapsed} onToggleCollapse={() => setCollapsed((value) => !value)} collapseLabel="filtros de inventario" />
         </div>
@@ -581,6 +588,7 @@ export function OutflowWorkspace() {
             <div className="flex gap-2">
               <button type="button" onClick={reset} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-600 px-4 text-sm font-semibold text-white"><Plus size={15} /> Nuevo</button>
               <button type="button" onClick={print} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-sky-600 px-4 text-sm font-semibold text-white"><Printer size={15} /> Imprimir</button>
+              <button type="button" onClick={exportDocument} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-700"><Upload size={15} /> Excel</button>
               <button type="button" onClick={() => void save()} disabled={saving} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-700 px-4 text-sm font-semibold text-white disabled:opacity-50"><Save size={15} /> {saving ? "Guardando..." : "Guardar"}</button>
             </div>
             <div className="flex flex-wrap gap-4 text-sm text-slate-700">
@@ -668,6 +676,11 @@ export function OutflowWorkspace() {
                     </div>
                   </div>
                 </div>
+                <BotonesExportar className="justify-end px-2 py-1" informe={() => ({
+                  title: "Historial de salidas",
+                  tables: [{ headers: ["Tipo Documento", "Fecha", "Glosa", "Productos"], rows: shownHistory.map((movement) => [capitalize(movement.tipoDocumento || movement.motivo), movement.fechaDocumento ? shortDay(movement.fechaDocumento) : dateTime(movement.createdAt), movement.observacion ?? "", movement.items ?? 1]) }],
+                  summary: [["Desde", appliedRange.from || "-"], ["Hasta", appliedRange.to || "-"], ...(historySearch.trim() ? [["Búsqueda", historySearch.trim()] as [string, string]] : [])],
+                })} />
                 <div className="min-h-0 flex-1 overflow-auto">
                   <table className="w-full">
                     <thead className="sticky top-0 bg-slate-100 text-slate-600">
@@ -694,7 +707,7 @@ export function OutflowWorkspace() {
             {tab === "menu" && (
               <div className="p-3">
                 <p className="mb-2 text-xs font-bold text-emerald-800">Opciones</p>
-                {([["Nuevo registro", Plus, reset], ["Guardar", Save, () => void save()], ["Imprimir", Printer, print]] as const).map(([label, Icon, action]) => (
+                {([["Nuevo registro", Plus, reset], ["Guardar", Save, () => void save()], ["Imprimir", Printer, print], ["Excel", Upload, exportDocument]] as const).map(([label, Icon, action]) => (
                   <button key={label} type="button" onClick={action} className="flex w-full items-center gap-2 rounded px-2 py-2 text-sm text-slate-700 hover:bg-slate-100"><Icon size={15} /> {label}</button>
                 ))}
               </div>

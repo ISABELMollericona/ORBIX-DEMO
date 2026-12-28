@@ -1,11 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, ChevronDown, ClipboardList, Download, FileText, Pencil, Plus, Printer, Search, Store, X } from "lucide-react";
+import { Check, ChevronDown, ClipboardList, FileText, Pencil, Plus, Search, Store, X } from "lucide-react";
 import Link from "next/link";
-import { PrintPreview, tableReportHtml } from "@/components/print-preview";
-import { exportXlsx } from "@/lib/export-xlsx";
 import { useTouchLayout } from "@/lib/use-touch-layout";
+import { BotonesExportar, type Informe } from "@/components/exportar";
 
 type ReportKind = "registro" | "informe" | "cuentas";
 
@@ -83,9 +82,8 @@ export default function PurchaseReportsPage() {
   const [results, setResults] = useState<Partial<Record<ReportKind, Purchase[]>>>({});
   const [branches, setBranches] = useState<ReportResponse["branches"]>([]);
   const [branch, setBranch] = useState("");
-  const [company, setCompany] = useState("ORBIX");
+  const [, setCompany] = useState("ORBIX");
   const [menuOpen, setMenuOpen] = useState(false);
-  const [preview, setPreview] = useState<{ title: string; html: string } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const touchLayout = useTouchLayout();
 
@@ -185,60 +183,44 @@ export default function PurchaseReportsPage() {
   // Los totales salen de todo lo consultado; el Registro solo suma las compras activas.
   const totalsSource = activeReport === "registro" ? loaded.filter((item) => item.status === "ACTIVO") : loaded;
 
-  async function exportReport() {
-    if (!loaded.length) {
-      window.alert("No hay datos para exportar.");
-      return;
-    }
+  // Excel y PDF llevan lo que se ve: mismas filas (con la búsqueda) y los totales de abajo.
+  function informe(): Informe {
+    const source = activeReport === "registro" ? rows.filter((item) => item.status === "ACTIVO") : rows;
+    const period: [string, string] = ["Período", filter?.from && filter.to ? `${showDate(filter.from)} al ${showDate(filter.to)}` : "Todos"];
+    const extra: [string, string][] = [
+      ["Sucursal", branches.find((item) => String(item.id) === branch)?.nombre ?? "Todas (sumadas)"],
+      ...(filter?.shipping && filter.shipping !== "Todos" ? [["Estado de envío", filter.shipping] as [string, string]] : []),
+      ...(filter?.term.trim() ? [["Búsqueda", filter.term.trim()] as [string, string]] : []),
+    ];
+    const total = (label: string, key: Parameters<typeof sum>[1]): [string, string] => [label, num(sum(source, key))];
     if (activeReport === "registro") {
-      await exportXlsx([
-        ["NIT", "Razón Social", "Cód. Autorización", "Nro Factura", "Nro. DUI/DIM", "Fecha Factura", "Importe Total", "Importe ICE", "Importe IEHD", "Importe IPJ", "Tasas", "Otr NoSuje CF", "Imp. Exentos", "Imp. TasaCero", "Sub Total"],
-        ...totalsSource.map((c) => [c.nit, c.name, c.authorization, c.invoice, c.customs, c.date, c.total, c.ice, c.iehd, c.ipj, c.rates, c.notSubject, c.exempt, c.zeroRate, c.subTotal]),
-      ], "registro_compras", "Registro");
-    } else if (activeReport === "informe") {
-      await exportXlsx([
-        ["Fecha", "Estado", "Nro. Factura", "NIT", "Proveedor", "Importe", "Descuento", "Total Pagar", "Pagado", "Saldo", "Responsable"],
-        ...loaded.map((c) => [c.date, c.status, c.invoice, c.nit, c.name, c.total, c.discount, c.payable, c.paid, c.balance, c.user]),
-      ], `informe_compras_${today()}`, "Informe");
-    } else {
-      await exportXlsx([
-        ["Fecha", "Nro. Factura", "NIT", "Proveedor", "Total Pagar", "Pagado", "Saldo", "Forma Pago", "Vencimiento", "Días Mora", "Observación", "Responsable"],
-        ...loaded.map((c) => [c.date, c.invoice, c.nit, c.name, c.payable, c.paid, c.balance, c.paymentMethod, c.dueDate, c.overdueDays, c.overdueNote, c.user]),
-      ], `cuentas_por_pagar_${today()}`, "Cuentas x Pagar");
+      return {
+        title: "Registro de compras",
+        tables: [{
+          headers: ["NIT", "Razón Social", "Cód. Autorización", "Nro Factura", "Nro. DUI/DIM", "Fecha Factura", "Importe Total", "Importe ICE", "Importe IEHD", "Importe IPJ", "Tasas", "Otr NoSuje CF", "Imp. Exentos", "Imp. TasaCero", "Sub Total"],
+          rows: source.map((c) => [c.nit, c.name, c.authorization, c.invoice, c.customs, showDate(c.date), num(c.total), num(c.ice), num(c.iehd), num(c.ipj), num(c.rates), num(c.notSubject), num(c.exempt), num(c.zeroRate), num(c.subTotal)]),
+        }],
+        summary: [period, ...extra, ["Total facturas", String(source.length)], total("Importe total", "total"), total("Sub Total", "subTotal"), total("Descuentos", "discount")],
+      };
     }
-  }
-
-  function printReport() {
-    if (!loaded.length || !filter) {
-      window.alert("No hay datos para imprimir.");
-      return;
-    }
-    const html = activeReport === "informe"
-      ? tableReportHtml({
-          company,
-          title: "INFORME DE COMPRAS",
+    if (activeReport === "informe") {
+      return {
+        title: "Informe de compras",
+        tables: [{
           headers: ["Fecha", "Estado", "Nro. Factura", "NIT", "Proveedor", "Importe", "Descuento", "Total Pagar", "Pagado", "Saldo", "Responsable"],
-          rows: loaded.map((c) => [showDate(c.date), c.status, c.invoice, c.nit, c.name, num(c.total), num(c.discount), num(c.payable), num(c.paid), num(c.balance), c.user]),
-          summary: [
-            ["Período", filter.from && filter.to ? `${filter.from} al ${filter.to}` : "Todos"],
-            ["Total compras", String(loaded.length)],
-            ["Importe total", `Bs ${num(sum(loaded, "total"))}`],
-            ["Total saldo", `Bs ${num(sum(loaded, "balance"))}`],
-          ],
-        })
-      : tableReportHtml({
-          company,
-          title: "CUENTAS POR PAGAR",
-          headers: ["Fecha", "Nro. Factura", "NIT", "Proveedor", "Total Pagar", "Pagado", "Saldo", "Forma Pago", "Vencimiento", "Días Mora"],
-          rows: loaded.map((c) => [showDate(c.date), c.invoice, c.nit, c.name, num(c.payable), num(c.paid), num(c.balance), c.paymentMethod, showDate(c.dueDate), c.overdueDays]),
-          summary: [
-            ["Total compras", String(loaded.length)],
-            ["Total pagar", `Bs ${num(sum(loaded, "payable"))}`],
-            ["A cuenta", `Bs ${num(sum(loaded, "paid"))}`],
-            ["Saldo pendiente", `Bs ${num(sum(loaded, "balance"))}`],
-          ],
-        });
-    setPreview({ title: activeReport === "informe" ? "INFORME DE COMPRAS" : "CUENTAS POR PAGAR", html });
+          rows: rows.map((c) => [showDate(c.date), c.status, c.invoice, c.nit, c.name, num(c.total), num(c.discount), num(c.payable), num(c.paid), num(c.balance), c.user]),
+        }],
+        summary: [period, ...extra, ["Total compras", String(rows.length)], total("Importe total", "total"), total("Total saldo", "balance")],
+      };
+    }
+    return {
+      title: "Cuentas por pagar",
+      tables: [{
+        headers: ["Fecha", "Nro. Factura", "NIT", "Proveedor", "Total Pagar", "Pagado", "Saldo", "Forma Pago", "Vencimiento", "Días Mora", "Observación", "Responsable"],
+        rows: rows.map((c) => [showDate(c.date), c.invoice, c.nit, c.name, num(c.payable), num(c.paid), num(c.balance), c.paymentMethod, showDate(c.dueDate), c.overdueDays, c.overdueNote, c.user]),
+      }],
+      summary: [period, ...extra, ["Total compras", String(rows.length)], total("Total pagar", "payable"), total("A cuenta", "paid"), total("Saldo pendiente", "balance")],
+    };
   }
 
   const table: { headers: string[]; rows: Array<Array<string | number>> } =
@@ -429,12 +411,7 @@ export default function PurchaseReportsPage() {
                   <button type="button" onClick={() => window.alert("Ver pagos en desarrollo")} className="inline-flex h-9 items-center gap-1.5 rounded bg-green-600 px-4"><Check size={14} /> Ver pagos</button>
                 </>
               )}
-              <button type="button" onClick={() => void exportReport()} className={`inline-flex h-9 items-center gap-1.5 rounded px-4 ${activeReport === "registro" ? "bg-cyan-600" : "bg-slate-500"}`}>
-                <Download size={14} /> {activeReport === "registro" ? "Exportar" : "Exportar CSV"}
-              </button>
-              {activeReport !== "registro" && (
-                <button type="button" onClick={printReport} className="inline-flex h-9 items-center gap-1.5 rounded bg-cyan-600 px-4"><Printer size={14} /> Imprimir</button>
-              )}
+              <BotonesExportar informe={informe} />
               {activeReport === "registro" && (
                 <label className="flex items-center gap-1 font-normal text-slate-600"><input type="checkbox" /> Exportación masiva</label>
               )}
@@ -442,7 +419,6 @@ export default function PurchaseReportsPage() {
           </>
         )}
       </div>
-      {preview && <PrintPreview title={preview.title} html={preview.html} onClose={() => setPreview(null)} />}
     </div>
   );
 }

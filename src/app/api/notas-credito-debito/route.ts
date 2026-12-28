@@ -5,7 +5,7 @@ import { createAutomaticJournalEntry, decimalAmount, splitVat } from "@/lib/acco
 import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
-import { paidShareCents, returnToStock } from "@/lib/sale-money";
+import { creditNoteReturns, paidShareCents, returnableByLine, returnToStock } from "@/lib/sale-money";
 import { BusySalesError, runMoneyTransaction } from "@/lib/sale-transaction";
 
 // Réplica de la nota de crédito de CHAVIX en el sistema (nota, devolución de stock y asiento).
@@ -259,6 +259,16 @@ export async function POST(request: Request) {
         const previous = await transaction.notaCreditoDebito.findMany({ select: { nroNota: true } });
         const number = String(previous.reduce((max, note) => Math.max(max, Number(note.nroNota) || 0), 0) + 1);
 
+        // Cuánto queda por devolver en cada línea (lote), leído antes de guardar esta nota.
+        const returnedBefore = await transaction.devolucionVenta.findMany({
+          where: { idFactura: invoice.id, estado: "COMPLETADA", idNotaCredito: null },
+          select: { idDetalleFactura: true, idProducto: true, cantidad: true, cantidadAprobada: true },
+        });
+        const available = returnableByLine(invoice.detalles, [
+          ...returnedBefore.map((item) => ({ ...item, cantidad: item.cantidadAprobada ?? item.cantidad })),
+          ...(await creditNoteReturns(transaction, [invoice.id])),
+        ]);
+
         const note = await transaction.notaCreditoDebito.create({
           data: {
             tipo: "CREDITO",
@@ -298,7 +308,9 @@ export async function POST(request: Request) {
           for (const detail of invoice.detalles) {
             if (pending <= 0) break;
             if (detail.idProducto !== line.item.productId || !detail.producto.controlInventario) continue;
-            const quantity = new Prisma.Decimal(Math.min(pending, Number(detail.cantidad)).toFixed(2));
+            const free = Math.min(pending, available.get(detail.id) ?? 0);
+            if (free <= 0) continue;
+            const quantity = new Prisma.Decimal(free.toFixed(2));
             pending = Math.round((pending - quantity.toNumber()) * 100) / 100;
             restock.push({ idProducto: detail.idProducto, idLote: detail.lote?.id ?? null, cantidad: quantity });
           }

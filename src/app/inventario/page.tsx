@@ -7,6 +7,7 @@ import { ProductEditDialogLauncher } from "@/components/product-edit-dialog-laun
 import { useRowContextMenu } from "@/components/row-context-menu";
 import { useShowMore } from "@/components/show-more";
 import { useTouchLayout } from "@/lib/use-touch-layout";
+import { BotonesExportar } from "@/components/exportar";
 
 type Branch = { id: number; nombre: string };
 type InventoryProduct = {
@@ -208,11 +209,16 @@ export default function InventoryPage() {
         </div>
       ) : products.length > 0 ? (
         <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-          <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-4">
+          <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-5 py-4">
             <Boxes size={17} className="text-emerald-700" />
             <p className="text-sm font-medium text-slate-700">
               {products.length} productos con control de inventario
             </p>
+            <BotonesExportar className="ml-auto" informe={() => ({
+              title: "Existencias",
+              tables: [{ headers: ["Código", "Producto", "Ubicación", "Categoría", "Existencia", "Mínimo", "Precio venta"], rows: products.map((product) => [product.codigo ?? "", product.nombre, product.ubicacion ?? "", product.subcategoria ? `${product.subcategoria.categoria.nombre} / ${product.subcategoria.nombre}` : product.categoria?.nombre ?? "", product.disponible, product.minimo, product.precioVenta.toFixed(2)]) }],
+              summary: [["Sucursal", branches.find((branch) => String(branch.id) === branchId)?.nombre ?? "Todas"], ["Productos", String(products.length)]],
+            })} />
           </div>
           <div className="overflow-x-auto gd-wide-table">
             <table className="w-full min-w-[690px] text-left text-sm">
@@ -346,10 +352,15 @@ export default function InventoryPage() {
       )}
 
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-4">
+        <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-5 py-4">
           <ClipboardCheck size={17} className="text-emerald-700" />
           <h2 className="text-sm font-semibold text-slate-800">Historial de movimientos</h2>
           <span className="ml-auto text-xs text-slate-500">Últimos {movements.length}</span>
+          <BotonesExportar informe={() => ({
+            title: "Historial de movimientos",
+            tables: [{ headers: ["Fecha", "Producto", "Movimiento", "Motivo", "Cantidad", "Existencia anterior", "Existencia posterior"], rows: movements.map((movement) => [dateTime.format(new Date(movement.createdAt)), movement.producto.nombre, movementLabel(movement), movement.motivo ?? "", movement.cantidad, movement.stockAnterior ?? "", movement.stockPosterior ?? ""]) }],
+            summary: [["Sucursal", branches.find((branch) => String(branch.id) === branchId)?.nombre ?? "Todas"]],
+          })} />
         </div>
         {movements.length ? (
           <>
@@ -466,9 +477,12 @@ function InventoryAdjustmentForm({
   // Existencia que se mostraba al contar; si ya es otra, el servidor no aplica el ajuste.
   const [seenQuantity, setSeenQuantity] = useState(0);
   const [reason, setReason] = useState("");
+  const [lotNumber, setLotNumber] = useState("");
+  const [lotExpiry, setLotExpiry] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const selectedProduct = products.find((product) => product.id === Number(productId));
+  const adds = !!productId && Number(countedQuantity) > seenQuantity;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -484,12 +498,22 @@ function InventoryAdjustmentForm({
           countedQuantity: Number(countedQuantity),
           expectedQuantity: seenQuantity,
           reason,
+          ...(adds ? { numeroLote: lotNumber, vencimiento: lotExpiry } : {}),
         }),
       });
       const result = (await response.json()) as {
         error?: string;
         adjustment?: { productName: string; previous: number; counted: number };
+        message?: string;
+        offline?: boolean;
       };
+      if (response.ok && result.offline) {
+        window.alert(result.message);
+        setProductId("");
+        setCountedQuantity("");
+        setReason("");
+        return;
+      }
       if (response.status === 409) {
         // Se vuelve a elegir el producto para contar contra la existencia actual.
         setProductId("");
@@ -503,6 +527,8 @@ function InventoryAdjustmentForm({
         `Existencia de ${result.adjustment.productName} ajustada de ${result.adjustment.previous.toLocaleString("es-BO")} a ${result.adjustment.counted.toLocaleString("es-BO")}.`,
       );
       setReason("");
+      setLotNumber("");
+      setLotExpiry("");
       setSeenQuantity(result.adjustment.counted);
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : "No se pudo registrar el ajuste.");
@@ -541,6 +567,18 @@ function InventoryAdjustmentForm({
             Motivo del ajuste *
             <input required minLength={3} maxLength={300} value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Conteo físico, merma, corrección…" className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm" />
           </label>
+          {adds && (
+            <>
+              <label className="space-y-1 text-xs font-medium text-slate-600">
+                Número de lote *
+                <input required maxLength={100} value={lotNumber} onChange={(event) => setLotNumber(event.target.value)} className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm" />
+              </label>
+              <label className="space-y-1 text-xs font-medium text-slate-600">
+                Vencimiento *
+                <input required type="date" value={lotExpiry} onChange={(event) => setLotExpiry(event.target.value)} className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm" />
+              </label>
+            </>
+          )}
           <button type="submit" disabled={submitting || !branchId || !productId} className="h-10 rounded-lg bg-emerald-700 px-4 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50">
             {submitting ? "Guardando…" : "Aplicar ajuste"}
           </button>

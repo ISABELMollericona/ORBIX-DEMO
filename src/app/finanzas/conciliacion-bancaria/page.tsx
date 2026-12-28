@@ -3,12 +3,13 @@
 // Disposición de CHAVIX (finanzas/conciliacion-bancaria.blade.php). Extras de ORBIX conservados:
 // filtros Sucursal y Estado, observación de la diferencia y resolver/desvincular.
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { Download, Filter, Link2, RefreshCw, Table, Upload, University } from "lucide-react";
+import { Filter, Link2, RefreshCw, Table, Upload, University } from "lucide-react";
 import { toast } from "@/lib/notify";
 import { useTouchLayout } from "@/lib/use-touch-layout";
 import {
   FinanceDialog, api, cellClass, errorText, fieldClass, labelClass, secondaryButton, shortDate, todayInBolivia, useCardLabels,
 } from "../finance-ui";
+import { BotonesExportar, type Informe } from "@/components/exportar";
 
 type Branch = { id: number; nombre: string };
 type InvoiceOption = { id: number; sucursalId: number | null; numeroFactura: string | null; nombreCliente: string | null; montoTotal: number; fecha: string };
@@ -45,7 +46,6 @@ const states = {
   PENDIENTE: { label: "Pendiente", className: "bg-amber-400 text-slate-900" },
   VARIACION_PENDIENTE: { label: "Variación", className: "bg-red-600 text-white" },
 };
-const csvCell = (value: string | number) => `"${String(value).replace(/"/g, '""')}"`;
 const blueButton = "inline-flex h-10 items-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50";
 const greenButton = "inline-flex h-10 items-center gap-2 rounded-lg bg-green-600 px-4 text-sm font-semibold text-white hover:bg-green-700 disabled:opacity-50";
 const cardTitle = "flex items-center gap-2 border-b border-slate-200 bg-slate-50 px-4 py-2.5 text-sm font-bold text-slate-800";
@@ -175,23 +175,22 @@ export default function BankReconciliationPage() {
     );
   }
 
-  function exportCsv() {
-    if (!data?.movements.length) return toast("No hay movimientos para exportar.", "error");
-    const rows = [
-      ["Fecha", "Tipo", "Número Transacción", "Descripción", "Monto", "Documento", "Estado", "Sucursal", "Cuenta", "Diferencia", "Observación"],
-      ...data.movements.map((movement) => [
-        movement.fecha.slice(0, 10), movement.tipo, movement.referencia ?? "", movement.concepto ?? "", movement.monto.toFixed(2),
-        documentLabel(movement), states[movement.estadoConciliacion].label, movement.sucursal, movement.numeroCuenta ?? "",
-        movement.diferencia?.toFixed(2) ?? "", movement.observacion ?? "",
-      ]),
-    ];
-    const blob = new Blob(["﻿", rows.map((row) => row.map(csvCell).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" });
-    const href = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = href;
-    anchor.download = `conciliacion_${todayInBolivia()}.csv`;
-    anchor.click();
-    URL.revokeObjectURL(href);
+  async function informe(): Promise<Informe> {
+    // El archivo lleva todos los movimientos del filtro, no solo los 200 de la pantalla.
+    const params = new URLSearchParams({ desde: from, hasta: to, exportar: "1" });
+    if (type) params.set("tipo", type);
+    if (branchId) params.set("sucursalId", branchId);
+    if (status) params.set("estado", status);
+    const result = await api<ReconciliationData>(`${url}?${params}`);
+    const dia = (value: string) => value.slice(0, 10).split("-").reverse().join("/");
+    return {
+      title: "Conciliación bancaria",
+      tables: [{
+        headers: ["Fecha", "Tipo", "Número Transacción", "Descripción", "Monto", "Documento", "Estado", "Sucursal", "Cuenta", "Diferencia", "Observación"],
+        rows: result.movements.map((movement) => [shortDate(movement.fecha), movement.tipo, movement.referencia ?? "", movement.concepto ?? "", movement.monto.toFixed(2), documentLabel(movement), states[movement.estadoConciliacion].label, movement.sucursal, movement.numeroCuenta ?? "", movement.diferencia?.toFixed(2) ?? "", movement.observacion ?? ""]),
+      }],
+      summary: [["Período", `${dia(from)} al ${dia(to)}`], ["Movimientos", String(result.movements.length)], ["Depósitos", money(result.summary.deposits)], ["Retiros", money(result.summary.withdrawals)]],
+    };
   }
 
   const cards = [
@@ -285,7 +284,7 @@ export default function BankReconciliationPage() {
         </div>
         <div className="gf-fill flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-4 py-2.5">
           <span className="text-xs text-slate-500">Depósitos: {money(data?.summary.deposits ?? 0)} · Retiros: {money(data?.summary.withdrawals ?? 0)} · Máximo 200 filas</span>
-          <button type="button" onClick={exportCsv} className={secondaryButton}><Download size={15} /> Exportar CSV</button>
+          <BotonesExportar informe={informe} />
         </div>
       </section>
 

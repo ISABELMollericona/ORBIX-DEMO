@@ -4,6 +4,8 @@ import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
 import { createAutomaticJournalEntry } from "@/lib/accounting";
+import { fechaDelEnvio, sinDuplicar } from "@/lib/offline/servidor";
+import { cajaCerradaMessage, fechaEnCaja } from "@/app/api/_offline/fechas";
 
 class PaymentError extends Error {
   constructor(message: string, readonly status: number) {
@@ -180,7 +182,7 @@ export async function GET() {
   });
 }
 
-export async function POST(request: Request) {
+async function registrar(request: Request) {
   const access = await requirePermission("finanzas", "CREAR");
   if ("error" in access) {
     return NextResponse.json({ error: access.error }, { status: access.status });
@@ -250,11 +252,18 @@ export async function POST(request: Request) {
         const balanceCents = Math.round(Number(account.saldo) * 100);
         if (amountCents > balanceCents) throw new PaymentError("El pago supera el saldo pendiente.", 400);
 
+        const ocurrido = fechaDelEnvio(request);
+        let createdAt = ocurrido;
         if (method === "EFECTIVO") {
           const cashier = await transaction.cajaSesion.findFirst({
             where: { idUsuario: access.userId, sucursalId: purchase.sucursalId, estado: "ABIERTA" },
-            select: { id: true },
+            select: { id: true, fechaApertura: true },
           });
+          if (cashier && ocurrido) {
+            const enCaja = fechaEnCaja(ocurrido, cashier.fechaApertura);
+            if (enCaja === null) throw new PaymentError(cajaCerradaMessage, 409);
+            createdAt = enCaja;
+          }
           // Se marca la caja para que un cierre simultáneo no la cierre sin contar este pago.
           const held = cashier && await transaction.$executeRaw`UPDATE caja_sesiones SET estado = estado WHERE id = ${cashier.id} AND estado = 'ABIERTA'`;
           if (!held) throw new PaymentError("Abre una caja en esta sucursal antes de pagar en efectivo.", 409);
@@ -285,6 +294,7 @@ export async function POST(request: Request) {
             referencia: `CXP#${account.id}`,
             idUsuario: access.userId,
             sucursalId: purchase.sucursalId,
+            createdAt,
           },
           select: { id: true, monto: true, createdAt: true },
         });
@@ -323,3 +333,5 @@ export async function POST(request: Request) {
     throw error;
   }
 }
+
+export const POST = sinDuplicar(registrar);

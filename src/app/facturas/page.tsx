@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { ReceiptText } from "lucide-react";
 import { stackLabels } from "@/app/reportes/stack-labels";
+import { BotonesExportar } from "@/components/exportar";
 
 type Invoice = {
   id: number;
@@ -60,6 +61,10 @@ export default function InvoicesPage() {
         <p className="text-sm font-semibold uppercase tracking-[0.16em] text-emerald-700">Ventas</p>
         <h1 className="mt-2 text-3xl font-semibold tracking-tight text-slate-950">Comprobantes</h1>
         <p className="mt-2 text-sm text-slate-500">Notas de venta registradas en tus sucursales.</p>
+        <BotonesExportar className="mt-3" informe={() => ({
+          title: "Comprobantes",
+          tables: [{ headers: ["Comprobante", "Estado", "Cliente", "Sucursal", "Fecha", "Pago", "Tipo", "Total"], rows: invoices.map((invoice) => [invoice.numeroFactura || `Venta #${invoice.id}`, invoice.estado, invoice.nombreCliente || "Consumidor final", invoice.sucursal?.nombre || "Sucursal", dateTime.format(new Date(invoice.fecha)), invoice.metodoPago, invoice.tipoVenta === "NOTA_VENTA" ? "No fiscal" : invoice.tipoVenta, Number(invoice.montoTotal).toFixed(2)]) }],
+        })} />
       </header>
 
       {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</p>}

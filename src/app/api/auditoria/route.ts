@@ -11,11 +11,13 @@ export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
   const where = buildAuditoriaWhere(params);
   const total = await prisma.auditoriaSystem.count({ where });
-  const lastPage = Math.max(1, Math.ceil(total / PER_PAGE));
+  // Al exportar se piden tandas grandes para no hacer cientos de consultas.
+  const porPagina = params.get("exportar") === "1" ? 5000 : PER_PAGE;
+  const lastPage = Math.max(1, Math.ceil(total / porPagina));
   const page = Math.min(Math.max(1, Number(params.get("page")) || 1), lastPage);
-  const rows = await prisma.auditoriaSystem.findMany({ where, orderBy: [{ createdAt: "desc" }, { id: "desc" }], skip: (page - 1) * PER_PAGE, take: PER_PAGE });
+  const rows = await prisma.auditoriaSystem.findMany({ where, orderBy: [{ createdAt: "desc" }, { id: "desc" }], skip: (page - 1) * porPagina, take: porPagina });
   const ids = [...new Set(rows.map((r) => r.idUsuario).filter((v): v is number => v !== null))];
   const users = ids.length ? await prisma.usuario.findMany({ where: { id: { in: ids } }, select: { id: true, nombre: true, apellidos: true } }) : [];
   const nombres = new Map(users.map((u) => [u.id, [u.nombre, u.apellidos].filter(Boolean).join(" ")]));
-  return NextResponse.json({ data: rows.map((r) => mapAuditoria(r, nombres)), current_page: page, last_page: lastPage, per_page: PER_PAGE, total });
+  return NextResponse.json({ data: rows.map((r) => mapAuditoria(r, nombres)), current_page: page, last_page: lastPage, per_page: porPagina, total });
 }

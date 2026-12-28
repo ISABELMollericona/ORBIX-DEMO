@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
+import { fechaDelEnvio, sinDuplicar } from "@/lib/offline/servidor";
 
 class QuoteError extends Error {
   constructor(message: string, readonly status: number) {
@@ -136,7 +137,7 @@ export async function GET() {
   });
 }
 
-export async function POST(request: Request) {
+async function registrar(request: Request) {
   const access = await requirePermission("cotizaciones", "CREAR");
   if ("error" in access) {
     return NextResponse.json({ error: access.error }, { status: access.status });
@@ -326,6 +327,7 @@ export async function POST(request: Request) {
             tipoCambio: new Prisma.Decimal(rawExchangeRate.toFixed(2)),
             ...quoteConditions,
             estado: "VIGENTE",
+            createdAt: fechaDelEnvio(request),
             idUsuario: access.userId,
             sucursalId: branch.id,
             detalles: { create: lines },
@@ -354,3 +356,5 @@ export async function POST(request: Request) {
     throw error;
   }
 }
+
+export const POST = sinDuplicar(registrar);

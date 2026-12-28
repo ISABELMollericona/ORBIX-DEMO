@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { requirePermission } from "@/lib/require-permission";
 import { prisma } from "@/lib/prisma";
 import { BusySalesError, runRetryTransaction } from "@/lib/sale-transaction";
+import { sinDuplicar } from "@/lib/offline/servidor";
 
 const documentPatterns: Record<string, RegExp> = {
   CI: /^[0-9]{7,10}$/,
@@ -87,7 +88,7 @@ export async function GET(request: Request) {
   return NextResponse.json({ customers });
 }
 
-export async function POST(request: Request) {
+async function registrar(request: Request) {
   const access = await requirePermission("clientes", "CREAR");
   if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
   const { userId } = access;
@@ -307,3 +308,5 @@ export async function PATCH(request: Request) {
     throw error;
   }
 }
+
+export const POST = sinDuplicar(registrar);

@@ -1,13 +1,12 @@
 "use client";
 
-import { PrintPreview, tableReportHtml } from "@/components/print-preview";
-import { empresaActual, fetchEmpresaImpresion } from "@/lib/impresion/empresa-cliente";
 import { useCallback, useEffect, useState } from "react";
-import { ChevronDown, ClipboardList, FileDown, Printer, Undo2, X } from "lucide-react";
+import { ChevronDown, ClipboardList, Undo2, X } from "lucide-react";
 import { BranchViewSelect } from "@/components/branch-view-select";
 import { ModuleToolbar } from "@/components/module-toolbar";
 import { useTouchLayout } from "@/lib/use-touch-layout";
 import { ExpiryReport, StockReport, type ReportOptions } from "./reportes/report-views";
+import { BotonesExportar, type Informe } from "@/components/exportar";
 
 type Branch = { id: number; nombre: string };
 type KardexData = {
@@ -148,7 +147,6 @@ function KardexView({ branchId, onBack }: { branchId: string; onBack: () => void
   const mobile = layout === "mobile";
   const [sheet, setSheet] = useState(false);
   const [data, setData] = useState<KardexData | null>(null);
-  const [printHtml, setPrintHtml] = useState<string | null>(null);
   const [from, setFrom] = useState(() => `${new Date().getFullYear()}-01-01`);
   const [to, setTo] = useState(() => new Intl.DateTimeFormat("en-CA", { timeZone: "America/La_Paz" }).format(new Date()));
   const [period, setPeriod] = useState("anio");
@@ -184,43 +182,22 @@ function KardexView({ branchId, onBack }: { branchId: string; onBack: () => void
     return () => window.clearTimeout(timeout);
   }, [load]);
 
-  function printReport() {
-    if (!data?.rows.length) return;
+  function informe(): Informe {
     const n = (value: number) => value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    void fetchEmpresaImpresion().then((emp) => setPrintHtml(tableReportHtml({
-      emp: emp ?? empresaActual(), company: emp?.razonSocial ?? "ORBIX", title: "Kárdex de inventario", subtitle: `Del ${from} al ${to}`,
-      headers: ["Fecha", "Descripción", "Producto", "Código", "Ingreso", "Salida", "Neto", "P. compra", "P. venta", "Lote", "Vence", "Documento", "Usuario"],
-      rows: data.rows.map((row) => [row.date, row.description, row.product, row.code, n(row.entry), n(row.exit), row.balance === null ? "" : n(row.balance), n(row.purchasePrice), n(row.salePrice), row.lot, row.expiry ?? "", row.reference, row.user]),
-      summary: [["Entradas", `${n(data.entries)} u.`], ["Salidas", `${n(data.exits)} u.`], ["Variación neta", `${n(data.netChange)} u.`], ["Compras", `${data.purchaseCount} docs`]],
-    })));
-  }
-
-  function exportCsv() {
-    if (!data?.rows.length) return;
-    const headers = ["Fecha", "Descripción", "Producto", "Código", "Ingreso", "Salida", "Neto acumulado", "P. compra", "P. venta", "Lote", "Vencimiento", "Documento", "Usuario"];
-    const rows = data.rows.map((row) => [
-      row.date,
-      row.description,
-      row.product,
-      row.code,
-      row.entry,
-      row.exit,
-      row.balance ?? "",
-      row.purchasePrice,
-      row.salePrice,
-      row.lot,
-      row.expiry ?? "",
-      row.reference,
-      row.user,
-    ]);
-    const escape = (value: string | number) => `"${String(value).replaceAll('"', '""')}"`;
-    const content = "\uFEFF" + [headers, ...rows].map((row) => row.map(escape).join(",")).join("\n");
-    const url = URL.createObjectURL(new Blob([content], { type: "text/csv;charset=utf-8" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `kardex-${from}-${to}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
+    return {
+      title: "Kárdex de inventario",
+      tables: [{
+        headers: ["Fecha", "Descripción", "Producto", "Código", "Ingreso", "Salida", "Neto", "P. compra", "P. venta", "Lote", "Vence", "Documento", "Usuario"],
+        rows: (data?.rows ?? []).map((row) => [new Date(row.date).toLocaleString("es-BO", { timeZone: "America/La_Paz", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }), row.description, row.product, row.code, n(row.entry), n(row.exit), row.balance === null ? "" : n(row.balance), n(row.purchasePrice), n(row.salePrice), row.lot, row.expiry ? new Date(row.expiry).toLocaleDateString("es-BO", { timeZone: "UTC" }) : "", row.reference, row.user]),
+      }],
+      summary: [
+        ["Período", `${from.split("-").reverse().join("/")} al ${to.split("-").reverse().join("/")}`],
+        ["Producto", data?.products.find((product) => String(product.id) === productId)?.nombre ?? "Todos"],
+        ...(search.trim() ? [["Búsqueda", search.trim()] as [string, string]] : []),
+        ["Entradas", `${n(data?.entries ?? 0)} u.`], ["Salidas", `${n(data?.exits ?? 0)} u.`], ["Variación neta", `${n(data?.netChange ?? 0)} u.`],
+        ...(data?.truncated ? [["Aviso", "Solo los últimos 1.000 movimientos"] as [string, string]] : []),
+      ],
+    };
   }
 
   const money = new Intl.NumberFormat("es-BO", { style: "currency", currency: "BOB" });
@@ -341,12 +318,7 @@ function KardexView({ branchId, onBack }: { branchId: string; onBack: () => void
               <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar..." className={`h-9 ${mobile ? "w-full" : "w-36"} rounded-lg border border-slate-200 px-2 text-sm`} />
             </label>
             <button type="submit" className="h-9 rounded-lg bg-emerald-700 px-4 text-sm font-semibold text-white hover:bg-emerald-800">Consultar</button>
-            <button type="button" onClick={exportCsv} disabled={!data?.rows.length} className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 px-3 text-sm font-semibold text-slate-700 disabled:opacity-50">
-              <FileDown size={15} /> Exportar
-            </button>
-            <button type="button" onClick={printReport} disabled={!data?.rows.length} className="inline-flex h-9 disabled:opacity-50 items-center gap-1 rounded-lg border border-slate-200 px-3 text-sm font-semibold text-slate-700">
-              <Printer size={15} /> Imprimir
-            </button>
+            <BotonesExportar informe={informe} disabled={!data?.rows.length} />
             <button type="button" onClick={onBack} className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 px-3 text-sm font-semibold text-slate-700">
               <Undo2 size={15} /> Regresar
             </button>
@@ -496,7 +468,6 @@ function KardexView({ branchId, onBack }: { branchId: string; onBack: () => void
           </div>
         </div>
       )}
-      {printHtml && <PrintPreview title="Kárdex de inventario" html={printHtml} onClose={() => setPrintHtml(null)} />}
     </section>
   );
 }

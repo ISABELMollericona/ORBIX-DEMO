@@ -123,6 +123,11 @@
     margin-left: 0 !important;
   }
 
+  /* Excel y PDF comparten la fila, mitad cada uno. */
+  .ga-root .ga-filters.flex .orbix-exportar button {
+    flex: 1;
+  }
+
   .ga-root .ga-filters .grid {
     grid-template-columns: minmax(0, 1fr);
   }

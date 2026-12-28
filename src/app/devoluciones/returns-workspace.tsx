@@ -115,11 +115,11 @@ export function ReturnsWorkspace() {
           reason,
         }),
       });
-      const result = (await response.json()) as { error?: string };
+      const result = (await response.json()) as { error?: string; message?: string; offline?: boolean };
       if (!response.ok) throw new Error(result.error || "No se pudo registrar la solicitud.");
-      setSuccess("Solicitud de devolución creada. La reposición y el reembolso requieren autorización.");
+      setSuccess(result.offline ? result.message ?? "" : "Solicitud de devolución creada. La reposición y el reembolso requieren autorización.");
       setReason("");
-      await load();
+      if (!result.offline) await load();
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "No se pudo registrar la solicitud.");
     } finally {

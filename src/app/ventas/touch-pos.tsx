@@ -71,7 +71,7 @@ export function TouchPos<P extends TouchProduct, L extends TouchLine<P>>({
   searchColumn, onSearchColumnChange, query, onQueryChange, onSearch,
   barcode, barcodeRef, onBarcodeChange, onBarcodeSubmit,
   defaultQuantity, onDefaultQuantityChange,
-  onAdd, onProductActions, onQuantityChange, onLineDiscountChange, lineTotal,
+  onAdd, onProductActions, onQuantityChange, onLineDiscountChange, lineTotal, lineWarning,
   productDiscountEnabled, purchasePriceEnabled,
   discountMode, onDiscountModeChange, discountValue, onDiscountValueChange,
   quantityTotal, subtotal, total, onNewSale, onCheckout,
@@ -97,6 +97,7 @@ export function TouchPos<P extends TouchProduct, L extends TouchLine<P>>({
   onQuantityChange: (productId: number, quantity: number) => void;
   onLineDiscountChange: (productId: number, patch: { discountMode?: DiscountMode; discountValue?: number }) => void;
   lineTotal: (line: L) => ReactNode;
+  lineWarning: (line: L) => string;
   productDiscountEnabled: boolean;
   purchasePriceEnabled: boolean;
   discountMode: DiscountMode;
@@ -200,6 +201,7 @@ export function TouchPos<P extends TouchProduct, L extends TouchLine<P>>({
                   <strong>{product.nombre}</strong>
                   <button type="button" aria-label={`Eliminar ${product.nombre}`} onClick={() => onQuantityChange(product.id, 0)}><Trash2 size={18} /></button>
                 </div>
+                {lineWarning(line) && <p className="aviso-lote text-xs font-bold text-rose-600">⚠ {lineWarning(line)}</p>}
                 <div className="touch-pos-line-row">
                   <QuantityControl name={product.nombre} quantity={line.quantity} granel={product.granel} onChange={(quantity) => onQuantityChange(product.id, quantity)} />
                   <span>{money.format(product.precioVenta)}</span>

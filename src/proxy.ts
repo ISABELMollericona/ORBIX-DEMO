@@ -78,7 +78,10 @@ const selectedBranchWrites = /^\/api\/(compras|pedidos|inventario(?!\/alertas)|t
 
 function branchChangedElsewhere(request: NextRequest) {
   if (["GET", "HEAD", "OPTIONS"].includes(request.method)) return false;
-  if (!selectedBranchWrites.test(request.nextUrl.pathname)) return false;
+  // Lo enviado tarde (sin internet) se comprueba en todo lo que registra en la sucursal elegida.
+  const late = request.headers.has("x-orbix-envio") && branchBoundWrites.test(request.nextUrl.pathname)
+    && !/^\/api\/(ventas|caja)(\/|$)/.test(request.nextUrl.pathname);
+  if (!late && !selectedBranchWrites.test(request.nextUrl.pathname)) return false;
   const shown = request.headers.get("x-orbix-sucursal");
   const selected = request.cookies.get("orbix-sucursal-id")?.value;
   return shown !== null && selected !== undefined && shown !== selected;
@@ -100,7 +103,8 @@ export async function proxy(request: NextRequest) {
     pathname === "/setup" ||
     pathname === "/api/auth/login" ||
     pathname === "/api/auth/setup" ||
-    pathname === "/api/auth/logout";
+    pathname === "/api/auth/logout" ||
+    pathname === "/api/salud";
   if (publicRoute) return NextResponse.next();
 
   const secret = process.env.AUTH_SECRET;
@@ -115,7 +119,9 @@ export async function proxy(request: NextRequest) {
     }
     if (branchChangedElsewhere(request)) {
       return NextResponse.json(
-        { error: "La sucursal activa cambió en otra pestaña. Recargue la página antes de guardar." },
+        { error: request.headers.has("x-orbix-envio")
+          ? "Esto se registró en otra sucursal. Cambie a esa sucursal y pulse Reintentar."
+          : "La sucursal activa cambió en otra pestaña. Recargue la página antes de guardar." },
         { status: 409 },
       );
     }

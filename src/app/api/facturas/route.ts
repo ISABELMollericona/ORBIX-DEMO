@@ -22,6 +22,8 @@ export async function GET(request: Request) {
   const { userId } = access;
 
   const search = new URL(request.url).searchParams;
+  // Al exportar se piden tandas grandes para no hacer cientos de consultas.
+  const porPagina = search.get("exportar") === "1" ? 2000 : pageSize;
   const fromValue = search.get("desde");
   const toValue = search.get("hasta");
   const from = fromValue ? parseDate(fromValue) : null;
@@ -93,8 +95,8 @@ export async function GET(request: Request) {
     prisma.factura.findMany({
       where,
       orderBy: [{ fecha: "desc" }, { id: "desc" }],
-      skip: (page - 1) * pageSize,
-      take: pageSize,
+      skip: (page - 1) * porPagina,
+      take: porPagina,
       select: {
         id: true,
         numeroFactura: true,
@@ -126,7 +128,7 @@ export async function GET(request: Request) {
     branches,
     total,
     page,
-    pageSize,
-    pages: Math.ceil(total / pageSize),
+    pageSize: porPagina,
+    pages: Math.ceil(total / porPagina),
   });
 }

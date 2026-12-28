@@ -116,7 +116,7 @@ export function PrinterSettingsSection() {
       return false;
     }
     if (draft.type === "network" && !draft.host.trim()) {
-      setError("Elige tu impresora de la lista o escribe su dirección.");
+      setError("Elige tu impresora de la lista.");
       return false;
     }
     try {
@@ -197,7 +197,7 @@ export function PrinterSettingsSection() {
               {draft.type === "usb" ? (
                 <>
                   <select aria-label="Impresora instalada" value={draft.path} onChange={(event) => update("path", event.target.value)} className="h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm">
-                    <option value="">{searching ? "Buscando impresoras…" : "Selecciona tu impresora"}</option>
+                    <option value="">{searching && !locked ? "Buscando impresoras…" : "Selecciona tu impresora"}</option>
                     {options.map((name) => <option key={name} value={name}>{name}</option>)}
                   </select>
                   {installed?.length === 0 && !locked && (
@@ -208,16 +208,20 @@ export function PrinterSettingsSection() {
                 <>
                   {network?.map((found) => (
                     <button key={found.host} type="button" aria-pressed={draft.host === found.host} onClick={() => setDraft((current) => ({ ...current, host: found.host, port: found.port }))} className={`flex min-h-11 w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-sm ${draft.host === found.host ? chosen : notChosen}`}>
-                      <span><span className="block font-semibold">{found.name}</span><span className="block text-[11px] text-slate-500">{found.host}</span></span>
+                      <span className="font-semibold">{found.name}</span>
                       {draft.host === found.host && <Check size={16} />}
                     </button>
                   ))}
                   {network?.length === 0 && !locked && (
                     <p className="text-xs text-slate-500">{desktop ? "No encontramos impresoras. Revisa que esté encendida y en la misma red." : "Para buscar impresoras abre ORBIX desde la aplicación de escritorio."}</p>
                   )}
-                  <label className="block text-xs text-slate-500">¿No aparece? Escribe su dirección
-                    <input type="text" inputMode="decimal" maxLength={45} value={draft.host} onChange={(event) => update("host", event.target.value)} placeholder="Ej. 192.168.1.100" className="mt-1 h-11 w-full rounded-lg border border-slate-200 px-3 text-sm" />
-                  </label>
+                  {draft.host && !network?.some((found) => found.host === draft.host) && <p className="text-xs font-semibold text-slate-600">Ya tienes una impresora de red guardada.</p>}
+                  <details className="text-xs text-slate-500">
+                    <summary className="cursor-pointer py-1">¿No aparece? Ayuda para el técnico</summary>
+                    <label className="mt-2 block">Dirección de la impresora
+                      <input type="text" inputMode="decimal" maxLength={45} value={draft.host} onChange={(event) => update("host", event.target.value)} className="mt-1 h-11 w-full rounded-lg border border-slate-200 px-3 text-sm" />
+                    </label>
+                  </details>
                 </>
               )}
             </div>

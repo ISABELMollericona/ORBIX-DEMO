@@ -1,14 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ArrowDown, ArrowUp, Menu, Pencil, Printer, Search } from "lucide-react";
-import { PrintPreview, tableReportHtml } from "@/components/print-preview";
+import { ArrowDown, ArrowUp, Menu, Pencil, Search } from "lucide-react";
 import { toast } from "@/lib/notify";
 import {
   FinanceDialog, api, areaClass, cellClass, decimal, errorText, fieldClass, labelClass, primaryButton,
   secondaryButton, todayInBolivia, useCardLabels,
 } from "../finance-ui";
 import { useTouchLayout } from "@/lib/use-touch-layout";
+import { BotonesExportar, type Informe } from "@/components/exportar";
 
 type Movement = {
   id: number; fecha: string; tipoDocumento: string; nroDocumento: string | null; nroFactura: string | null;
@@ -66,7 +66,6 @@ export default function CashFlowPage() {
   const [selected, setSelected] = useState<Movement | null>(null);
   const [form, setForm] = useState<ManualForm | null>(null);
   const [saving, setSaving] = useState(false);
-  const [preview, setPreview] = useState<string | null>(null);
 
   const load = useCallback((current: Filters) => {
     setLoading(true);
@@ -142,23 +141,27 @@ export default function CashFlowPage() {
     toast("Edición de manuales en desarrollo", "info");
   }
 
-  function print() {
-    if (!rows.length) return toast("No hay movimientos para imprimir.", "warning");
-    const report = tableReportHtml({
-      company: data?.empresa ?? "ORBIX",
+  function informe(): Informe {
+    const dia = (value: string) => value.split("-").reverse().join("/");
+    return {
       title: "Flujo de caja",
-      headers: ["Fecha", "Tipo doc.", "Nro. doc.", "Nro. factura", "Deudor / Acreedor", "Glosa", "Método", "Ingreso", "Salida", "Responsable", "Estado"],
-      rows: rows.map((row) => [row.fecha, row.tipoDocumento, row.nroDocumento ?? "", row.nroFactura ?? "", row.deudorAcreedor, row.glosa, row.metodoPago, row.ingreso.toFixed(2), row.salida.toFixed(2), row.responsable, row.estado]),
+      tables: [{
+        headers: ["Fecha", "Tipo doc.", "Nro. doc.", "Nro. factura", "Deudor / Acreedor", "Glosa", "Método", "Ingreso", "Salida", "Responsable", "Estado"],
+        rows: rows.map((row) => [dia(row.fecha), row.tipoDocumento, row.nroDocumento ?? "", row.nroFactura ?? "", row.deudorAcreedor, row.glosa, row.metodoPago, row.ingreso.toFixed(2), row.salida.toFixed(2), row.responsable, row.estado]),
+      }],
       summary: [
-        ["Período", `${filters.desde} al ${filters.hasta}`],
+        ["Período", `${dia(filters.desde)} al ${dia(filters.hasta)}`],
+        ...(filters.metodo ? [["Método de pago", filters.metodo] as [string, string]] : []),
+        ...(filters.responsable ? [["Responsable", filters.responsable] as [string, string]] : []),
+        ...(filters.tipo ? [["Tipo", filters.tipo] as [string, string]] : []),
+        ...(filters.concepto ? [["Concepto", filters.concepto] as [string, string]] : []),
+        ...(searchText.trim() ? [["Búsqueda", searchText.trim()] as [string, string]] : []),
         ["Ingresos", `Bs ${decimal(summary.totalIngreso)}`],
         ["Salidas", `Bs ${decimal(summary.totalSalida)}`],
         ["Saldo", `Bs ${decimal(summary.saldo)}`],
         ["Saldo actual", `Bs ${decimal(summary.saldoActual)}`],
       ],
-    });
-    // En el celular la hoja de 11 columnas se reduce para verse entera en la vista previa.
-    setPreview(phone ? report.replace("</style>", "@media screen{body{zoom:.45}}</style>") : report);
+    };
   }
 
   const filterField = `${labelClass} w-40`;
@@ -277,7 +280,7 @@ export default function CashFlowPage() {
         <button type="button" className={primaryButton} onClick={() => setForm(manualForm("INGRESO"))}><ArrowDown size={15} /> Ingreso</button>
         <button type="button" className={`${primaryButton} bg-rose-700 hover:bg-rose-800`} onClick={() => setForm(manualForm("SALIDA"))}><ArrowUp size={15} /> Salida</button>
         <button type="button" className={`${secondaryButton} h-10`} onClick={edit}><Pencil size={15} /> Editar</button>
-        <button type="button" className={`${secondaryButton} h-10`} onClick={print}><Printer size={15} /> Imprimir</button>
+        <BotonesExportar informe={informe} />
       </div>
 
       {form && (
@@ -311,7 +314,6 @@ export default function CashFlowPage() {
         </FinanceDialog>
       )}
 
-      {preview && <PrintPreview title="Flujo de caja" html={preview} onClose={() => setPreview(null)} />}
     </div>
   );
 }

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ArrowRight, RefreshCw } from "lucide-react";
 import { useShowMore } from "@/components/show-more";
 import { useTouchLayout } from "@/lib/use-touch-layout";
+import { BotonesExportar } from "@/components/exportar";
 
 type Branch = { id: number; nombre: string };
 type Product = {
@@ -31,6 +32,7 @@ export default function ReorderSuggestionsPage() {
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [search, setSearch] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -62,7 +64,9 @@ export default function ReorderSuggestionsPage() {
       const sugerido = Math.max(product.minimo - product.disponible, product.cantMinPedido ?? 0);
       return { ...product, sugerido, costoEstimado: sugerido * product.precioCompra };
     });
-  const suggestionList = useShowMore(suggested, { resetKey: branchId });
+  const query = search.trim().toLowerCase();
+  const matches = suggested.filter((product) => !query || `${product.nombre} ${product.codigo ?? ""} ${product.codigoBarras ?? ""}`.toLowerCase().includes(query));
+  const suggestionList = useShowMore(matches, { resetKey: `${branchId}|${query}` });
   const estimatedTotal = suggested.reduce((total, product) => total + product.costoEstimado, 0);
 
   return (
@@ -86,20 +90,44 @@ export default function ReorderSuggestionsPage() {
 
       {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</p>}
 
+      <section className="grid gap-4 sm:grid-cols-2">
+        <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <p className="text-sm font-medium text-slate-500">Costo estimado para reponer</p>
+          <p className="mt-3 text-2xl font-bold text-slate-950">
+            {new Intl.NumberFormat("es-BO", { style: "currency", currency: "BOB" }).format(estimatedTotal)}
+          </p>
+          <p className="mt-1 text-xs text-slate-500">Estimación según precio de compra registrado; no genera pedidos automáticamente.</p>
+        </article>
+        <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <p className="text-sm font-medium text-slate-500">Productos que requieren reposición</p>
+          <p className="mt-3 text-2xl font-bold text-slate-950">{suggested.length}</p>
+          <p className="mt-1 text-xs text-slate-500">La cantidad sugerida respeta el mínimo de pedido cuando está configurado.</p>
+        </article>
+      </section>
+
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-4">
+        <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-5 py-3">
           <RefreshCw size={17} className="text-emerald-700" />
-          <p className="text-sm font-medium text-slate-700">{suggested.length} productos sugeridos</p>
+          <p className="text-sm font-medium text-slate-700">{matches.length} productos sugeridos</p>
+          <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar producto o código…" aria-label="Buscar producto" className="ml-auto h-10 w-full max-w-xs rounded-xl border border-slate-300 bg-white px-3 text-sm" />
+          <BotonesExportar disabled={loading} informe={() => ({
+            title: "Sugerencias de reorden",
+            tables: [{
+              headers: ["Código", "Producto", "Disponible", "Mínimo", "Reponer", "Precio compra", "Costo estimado"],
+              rows: matches.map((product) => [product.codigoBarras || product.codigo || "", product.nombre, product.disponible, product.minimo, product.sugerido, product.precioCompra.toFixed(2), product.costoEstimado.toFixed(2)]),
+            }],
+            summary: [["Sucursal", branches.find((item) => String(item.id) === branchId)?.nombre ?? "Todas"], ["Productos", String(matches.length)], ["Costo estimado", `Bs ${matches.reduce((total, product) => total + product.costoEstimado, 0).toFixed(2)}`], ...(search.trim() ? [["Búsqueda", search.trim()] as [string, string]] : [])],
+          })} />
         </div>
         {loading ? <p className="px-5 py-10 text-center text-sm text-slate-500">Consultando existencias…</p> : branches.length === 0 ? (
           <p className="px-5 py-10 text-center text-sm text-slate-500">No tienes sucursales asignadas.</p>
         ) : suggested.length ? (
-          <div className="gc-sug-table overflow-x-auto">
+          <div className="gc-sug-table max-h-[60vh] overflow-auto">
             <table className="w-full min-w-[680px] text-left text-sm">
-              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+              <thead className="sticky top-0 z-10 bg-slate-100 text-xs uppercase tracking-wide text-slate-600">
                 <tr><th className="px-5 py-3 font-medium">Producto</th><th className="px-5 py-3 text-right font-medium">Disponible</th><th className="px-5 py-3 text-right font-medium">Mínimo</th><th className="px-5 py-3 text-right font-medium">Reponer al mínimo</th></tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-300 [&>tr:nth-child(even)]:bg-slate-50">
                 {suggestionList.visible.map((product) => (
                   <tr key={product.id}>
                     <td className="px-5 py-3.5"><span className="block font-medium text-slate-800">{product.nombre}</span><span className="text-xs text-slate-500">{product.codigoBarras || product.codigo || "Sin código"}</span></td>
@@ -132,21 +160,6 @@ export default function ReorderSuggestionsPage() {
             {suggestionList.moreButton}
           </div>
         ) : <p className="px-5 py-10 text-center text-sm text-slate-500">No hay productos por debajo de su mínimo en esta sucursal.</p>}
-      </section>
-
-      <section className="grid gap-4 sm:grid-cols-2">
-        <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <p className="text-sm font-medium text-slate-500">Costo estimado para reponer</p>
-          <p className="mt-3 text-2xl font-bold text-slate-950">
-            {new Intl.NumberFormat("es-BO", { style: "currency", currency: "BOB" }).format(estimatedTotal)}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">Estimación según precio de compra registrado; no genera pedidos automáticamente.</p>
-        </article>
-        <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <p className="text-sm font-medium text-slate-500">Productos que requieren reposición</p>
-          <p className="mt-3 text-2xl font-bold text-slate-950">{suggested.length}</p>
-          <p className="mt-1 text-xs text-slate-500">La cantidad sugerida respeta el mínimo de pedido cuando está configurado.</p>
-        </article>
       </section>
 
       <Link href="/compras/pedidos" className="inline-flex h-10 items-center gap-2 rounded-xl bg-emerald-700 px-4 text-sm font-semibold text-white hover:bg-emerald-800">

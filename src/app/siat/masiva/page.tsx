@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { AlertTriangle, CheckCircle2, Clock, Inbox, Layers, RefreshCw, Send, Terminal, X } from "lucide-react";
 import { toast } from "@/lib/notify";
 import { useTouchLayout } from "@/lib/use-touch-layout";
+import { BotonesExportar } from "@/components/exportar";
 
 type PendingInvoice = {
   id: number;
@@ -158,7 +159,11 @@ export default function SiatMassEmissionPage() {
 
       {loading && !data ? <p className="rounded-xl border border-slate-200 bg-white px-5 py-12 text-center text-sm text-slate-500">Cargando...</p> : data && tab === "pend" && (
         <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-          <div className="mb-2 flex items-center justify-between"><h2 className="flex items-center gap-1.5 text-[13px] font-bold text-slate-800"><Clock size={14} className="text-amber-700" /> Facturas pendientes de envío masivo</h2><span className="text-[11px] text-slate-500">{data.summary.pending} factura(s)</span></div>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><h2 className="flex items-center gap-1.5 text-[13px] font-bold text-slate-800"><Clock size={14} className="text-amber-700" /> Facturas pendientes de envío masivo</h2><span className="ml-auto mr-2 text-[11px] text-slate-500">{data.summary.pending} factura(s)</span>
+          <BotonesExportar informe={() => ({
+            title: "Facturas pendientes de envío masivo",
+            tables: [{ headers: ["#", "N° Factura", "Cliente", "Fecha", "Sector", "PV", "Total", "Estado"], rows: data.pendingInvoices.map((invoice) => [invoice.id, invoice.number ?? "", invoice.customer ?? "", invoice.date.substring(0, 10), `S${invoice.sector}`, `PV${data.puntoVenta}`, invoice.amount.toFixed(2), invoice.state]) }],
+          })} /></div>
           {data.pendingInvoices.length === 0 ? <p className="flex flex-col items-center gap-1.5 px-5 py-8 text-center text-[13px] text-slate-400"><CheckCircle2 size={26} className="text-emerald-700" /> Sin facturas pendientes</p> : (
             <>
               <div className={`gg-table-wrap overflow-x-auto ${touchLayout === "mobile" ? "hidden" : ""}`}><table className="w-full min-w-[850px] text-left text-xs">
@@ -189,6 +194,10 @@ export default function SiatMassEmissionPage() {
       {data && tab === "lotes" && (
         <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
           <h2 className="mb-2 flex items-center gap-1.5 text-[13px] font-bold text-slate-800"><Inbox size={14} className="text-blue-700" /> Historial de lotes masivos</h2>
+          <BotonesExportar className="mb-2 justify-end" informe={() => ({
+            title: "Historial de lotes masivos",
+            tables: [{ headers: ["ID", "Fecha", "Sector", "PV", "Facturas", "Estado", "Cód. Recepción"], rows: data.packages.map((item) => [`#${item.id}`, dateTime.format(new Date(item.createdAt)), `S${item.sector ?? 1}`, `PV${data.puntoVenta}`, item.cantidadFacturas, item.estadoPaquete, item.codigoRecepcion ?? ""]) }],
+          })} />
           {data.packages.length === 0 ? <p className="flex flex-col items-center gap-1.5 px-5 py-8 text-center text-[13px] text-slate-400"><Inbox size={26} /> Sin lotes masivos</p> : (
             <>
               <div className={`gg-table-wrap overflow-x-auto ${touchLayout === "mobile" ? "hidden" : ""}`}><table className="w-full min-w-[850px] text-left text-xs">

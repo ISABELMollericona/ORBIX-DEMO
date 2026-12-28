@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Lock, RefreshCw, Ruler } from "lucide-react";
 import { useTouchLayout } from "@/lib/use-touch-layout";
+import { BotonesExportar } from "@/components/exportar";
 
 type Unit = { id: number; nombre: string; abreviatura: string | null; codigoSiat: number | null; estado: string };
 
@@ -28,7 +29,12 @@ export function UnitsView({ units }: { units: Unit[] }) {
           </h1>
           <p className="text-xs text-slate-500">Catálogo oficial SIAT Bolivia — solo lectura</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <BotonesExportar informe={() => ({
+            title: "Unidades de Medida",
+            tables: [{ headers: ["Código SIAT", "Descripción", "Abreviatura", "Estado"], rows: visible.map((unit) => [unit.codigoSiat ?? "", unit.nombre, unit.abreviatura ?? "", unit.estado]) }],
+            summary: term ? [["Búsqueda", query.trim()]] : [],
+          })} />
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}

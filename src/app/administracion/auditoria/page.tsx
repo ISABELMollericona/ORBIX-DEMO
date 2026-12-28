@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight } from "lucide-react";
+import { BotonesExportar } from "@/components/exportar";
 
 type Fila = { id: number; fecha_accion: string; usuario: { name: string | null } | null; modulo: string | null; tabla: string; accion: string; ip_address: string | null };
 type Stats = { total_registros: number; registros_hoy: number; registros_mes: number; usuarios_activos: number };
@@ -51,12 +52,23 @@ export default function AuditPage() {
     void cargar(1, f);
   };
   const limpiar = () => { setDesde(""); setHasta(""); setAccion(""); setModulo(""); void cargar(1, { desde: "", hasta: "", accion: "", modulo: "" }); };
-  const exportar = () => {
-    const q = new URLSearchParams();
-    if (desde) q.set("fecha_desde", desde);
-    if (hasta) q.set("fecha_hasta", hasta);
-    const a = document.createElement("a"); a.href = `/api/auditoria/export/csv?${q}`; a.download = ""; document.body.appendChild(a); a.click(); a.remove();
-  };
+  // Todas las páginas con los cuatro filtros de la pantalla.
+  async function informe() {
+    const registros: Fila[] = [];
+    for (let page = 1, pages = 1; page <= pages && page <= 100; page += 1) {
+      const params = new URLSearchParams({ page: String(page), fecha_desde: desde, fecha_hasta: hasta, accion, modulo, exportar: "1" });
+      const res = await fetch(`/api/auditoria?${params}`, { cache: "no-store" });
+      const data = await res.json() as { data?: Fila[]; last_page?: number; error?: string };
+      if (!res.ok) throw new Error(data.error || "No se pudo preparar el informe.");
+      registros.push(...(data.data ?? []));
+      pages = data.last_page ?? 1;
+    }
+    return {
+      title: "Auditoría del Sistema",
+      tables: [{ headers: ["Fecha", "Usuario", "Módulo", "Tabla", "Acción", "IP"], rows: registros.map((a) => [fechaHora.format(new Date(a.fecha_accion)), a.usuario?.name || "N/A", a.modulo || "-", a.tabla, a.accion, a.ip_address ?? ""]) }],
+      summary: [["Desde", desde || "-"], ["Hasta", hasta || "-"], ["Acción", accion || "Todas"], ["Módulo", modulo || "Todos"], ["Registros", String(registros.length)]] as [string, string][],
+    };
+  }
 
   const kpis: [string, number, string][] = [
     ["Total Registros", stats.total_registros, "bg-slate-50 border-slate-200"],
@@ -71,7 +83,7 @@ export default function AuditPage() {
         <h1 className="text-2xl font-semibold text-slate-800">Auditoría del Sistema</h1>
         <div className="flex gap-2">
           <button type="button" onClick={() => void cargar(pagina)} className={`${btn} border-emerald-800 bg-emerald-700 text-white`}>Actualizar</button>
-          <button type="button" onClick={exportar} className={`${btn} border-slate-200 bg-slate-100 text-slate-700`}>Exportar CSV</button>
+          <BotonesExportar informe={informe} />
         </div>
       </div>
 

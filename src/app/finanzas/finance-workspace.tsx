@@ -129,11 +129,11 @@ export function FinanceWorkspace() {
           method,
         }),
       });
-      const result = (await response.json()) as { payment?: { balance: number }; error?: string };
+      const result = (await response.json()) as { payment?: { balance: number }; error?: string; message?: string; offline?: boolean };
       if (!response.ok) throw new Error(result.error || "No se pudo registrar el pago.");
-      setSuccess(`Pago registrado. Saldo pendiente: ${money.format(result.payment?.balance ?? 0)}.`);
+      setSuccess(result.offline ? result.message ?? "" : `Pago registrado. Saldo pendiente: ${money.format(result.payment?.balance ?? 0)}.`);
       setAmount("");
-      await load();
+      if (!result.offline) await load();
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "No se pudo registrar el pago.");
     } finally {
@@ -159,7 +159,14 @@ export function FinanceWorkspace() {
       const result = (await response.json()) as {
         collection?: { balance: number };
         error?: string;
+        message?: string;
+        offline?: boolean;
       };
+      if (response.ok && result.offline) {
+        setSuccess(result.message ?? "");
+        setCollectionAmount("");
+        return;
+      }
       if (!response.ok || !result.collection) {
         throw new Error(result.error || "No se pudo registrar el cobro.");
       }

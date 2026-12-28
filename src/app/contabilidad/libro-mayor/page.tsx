@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { BookOpen, Scale, Search } from "lucide-react";
 import { api, errorText, fieldClass, labelClass, primaryButton, useCardLabels } from "@/app/finanzas/finance-ui";
 import { toast } from "@/lib/notify";
+import { BotonesExportar } from "@/components/exportar";
 
 type Account = { id: number; codigo: string; nombre: string; naturaleza: string; tipo: string };
 type LedgerLine = { id: number; fecha: string; nroAsiento: string; asientoGlosa: string; debe: number; haber: number };
@@ -97,6 +98,11 @@ export default function LedgerPage() {
             <label className={labelClass}>Desde<input type="date" value={from} onChange={(event) => setFrom(event.target.value)} className={fieldClass} /></label>
             <label className={labelClass}>Hasta<input type="date" value={to} onChange={(event) => setTo(event.target.value)} className={fieldClass} /></label>
             <button type="button" disabled={loading} onClick={() => void consult()} className={primaryButton}><Search size={14} /> Consultar</button>
+            <BotonesExportar disabled={!ledger} informe={() => ({
+              title: "Libro Mayor",
+              tables: [{ headers: ["Fecha", "Nro. Asiento", "Glosa", "Debe", "Haber", "Saldo"], rows: rows.map((line) => [day.format(new Date(line.fecha)).split("-").reverse().join("/"), line.nroAsiento, line.asientoGlosa, line.debe > 0 ? money(line.debe) : "", line.haber > 0 ? money(line.haber) : "", money(line.saldo)]) }],
+              summary: [["Cuenta", `${ledger!.account.codigo} - ${ledger!.account.nombre}`], ["Período", from || to ? `${from ? from.split("-").reverse().join("/") : "inicio"} al ${to ? to.split("-").reverse().join("/") : "hoy"}` : "Todo"], ["Total Debe", sum(rows.map((line) => line.debe))], ["Total Haber", sum(rows.map((line) => line.haber))], ["Saldo", `${money(finalBalance)} Bs`]],
+            })} />
           </div>
 
           {ledger && (
@@ -146,6 +152,11 @@ export default function LedgerPage() {
             <label className={labelClass}>Desde<input type="date" value={balanceFrom} onChange={(event) => setBalanceFrom(event.target.value)} className={fieldClass} /></label>
             <label className={labelClass}>Hasta<input type="date" value={balanceTo} onChange={(event) => setBalanceTo(event.target.value)} className={fieldClass} /></label>
             <button type="button" disabled={loading} onClick={() => void consultBalance()} className={primaryButton}><Search size={14} /> Consultar Balance</button>
+            <BotonesExportar disabled={!balance} informe={() => ({
+              title: "Balance de Sumas y Saldos",
+              tables: [{ headers: ["Código", "Cuenta", "Tipo", "Total Debe", "Total Haber", "Saldo Deudor", "Saldo Acreedor"], rows: (balance ?? []).map((row) => [row.codigo, row.nombre, row.tipo, money(row.totalDebe), money(row.totalHaber), row.saldoDeudor > 0 ? money(row.saldoDeudor) : "", row.saldoAcreedor > 0 ? money(row.saldoAcreedor) : ""]) }],
+              summary: [["Período", balanceFrom || balanceTo ? `${balanceFrom ? balanceFrom.split("-").reverse().join("/") : "inicio"} al ${balanceTo ? balanceTo.split("-").reverse().join("/") : "hoy"}` : "Todo"], ["Total Debe", sum((balance ?? []).map((row) => row.totalDebe))], ["Total Haber", sum((balance ?? []).map((row) => row.totalHaber))], ["Saldo Deudor", sum((balance ?? []).map((row) => row.saldoDeudor))], ["Saldo Acreedor", sum((balance ?? []).map((row) => row.saldoAcreedor))]],
+            })} />
           </div>
           {balance && (balance.length === 0 ? (
             <p className="px-4 py-10 text-center text-sm text-slate-400">No hay movimientos contables en el período</p>

@@ -20,10 +20,10 @@ export async function GET(request: Request) {
   const scope = await getAnalysisScope(access.userId, params.get("ver"));
   if (!scope) return NextResponse.json({ error: "Usuario inactivo." }, { status: 401 });
 
-  // Como en CHAVIX, la exportación solo respeta el rango de fechas.
+  // La exportación trae todas las páginas, con los mismos filtros que la pantalla.
   const exporting = params.get("exportar") === "1";
-  const type = exporting ? "" : params.get("tipo") ?? "";
-  const search = exporting ? "" : (params.get("buscar") ?? "").trim().slice(0, 100);
+  const type = params.get("tipo") ?? "";
+  const search = (params.get("buscar") ?? "").trim().slice(0, 100);
   const where: Prisma.MovimientoInventarioWhereInput = {
     sucursalId: { in: scope.branchIds },
     createdAt: { gte: dayStart(params.get("desde")), lte: dayEnd(params.get("hasta")) },

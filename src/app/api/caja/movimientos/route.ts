@@ -3,8 +3,10 @@ import { NextResponse } from "next/server";
 import { requirePermission } from "@/lib/require-permission";
 import { cashOnHandCents } from "@/lib/sale-money";
 import { BusySalesError, runMoneyTransaction } from "@/lib/sale-transaction";
+import { fechaDelEnvio, sinDuplicar } from "@/lib/offline/servidor";
+import { cajaCerradaMessage, fechaEnCaja } from "@/app/api/_offline/fechas";
 
-export async function POST(request: Request) {
+async function registrar(request: Request) {
   const access = await requirePermission("caja", "CREAR");
   if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
   const { userId } = access;
@@ -55,6 +57,8 @@ export async function POST(request: Request) {
       ]);
       if (!user) return { error: "Usuario inactivo.", status: 401 } as const;
       if (!cashier) return { error: "Abre una caja antes de registrar movimientos.", status: 409 } as const;
+      const createdAt = fechaEnCaja(fechaDelEnvio(request), cashier.fechaApertura);
+      if (createdAt === null) return { error: cajaCerradaMessage, status: 409 } as const;
 
       if (tipo === "EGRESO") {
         const available = await cashOnHandCents(transaction, userId, cashier);
@@ -75,6 +79,7 @@ export async function POST(request: Request) {
           metodoPago: "EFECTIVO",
           idUsuario: userId,
           sucursalId: cashier.sucursalId,
+          createdAt,
         },
         select: { id: true, tipo: true, concepto: true, monto: true, createdAt: true },
       });
@@ -93,3 +98,5 @@ export async function POST(request: Request) {
   }
   return NextResponse.json(result, { status: 201 });
 }
+
+export const POST = sinDuplicar(registrar);

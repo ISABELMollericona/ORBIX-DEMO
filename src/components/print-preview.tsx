@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { FileDown, Printer, X } from "lucide-react";
-import { datosHtml, esc, informeCartaHtml, fechaBo, notaHtml, tablaHtml, type EmpresaCarta } from "@/lib/impresion/informe-carta";
+import { datosHtml, esc, informeCartaHtml, fechaBo, notaHtml, seccionHtml, tablaHtml, type EmpresaCarta } from "@/lib/impresion/informe-carta";
 import { empresaActual } from "@/lib/impresion/empresa-cliente";
 import { desktopApi, desktopNotice, printDocument, savedPrinter, savePrinterChoice, type PaperFormat } from "@/lib/desktop";
 
@@ -18,7 +18,7 @@ function fitSheet(frame: HTMLIFrameElement) {
 }
 
 // Vista previa de impresión, como el modal chavixVista de CHAVIX.
-export function PrintPreview({ title, html, onClose }: { title: string; html: string; onClose: () => void }) {
+export function PrintPreview({ title, html, onClose, toolbar }: { title: string; html: string; onClose: () => void; toolbar?: React.ReactNode }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const desktop = useSyncExternalStore(() => () => {}, () => desktopApi() !== null, () => false);
   const format: PaperFormat = /size:\s*(letter|8\.5in 11in|11in 8\.5in)/i.test(html) ? "letter" : "thermal";
@@ -61,7 +61,9 @@ export function PrintPreview({ title, html, onClose }: { title: string; html: st
           <h2 className="text-sm font-bold uppercase">{title}</h2>
           <button type="button" className="orbix-print-close" aria-label="Cerrar" onClick={onClose}><X size={18} /></button>
         </header>
+        {toolbar && <div className="flex justify-center gap-2 border-b border-slate-200 bg-slate-50 py-2">{toolbar}</div>}
         <iframe ref={frameRef} title={title} srcDoc={html} onLoad={(event) => fitSheet(event.currentTarget)} className="min-h-0 flex-1 bg-white" />
+        {!desktop && <p className="border-t border-slate-200 bg-amber-50 px-4 py-1.5 text-center text-xs text-amber-900">Para guardar como PDF: toca <strong>Imprimir</strong> y elige <strong>«Guardar como PDF»</strong>.</p>}
         <footer className="flex flex-wrap justify-center gap-3 border-t border-slate-200 bg-slate-50 py-3">
           {desktop && (
             <select
@@ -102,7 +104,9 @@ const numeric = (value: string | number) => /^\s*(Bs\.?\s*)?-?\d[\d.,]*\s*%?\s*$
 export function columnWidths(headers: string[], rows: Array<Array<string | number>>) {
   const weight = headers.map((header, index) => {
     const longest = rows.slice(0, 200).reduce((max, row) => Math.max(max, String(row[index] ?? "").length), 0);
-    return Math.min(Math.max(longest, header.length * 0.8, 5), 34);
+    // La palabra más larga del encabezado (en mayúsculas) tampoco debe partirse.
+    const word = header.split(/\s+/).reduce((max, part) => Math.max(max, part.length), 0);
+    return Math.min(Math.max(longest, header.length * 0.8, word * 1.3, 5), 34);
   });
   const total = weight.reduce((sum, value) => sum + value, 0);
   const raw = weight.map((value) => Math.max(5, (value / total) * 100));
@@ -119,24 +123,32 @@ export function tableReportHtml(options: {
   summary: Array<[string, string]>;
   subtitle?: string;
   emp?: EmpresaCarta;
+  /** Varias tablas en el mismo informe; si se pasa, reemplaza a headers/rows. */
+  tables?: Array<{ titulo?: string; headers: string[]; rows: Array<Array<string | number>> }>;
 }) {
   const emp = options.emp ?? empresaActual(options.company);
-  const wide = options.headers.length >= 8;
-  const widths = columnWidths(options.headers, options.rows);
-  const columnas = options.headers.map((titulo, index) => ({
-    titulo, ancho: widths[index],
-    align: (options.rows.length > 0 && options.rows.every((row) => row[index] === "" || row[index] == null || numeric(row[index])) ? "r" : "l") as "r" | "l",
-  }));
+  const tables = options.tables ?? [{ headers: options.headers, rows: options.rows }];
+  const most = Math.max(...tables.map((table) => table.headers.length));
+  const table = ({ titulo, headers, rows }: (typeof tables)[number]) => {
+    const widths = columnWidths(headers, rows);
+    const columnas = headers.map((title, index) => ({
+      titulo: title, ancho: widths[index],
+      align: (rows.length > 0 && rows.every((row) => row[index] === "" || row[index] == null || numeric(row[index])) ? "r" : "l") as "r" | "l",
+    }));
+    return `${titulo ? seccionHtml(titulo) : ""}${tablaHtml({ columnas, filas: rows, vacio: "Sin registros", marcaAgua: emp.fondoCarta || emp.logo })}`;
+  };
   const summary = options.summary.map(([label, value]): [string, string] => [label.endsWith(":") ? label : `${label}:`, value]);
   const half = Math.ceil(summary.length / 2);
-  return informeCartaHtml({
+  const html = informeCartaHtml({
     emp: { ...emp, ...(emp.razonSocial ? {} : { razonSocial: options.company, nombre: options.company }) },
-    titulo: options.title, subtitulo: options.subtitle, horizontal: wide,
+    titulo: options.title, subtitulo: options.subtitle, horizontal: most >= 8,
     identificacion: [["FECHA:", fechaBo(new Date(), { soloFecha: true })]],
     cuerpo: [
       options.summary.length ? datosHtml({ izq: summary.slice(0, half), der: summary.slice(half), compacto: true }) : "",
-      tablaHtml({ columnas, filas: options.rows, vacio: "Sin registros", marcaAgua: emp.fondoCarta || emp.logo }),
-      notaHtml(`Total: ${options.rows.length} registro(s)`),
+      ...tables.map(table),
+      notaHtml(`Total: ${tables.reduce((total, item) => total + item.rows.length, 0)} registro(s)`),
     ],
   });
+  // Con muchas columnas se achica la letra para que ninguna quede cortada.
+  return most >= 11 ? html.replace("</style>", ".products-table{font-size:7px}.products-table thead th{font-size:6px;padding:3px 2px}.products-table tbody td{padding:2px}</style>") : html;
 }

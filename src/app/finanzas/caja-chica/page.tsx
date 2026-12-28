@@ -1,16 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { BarChart3, Check, CirclePlus, Download, Eye, Receipt, RotateCcw, X } from "lucide-react";
-import { PrintPreview } from "@/components/print-preview";
-import { fechaBo, informeCartaHtml, seccionHtml, tablaHtml } from "@/lib/impresion/informe-carta";
-import { empresaActual } from "@/lib/impresion/empresa-cliente";
-import { exportXlsx } from "@/lib/export-xlsx";
+import { Check, CirclePlus, Eye, Receipt, RotateCcw, X } from "lucide-react";
 import { toast } from "@/lib/notify";
 import {
   FinanceDialog, FinanceHeader, TableCard, api, areaClass, cellClass, errorText, fieldClass, labelClass,
   primaryButton, secondaryButton, todayInBolivia,
 } from "../finance-ui";
+import { BotonesExportar, type Informe } from "@/components/exportar";
 
 type Request_ = {
   id: number; numeroComprobante: string | null; usuario: string; beneficiario: string; concepto: string;
@@ -47,7 +44,6 @@ export default function PettyCashPage() {
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [form, setForm] = useState(emptyForm);
   const [saving, setSaving] = useState(false);
-  const [preview, setPreview] = useState<string | null>(null);
 
   const load = useCallback(() => {
     api<Data>(`/api/finanzas/caja-chica?${new URLSearchParams(filters)}`)
@@ -106,28 +102,22 @@ export default function PettyCashPage() {
     }
   }
 
-  function exportExcel() {
-    void exportXlsx([
-      ["Comprobante", "Usuario", "Beneficiario", "Concepto", "Fondo", "Gasto", "Estado", "Fecha"],
-      ...(data?.solicitudes ?? []).map((row) => [row.numeroComprobante ?? "", row.usuario, row.beneficiario, row.concepto, row.montoFondo, row.montoGasto, row.estado, row.fecha]),
-    ], "caja-chica", "Caja Chica");
-  }
-
-  function report() {
-    const number = (value: number) => value.toLocaleString("es-BO", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    const table = (head: string[], body: (string | number)[][], widths: number[]) =>
-      tablaHtml({ columnas: head.map((titulo, index) => ({ titulo, ancho: widths[index], align: index ? "r" as const : "l" as const })), filas: body, vacio: "Sin registros en el período" });
-    const emp = empresaActual();
-    setPreview(informeCartaHtml({
-      emp, titulo: "Reporte de Caja Chica", subtitulo: `Período: ${filters.desde || "..."} al ${filters.hasta || "..."} · Montos en Bs`,
-      identificacion: [["FECHA:", fechaBo(new Date(), { soloFecha: true })]],
-      cuerpo: [
-        seccionHtml("Resumen por estado"),
-        table(["Estado", "Solicitudes", "Solicitado", "Gastado"], (data?.porEstado ?? []).map((row) => [row.estado, row.cantidad, number(row.solicitado), number(row.gastado)]), [34, 18, 24, 24]),
-        seccionHtml("Resumen por usuario"),
-        table(["Usuario", "Solicitudes", "Solicitado", "Gastado"], (data?.porUsuario ?? []).map((row) => [row.nombre, row.cantidad, number(row.solicitado), number(row.gastado)]), [34, 18, 24, 24]),
+  function informe(): Informe {
+    const dia = (value: string) => value.slice(0, 10).split("-").reverse().join("/");
+    const summaryRows = (items: Summary[], name: (index: number) => string) => items.map((row, index) => [name(index), row.cantidad, row.solicitado.toFixed(2), row.gastado.toFixed(2)]);
+    return {
+      title: "Reporte de Caja Chica",
+      tables: [
+        {
+          titulo: "Solicitudes",
+          headers: ["Comprobante", "Usuario", "Beneficiario", "Concepto", "Fondo", "Gasto", "Estado", "Fecha"],
+          rows: rows.map((row) => [row.numeroComprobante ?? "", row.usuario, row.beneficiario, row.concepto, row.montoFondo.toFixed(2), row.montoGasto.toFixed(2), statusStyles[row.estado]?.[0] ?? row.estado, dia(row.fecha)]),
+        },
+        { titulo: "Resumen por estado", headers: ["Estado", "Solicitudes", "Solicitado", "Gastado"], rows: summaryRows(data?.porEstado ?? [], (index) => data!.porEstado[index].estado) },
+        { titulo: "Resumen por usuario", headers: ["Usuario", "Solicitudes", "Solicitado", "Gastado"], rows: summaryRows(data?.porUsuario ?? [], (index) => data!.porUsuario[index].nombre) },
       ],
-    }));
+      summary: [["Período", `${filters.desde ? dia(filters.desde) : "..."} al ${filters.hasta ? dia(filters.hasta) : "..."}`], ["Estado", statusStyles[filters.estado]?.[0] ?? "Todos"], ...(query ? [["Búsqueda", searchText.trim()] as [string, string]] : [])],
+    };
   }
 
   const dialogTitle = { solicitar: "Solicitar Fondo de Caja Chica", aprobar: "Aprobar Solicitud", rechazar: "Rechazar Solicitud", gasto: "Registrar Gasto" };
@@ -164,8 +154,7 @@ export default function PettyCashPage() {
         <label className={labelClass}>Hasta<input className={fieldClass} type="date" value={filters.hasta} onChange={(event) => setFilters({ ...filters, hasta: event.target.value })} /></label>
         <label className={`${labelClass} min-w-48 flex-1 lg:min-w-24`}>Buscar<input className={fieldClass} placeholder="Beneficiario, concepto..." value={searchText} onChange={(event) => setSearchText(event.target.value)} /></label>
         <button type="button" className={secondaryButton} onClick={() => { setSearchText(""); setFilters({ estado: "", desde: monthStart(), hasta: todayInBolivia() }); }}><RotateCcw size={14} /> Limpiar</button>
-        <button type="button" className={secondaryButton} onClick={exportExcel}><Download size={14} /> Exportar</button>
-        <button type="button" className={secondaryButton} onClick={report}><BarChart3 size={14} /> Reporte</button>
+        <BotonesExportar informe={informe} />
       </section>
 
       <TableCard
@@ -258,7 +247,6 @@ export default function PettyCashPage() {
         </FinanceDialog>
       )}
 
-      {preview && <PrintPreview title="Reporte de caja chica" html={preview} onClose={() => setPreview(null)} />}
     </div>
   );
 }

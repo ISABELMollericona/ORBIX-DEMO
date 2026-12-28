@@ -4,6 +4,7 @@ import { dayEnd, dayStart } from "@/lib/analysis-scope";
 import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
+import { sinDuplicar } from "@/lib/offline/servidor";
 
 const entryTypes = ["DIARIO", "APERTURA", "AJUSTE", "CIERRE"];
 const pageSize = 100;
@@ -93,7 +94,7 @@ export async function GET(request: Request) {
 }
 
 // Registra o modifica (con id) un asiento en borrador, como libroDiarioGuardar de CHAVIX.
-export async function POST(request: Request) {
+async function registrar(request: Request) {
   const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
   if (!body) return fail("Solicitud inválida.");
   const id = body.id ? Number(body.id) : null;
@@ -194,3 +195,5 @@ export async function PATCH(request: Request) {
   if (count !== 1) return fail("El asiento cambió mientras lo aprobabas. Vuelve a abrirlo.", 409);
   return NextResponse.json({ message: accion === "aprobar" ? "Asiento aprobado correctamente" : "Asiento anulado correctamente" });
 }
+
+export const POST = sinDuplicar(registrar);

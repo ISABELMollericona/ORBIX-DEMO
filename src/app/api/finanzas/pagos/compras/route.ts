@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { fail, financeContext, isDay, money, readBody, text, userNames } from "@/lib/finance";
 import { prisma } from "@/lib/prisma";
 import { recordAudit } from "@/lib/privileges";
+import { fechaDelEnvio, sinDuplicar } from "@/lib/offline/servidor";
+import { ventanaDeRepetido } from "@/app/api/_offline/fechas";
 
 export async function GET() {
   const context = await financeContext("VER");
@@ -35,9 +37,9 @@ export async function GET() {
   });
 }
 
-export async function POST(request: Request) {
+async function registrar(request: Request) {
   const context = await financeContext("CREAR");
-  if ("response" in context) return context.response;
+  if ("response" in context) return context.response!;
   const body = await readBody(request);
   const fecha = text(body.fecha, 10);
   const pagarA = text(body.pagarA);
@@ -75,15 +77,16 @@ export async function POST(request: Request) {
     idUsuario: context.userId,
     sucursalId: context.branchId,
   };
+  const createdAt = fechaDelEnvio(request);
   // Un mismo envío repetido (doble clic o reintento) no se guarda dos veces.
   const pago = await prisma.$transaction(async (transaction) => {
     const key = JSON.stringify(data);
     await transaction.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
     const repeated = await transaction.pagoCompra.findFirst({
-      where: { ...data, estado: "REGISTRADO", createdAt: { gte: new Date(Date.now() - 60_000) } },
+      where: { ...data, estado: "REGISTRADO", createdAt: ventanaDeRepetido(createdAt) },
       select: { id: true },
     });
-    return repeated ? null : transaction.pagoCompra.create({ data });
+    return repeated ? null : transaction.pagoCompra.create({ data: { ...data, createdAt } });
   }, { maxWait: 10_000, timeout: 30_000 });
   if (!pago) return fail("Este pago ya se registró hace un momento. Revisa la lista antes de repetirlo.", 409);
   await recordAudit(request, context.userId, "pagos_compras", "REGISTRAR_PAGO_COMPRA", pago.id, null, {
@@ -91,3 +94,5 @@ export async function POST(request: Request) {
   });
   return NextResponse.json({ id: pago.id }, { status: 201 });
 }
+
+export const POST = sinDuplicar(registrar);

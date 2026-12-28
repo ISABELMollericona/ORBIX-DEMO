@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { requirePermission } from "@/lib/require-permission";
 import { prisma } from "@/lib/prisma";
 import { conflictMessage, isTransactionConflict, lockByName, runInventoryTransaction } from "@/lib/inventory-transaction";
+import { sinDuplicar } from "@/lib/offline/servidor";
 
 type CatalogEntity = "categoria" | "subcategoria" | "marca" | "unidad";
 
@@ -79,7 +80,7 @@ export async function GET() {
   return NextResponse.json({ categories, subcategories, brands, units });
 }
 
-export async function POST(request: Request) {
+async function registrar(request: Request) {
   const access = await requirePermission(allCatalogModules, "CREAR");
   if ("error" in access) {
     return NextResponse.json({ error: access.error }, { status: access.status });
@@ -326,3 +327,5 @@ async function setCatalogStatus(entity: CatalogEntity, id: number, estado: strin
     }
   }
 }
+
+export const POST = sinDuplicar(registrar);

@@ -4,6 +4,8 @@ import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
 import { createAutomaticJournalEntry } from "@/lib/accounting";
+import { fechaDelEnvio, sinDuplicar } from "@/lib/offline/servidor";
+import { cajaCerradaMessage, fechaEnCaja } from "@/app/api/_offline/fechas";
 
 class CollectionError extends Error {
   constructor(message: string, readonly status: number) {
@@ -38,7 +40,7 @@ function isCollectionInput(value: unknown): value is CollectionInput {
   );
 }
 
-export async function POST(request: Request) {
+async function registrar(request: Request) {
   const access = await requirePermission("finanzas", "CREAR");
   if ("error" in access) {
     return NextResponse.json({ error: access.error }, { status: access.status });
@@ -96,6 +98,8 @@ export async function POST(request: Request) {
         if (amountCents > balanceCents) {
           throw new CollectionError("El cobro supera el saldo pendiente.", 400);
         }
+        const ocurrido = fechaDelEnvio(request);
+        let createdAt = ocurrido;
         if (method === "EFECTIVO") {
           const cashier = await transaction.cajaSesion.findFirst({
             where: {
@@ -103,8 +107,13 @@ export async function POST(request: Request) {
               sucursalId: invoice.sucursalId,
               estado: "ABIERTA",
             },
-            select: { id: true },
+            select: { id: true, fechaApertura: true },
           });
+          if (cashier && ocurrido) {
+            const enCaja = fechaEnCaja(ocurrido, cashier.fechaApertura);
+            if (enCaja === null) throw new CollectionError(cajaCerradaMessage, 409);
+            createdAt = enCaja;
+          }
           // Se marca la caja para que un cierre simultáneo no la cierre sin contar este cobro.
           const held = cashier && await transaction.$executeRaw`UPDATE caja_sesiones SET estado = estado WHERE id = ${cashier.id} AND estado = 'ABIERTA'`;
           if (!held) {
@@ -140,6 +149,7 @@ export async function POST(request: Request) {
             referencia: `CXC#${account.id}`,
             idUsuario: access.userId,
             sucursalId: invoice.sucursalId,
+            createdAt,
           },
           select: { id: true, createdAt: true },
         });
@@ -179,3 +189,5 @@ export async function POST(request: Request) {
     throw error;
   }
 }
+
+export const POST = sinDuplicar(registrar);

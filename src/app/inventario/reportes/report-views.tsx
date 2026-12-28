@@ -2,12 +2,11 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { FileDown, Pencil, Plus, Printer, Search } from "lucide-react";
-import { PrintPreview, tableReportHtml } from "@/components/print-preview";
+import { Pencil, Plus, Search } from "lucide-react";
 import { ProductEditDialogLauncher } from "@/components/product-edit-dialog-launcher";
-import { exportXlsx } from "@/lib/export-xlsx";
 import { toast } from "@/lib/notify";
 import { useTouchLayout } from "@/lib/use-touch-layout";
+import { BotonesExportar, type Informe } from "@/components/exportar";
 
 export type ReportOptions = {
   company: string;
@@ -114,32 +113,18 @@ function ReportTable({ columns, rows, loading, selected, onSelect }: {
   );
 }
 
-function useOutput(title: string, company: string, columns: Column[], rows: Row[], summary: [string, string][]) {
-  const [preview, setPreview] = useState<string | null>(null);
-  const table = () => rows.map((row) => columns.map((column) => text(row, column)));
-  return {
-    exportRows() {
-      if (!rows.length) return toast("No hay datos para exportar.", "warning");
-      void exportXlsx([columns.map((column) => column.title), ...table()], `${title.toLowerCase().replaceAll(" ", "_")}_${today()}`, title.slice(0, 30));
-    },
-    print() {
-      if (!rows.length) return toast("No hay datos para imprimir.", "warning");
-      setPreview(tableReportHtml({ company, title, headers: columns.map((column) => column.title), rows: table(), summary }));
-    },
-    preview: preview && <PrintPreview title={title} html={preview} onClose={() => setPreview(null)} />,
-  };
-}
-
-function Actions({ onPrint, onExport, children }: { onPrint: () => void; onExport: () => void; children?: ReactNode }) {
-  const button = "inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 disabled:opacity-50";
+function Actions({ informe, children }: { informe: () => Informe; children?: ReactNode }) {
   return (
     <div className="flex flex-wrap gap-2">
       {children}
-      <button type="button" onClick={onPrint} className={button}><Printer size={15} /> Imprimir</button>
-      <button type="button" onClick={onExport} className={button}><FileDown size={15} /> Exportar</button>
+      <BotonesExportar informe={informe} />
     </div>
   );
 }
+
+const report = (title: string, columns: Column[], rows: Row[], summary: [string, string][]): Informe => ({
+  title, summary, tables: [{ headers: columns.map((column) => column.title), rows: rows.map((row) => columns.map((column) => text(row, column))) }],
+});
 
 const generalColumns: Column[] = [
   { key: "codigo", title: "Código" },
@@ -198,7 +183,15 @@ export function StockReport({ kind, branch, options }: { kind: "general" | "es";
   const summary: [string, string][] = movements
     ? [["Productos", String(shown.length)], ["Cantidad", sum("actual").toFixed(2)], ["Costo", sum("totalCosto").toFixed(2)]]
     : [["Productos", String(shown.length)], ["TOTAL Precio Compra", sum("totalCompra").toFixed(2)]];
-  const output = useOutput(movements ? "Ingresos y Salidas" : "Inventario General", options.company, columns, shown, summary);
+  // En el archivo van los filtros con los que se consultó y los textos buscados.
+  const filtersText: [string, string][] = [
+    ...(applied.marca ? [["Marca", options.brands.find((item) => String(item.id) === applied.marca)?.nombre ?? ""] as [string, string]] : []),
+    ...(applied.categoria ? [["Categoría", options.categories.find((item) => String(item.id) === applied.categoria)?.nombre ?? ""] as [string, string]] : []),
+    ...(applied.subcategoria ? [["Sub Categoría", options.subcategories.find((item) => String(item.id) === applied.subcategoria)?.nombre ?? ""] as [string, string]] : []),
+    ...(movements ? [["Período", `${applied.inicio.split("-").reverse().join("/")} al ${applied.fin.split("-").reverse().join("/")}`] as [string, string]] : [["Fecha", applied.inicio.split("-").reverse().join("/")] as [string, string]]),
+    ...([search, other].filter(Boolean).length ? [["Búsqueda", [search, other].filter(Boolean).join(" · ")] as [string, string]] : []),
+  ];
+  const informe = () => report(movements ? "Ingresos y Salidas" : "Inventario General", columns, shown, [...filtersText, ...summary]);
   const select = (key: "marca" | "categoria" | "subcategoria", title: string, items: { id: number; nombre: string }[]) => (
     <label className={`${label} min-w-36 flex-1`}>
       {title}:
@@ -269,12 +262,11 @@ export function StockReport({ kind, branch, options }: { kind: "general" | "es";
       <ReportTable columns={columns} rows={shown} loading={loading} selected={selected} onSelect={setSelected} />
       <div className="flex flex-wrap items-center justify-between gap-3 border-t-2 border-slate-700 px-3 py-2 text-sm text-slate-700">
         <div className="flex flex-wrap gap-4">{summary.map(([name, value]) => <span key={name}>{name}: <strong>{value}</strong></span>)}</div>
-        <Actions onPrint={output.print} onExport={output.exportRows}>
+        <Actions informe={informe}>
           <Link href="/productos" className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-700 px-3 text-sm font-semibold text-white"><Plus size={15} /> Agregar nuevo</Link>
           <button type="button" onClick={() => (selected ? setEditing(selected) : toast("Selecciona un producto de la tabla.", "warning"))} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-sm font-semibold text-slate-700"><Pencil size={15} /> Editar</button>
         </Actions>
       </div>
-      {output.preview}
       {editing !== null && <ProductEditDialogLauncher productId={editing} onClose={() => { setEditing(null); setVersion((value) => value + 1); }} />}
     </section>
   );
@@ -287,14 +279,14 @@ const expiryColumns: Column[] = [
   { key: "stock", title: "Stock" },
 ];
 
-export function ExpiryReport({ branch, options }: { branch: string; options: ReportOptions }) {
+export function ExpiryReport({ branch }: { branch: string; options: ReportOptions }) {
   const [range, setRange] = useState("vencido");
   const [search, setSearch] = useState("");
   const { rows, expired, loading } = useReport(new URLSearchParams({ reporte: "caducidades", ver: branch, rango: range }), 0);
   const needle = search.trim().toLowerCase();
   const shown = rows.filter((row) => !needle || `${row.nombre} ${row.lote}`.toLowerCase().includes(needle));
   const summary: [string, string][] = [["Total productos cercanos a vencer", String(shown.length)], ["Vencidos", String(expired)]];
-  const output = useOutput("Caducidades", options.company, expiryColumns, shown, summary);
+  const informe = () => report("Caducidades", expiryColumns, shown, [["Rango", { vencido: "Vencidos", mes: "Próximo mes", trimestre: "Próximo trimestre", semestre: "Próximo semestre" }[range] ?? range], ...(search ? [["Búsqueda", search] as [string, string]] : []), ...summary]);
 
   return (
     <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
@@ -316,9 +308,8 @@ export function ExpiryReport({ branch, options }: { branch: string; options: Rep
       <ReportTable columns={expiryColumns} rows={shown} loading={loading} />
       <div className="flex flex-wrap items-center justify-between gap-3 border-t-2 border-slate-700 px-3 py-2 text-sm text-slate-700">
         <div className="flex flex-wrap gap-4">{summary.map(([name, value]) => <span key={name}>{name}: <strong>{value}</strong></span>)}</div>
-        <Actions onPrint={output.print} onExport={output.exportRows} />
+        <Actions informe={informe} />
       </div>
-      {output.preview}
     </section>
   );
 }

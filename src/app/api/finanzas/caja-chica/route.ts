@@ -3,6 +3,7 @@ import { dayEnd, dayStart } from "@/lib/analysis-scope";
 import { boliviaDay, companyName, fail, financeContext, isDay, money, readBody, text } from "@/lib/finance";
 import { prisma } from "@/lib/prisma";
 import { recordAudit } from "@/lib/privileges";
+import { fechaDelEnvio, sinDuplicar } from "@/lib/offline/servidor";
 
 export async function GET(request: Request) {
   const context = await financeContext("VER");
@@ -83,11 +84,11 @@ export async function GET(request: Request) {
   });
 }
 
-export async function POST(request: Request) {
+async function registrar(request: Request) {
   const body = await readBody(request);
   const action = text(body.accion, 20);
   const context = await financeContext(action === "SOLICITAR" ? "CREAR" : "EDITAR");
-  if ("response" in context) return context.response;
+  if ("response" in context) return context.response!;
   const observaciones = text(body.observaciones, 2000) || null;
   const audit = (accion: string, id: number, before: object | null, after: object) =>
     recordAudit(request, context.userId, "caja_chica", accion, id, before, after);
@@ -108,6 +109,7 @@ export async function POST(request: Request) {
         observaciones,
         idUsuario: context.userId,
         sucursalId: context.branchId,
+        fechaSolicitud: fechaDelEnvio(request),
       },
     });
     await audit("SOLICITAR_CAJA_CHICA", created.id, null, { monto_fondo: montoFondo });
@@ -145,7 +147,7 @@ export async function POST(request: Request) {
     const montoGasto = money(body.montoGasto);
     if (!montoGasto) return fail("Ingrese un monto válido");
     if (montoGasto > Number(current.montoFondo)) return fail("El gasto excede el fondo asignado", 400);
-    if (!(await change("APROBADO", { estado: "PAGADO", montoGasto, fechaPago: new Date() }))) {
+    if (!(await change("APROBADO", { estado: "PAGADO", montoGasto, fechaPago: fechaDelEnvio(request) ?? new Date() }))) {
       return fail("La caja chica no está aprobada", 400);
     }
     await audit("GASTO_CAJA_CHICA", current.id, { estado: "APROBADO" }, { estado: "PAGADO", monto_gasto: montoGasto });
@@ -154,3 +156,5 @@ export async function POST(request: Request) {
   }
   return NextResponse.json({ id: current.id });
 }
+
+export const POST = sinDuplicar(registrar);

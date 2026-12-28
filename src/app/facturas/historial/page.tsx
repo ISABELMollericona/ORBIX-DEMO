@@ -10,7 +10,7 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
-  Download,
+ 
   Eye,
   LoaderCircle,
   Mail,
@@ -25,6 +25,7 @@ import {
 import { useRowContextMenu } from "@/components/row-context-menu";
 import { useTouchLayout } from "@/lib/use-touch-layout";
 import { stackLabels } from "@/app/reportes/stack-labels";
+import { BotonesExportar, type Informe } from "@/components/exportar";
 
 type Branch = { id: number; nombre: string };
 type Invoice = {
@@ -115,7 +116,6 @@ const cancelReasons = [
   ["3", "Datos de emisión incorrectos"],
   ["4", "Factura devuelta"],
 ] as const;
-const csvCell = (value: string | number) => `"${String(value).replace(/"/g, '""')}"`;
 
 function invoiceStatusClass(status: string) {
   if (status === "EMITIDA") return "bg-emerald-100 text-emerald-800";
@@ -373,35 +373,28 @@ export default function InvoiceHistoryPage() {
     }
   }
 
-  function exportCsv() {
-    if (!data?.invoices.length) return;
-    const rows = [
-      ["N.º", "Número de factura", "Fecha", "Cliente", "NIT/CI", "Vendedor", "Total (Bs)", "Estado", "Envío", "Estado SIAT", "Corresponde", "Pago", "Tipo"],
-      ...data.invoices.map((invoice) => [
-        invoice.id,
-        invoice.numeroFactura ?? "",
-        dateTime.format(new Date(invoice.fecha)),
-        invoice.nombreCliente ?? "Consumidor final",
-        invoice.nitCi ?? "",
-        invoice.vendedor,
-        invoice.montoTotal.toFixed(2),
-        invoice.estado,
-        invoice.envio,
-        invoice.estadoSiat ?? "SIN REGISTRO",
-        invoice.numeroFactura ?? "",
-        invoice.metodoPago,
-        invoice.tipoVenta,
-      ]),
-    ];
-    const blob = new Blob(["\uFEFF", rows.map((row) => row.map(csvCell).join(",")).join("\r\n")], {
-      type: "text/csv;charset=utf-8",
-    });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `historial-ventas-pagina-${page}.csv`;
-    anchor.click();
-    URL.revokeObjectURL(url);
+  // Todas las páginas del filtro aplicado, no solo la que se ve.
+  async function informe(): Promise<Informe> {
+    const invoices: Invoice[] = [];
+    for (let current = 1; current <= 400; current += 1) {
+      const params = new URLSearchParams(query);
+      params.set("pagina", String(current));
+      params.set("exportar", "1");
+      const response = await fetch(`/api/facturas?${params}`, { cache: "no-store" });
+      const result = await response.json() as HistoryData & { error?: string };
+      if (!response.ok) throw new Error(result.error || "No se pudo consultar el historial.");
+      invoices.push(...result.invoices);
+      if (current >= result.pages) break;
+    }
+    const applied = Object.entries(filters).filter(([, value]) => value.trim()).map(([key, value]): [string, string] => [{ desde: "Desde", hasta: "Hasta" }[key] ?? key.charAt(0).toUpperCase() + key.slice(1), /^\d{4}-\d{2}-\d{2}$/.test(value) ? value.split("-").reverse().join("/") : value]);
+    return {
+      title: "Historial de ventas",
+      tables: [{
+        headers: ["N.º", "N.º factura", "Fecha", "Cliente", "NIT/CI", "Vendedor", "Total (Bs)", "Estado", "Envío", "Estado SIAT", "Pago", "Tipo"],
+        rows: invoices.map((invoice) => [invoice.id, invoice.numeroFactura ?? "", dateTime.format(new Date(invoice.fecha)), invoice.nombreCliente ?? "Consumidor final", invoice.nitCi ?? "", invoice.vendedor, invoice.montoTotal.toFixed(2), invoice.estado, invoice.envio, invoice.estadoSiat ?? "", invoice.metodoPago, invoice.tipoVenta === "NOTA_VENTA" ? "Nota de venta" : invoice.tipoVenta]),
+      }],
+      summary: [...applied, ["Registros", String(invoices.length)], ["Total sin anuladas (Bs)", invoices.filter((invoice) => !invoice.estado.startsWith("ANULADA")).reduce((total, invoice) => total + invoice.montoTotal, 0).toFixed(2)]],
+    };
   }
 
   function clearFilters() {
@@ -535,14 +528,7 @@ export default function InvoiceHistoryPage() {
               >
                 Limpiar
               </button>
-              <button
-                type="button"
-                onClick={exportCsv}
-                disabled={!data?.invoices.length}
-                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-300 px-3 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-              >
-                <Download size={13} /> Exportar página
-              </button>
+              <BotonesExportar informe={informe} disabled={!data?.invoices.length} />
             </div>
           </div>
         </form>

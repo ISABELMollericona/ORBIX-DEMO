@@ -7,16 +7,18 @@ import { empresaActual, fetchEmpresaImpresion } from "@/lib/impresion/empresa-cl
 import { comprobanteTicketHtml } from "@/lib/impresion/ventas-ticket";
 
 // Equivalente al modal de ticket que CHAVIX abre después de vender.
-export type Ticket = { id: number; change: number };
+/** `html`: ticket provisional de una venta que todavía no se envió. */
+export type Ticket = { id: number; change: number; html?: string };
 export type Company = { nombre: string; nit: string; direccion: string; telefono: string };
 
 export function TicketDialog({ ticket, onClose }: { ticket: Ticket; onClose: () => void }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
-  const [html, setHtml] = useState("");
+  const [html, setHtml] = useState(ticket.html ?? "");
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
+    if (ticket.html) return;
     let active = true;
     void Promise.all([fetch(`/api/facturas/${ticket.id}`, { cache: "no-store" }), fetchEmpresaImpresion()])
       .then(async ([response, company]) => {
@@ -26,7 +28,7 @@ export function TicketDialog({ ticket, onClose }: { ticket: Ticket; onClose: () 
       })
       .catch(() => { if (active) setFailed(true); });
     return () => { active = false; };
-  }, [ticket.id, attempt]);
+  }, [ticket.id, ticket.html, attempt]);
 
   async function print() {
     const api = desktopApi();
@@ -43,7 +45,7 @@ export function TicketDialog({ ticket, onClose }: { ticket: Ticket; onClose: () 
     <div className="orbix-modal-overlay fixed inset-0 z-50 grid place-items-center bg-slate-950/60 p-4">
       <div role="dialog" aria-modal="true" aria-label="Nota de Venta" className="orbix-modal gb-ticket flex h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-lg bg-white shadow-2xl">
         <div className="flex items-center justify-between bg-[var(--orbix-brand)] px-4 py-3 text-white">
-          <span className="flex items-center gap-2 text-sm font-bold"><ReceiptText size={16} /> Nota de Venta</span>
+          <span className="flex items-center gap-2 text-sm font-bold"><ReceiptText size={16} /> {ticket.html ? "Venta guardada: se enviará al volver internet" : "Nota de Venta"}</span>
           <button type="button" onClick={onClose} aria-label="Cerrar" className="rounded p-1 hover:bg-white/15"><X size={18} /></button>
         </div>
         <div className="flex min-h-0 flex-1 justify-center bg-slate-100 p-3">

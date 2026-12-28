@@ -134,7 +134,7 @@ export default async function DashboardPage() {
       <DashboardPreferences />
 
       <footer className="border-t border-slate-200 pt-4 text-center text-xs text-slate-400">
-        ORBIX v1.0 — Sistema de Facturación &nbsp;|&nbsp; © 2025
+        ORBIX v1.0 — Sistema de Facturación &nbsp;|&nbsp; © {year}
       </footer>
     </div>
   );

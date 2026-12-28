@@ -7,6 +7,8 @@ import { LogoutButton } from "@/components/logout-button";
 import { MobileNav } from "@/components/mobile-nav";
 import { HeaderSiat } from "@/components/header-siat";
 import { PresenceBeacon } from "@/components/presence-beacon";
+import { OfflineEstado } from "@/components/offline-estado";
+import { OfflinePrecarga } from "@/components/offline-precarga";
 import { useTouchLayout } from "@/lib/use-touch-layout";
 import { useStickySearch } from "@/lib/use-sticky-search";
 import {
@@ -197,6 +199,8 @@ const navigation: { title: string; items: NavEntry[] }[] = [
       { label: "Usuarios en línea", href: "/administracion/en-linea", permission: "usuariosyroles", icon: Activity },
       { label: "Auditoría", href: "/administracion/auditoria", permission: "usuariosyroles", icon: ClipboardList },
       { label: "Seguridad", href: "/administracion/seguridad", permission: "usuariosyroles", icon: ShieldCheck },
+      // Solo la ve el dueño del sistema (ver src/lib/programador.ts).
+      { label: "Guía del programador", href: "/programador", permission: "__programador", icon: BookOpenCheck },
     ],
   },
 ];
@@ -636,6 +640,8 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         )}
         {children}
+        <OfflineEstado flotante />
+        <OfflinePrecarga pathname={pathname} allowedModules={null} sucursal={null} pantallas={allLeaves} />
       </>
     );
   }
@@ -666,6 +672,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   return (
     <div className="orbix-shell min-h-screen">
       <PresenceBeacon pantalla={currentModule} />
+      <OfflinePrecarga pathname={pathname} allowedModules={allowedModules} sucursal={shownBranch} pantallas={allLeaves} />
       {mobileOpen && (
         <button
           aria-label="Cerrar menú"
@@ -825,6 +832,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             </div>
           </div>
           <div className="flex items-center gap-3">
+            <OfflineEstado />
             <HeaderSiat />
             {branchContext && (branchContext.branches.length > 1 || branchContext.consolidated) && (
               <div className="orbix-branch-selector" ref={branchMenuRef}>

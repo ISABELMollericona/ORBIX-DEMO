@@ -1,3 +1,4 @@
+import { otherBranchCashier, otherBranchMessage } from "@/lib/cashier-branch";
 import { ipDePeticion } from "@/lib/auditoria-utils";
 import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
@@ -7,6 +8,7 @@ import { prisma } from "@/lib/prisma";
 import { BusySalesError, runSaleTransaction } from "@/lib/sale-transaction";
 import { createAutomaticJournalEntry, loadJournalContext, splitVat } from "@/lib/accounting";
 import { findBranchLotStocksByProduct, getBoliviaDateStartUtc, type BranchLotStock } from "@/lib/inventory-lots";
+import { fechaDelEnvio, sinDuplicar } from "@/lib/offline/servidor";
 
 class SaleError extends Error {
   constructor(
@@ -37,8 +39,8 @@ function getBoliviaDateValue(date: Date) {
 
 // Como decrementBranchLotStocks (primero lo que vence antes, sin vencidos), pero solo calcula:
 // los descuentos se guardan todos juntos, para que una venta grande no tarde.
-function takeFromLots(lots: BranchLotStock[], amount: Prisma.Decimal) {
-  const today = getBoliviaDateStartUtc();
+function takeFromLots(lots: BranchLotStock[], amount: Prisma.Decimal, date: Date) {
+  const today = getBoliviaDateStartUtc(date);
   const expiry = (item: BranchLotStock) => item.lote.fechaVencimiento?.getTime() ?? Number.MAX_SAFE_INTEGER;
   const usable = lots
     .filter((item) => item.lote.estado === "ACTIVO" && expiry(item) > today.getTime())
@@ -55,7 +57,7 @@ function takeFromLots(lots: BranchLotStock[], amount: Prisma.Decimal) {
   return { portions, remaining };
 }
 
-export async function POST(request: Request) {
+async function registrarVenta(request: Request) {
   const access = await requirePermission("ventas", "CREAR");
   if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
   const { userId } = access;
@@ -217,6 +219,17 @@ export async function POST(request: Request) {
     "customerName" in body && typeof body.customerName === "string"
       ? body.customerName.trim().slice(0, 150)
       : "";
+  // CI de un cliente escrito sin internet, que no llegó a registrarse: queda en la venta.
+  const typedDocument =
+    "customerDocument" in body && typeof body.customerDocument === "string"
+      ? body.customerDocument.trim().slice(0, 20).toUpperCase() || null
+      : null;
+  const typedDocumentType =
+    "documentType" in body && typeof body.documentType === "string" && ["CI", "CEX", "PAS", "OD", "NIT"].includes(body.documentType)
+      ? body.documentType
+      : "CI";
+  // Una venta hecha sin internet llega tarde y conserva la hora en que se cobró.
+  const ocurrido = fechaDelEnvio(request);
   if (method === "CREDITO" && (customerId === null || paid !== 0)) {
     return NextResponse.json({ error: "Las ventas a crédito requieren un cliente y no reciben pago inicial." }, { status: 400 });
   }
@@ -230,7 +243,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "La fecha de vencimiento no es válida." }, { status: 400 });
     }
     dueDate = new Date(`${rawDueDate}T12:00:00-04:00`);
-    const boliviaToday = getBoliviaDateValue(new Date());
+    const boliviaToday = getBoliviaDateValue(ocurrido ?? new Date());
     if (
       Number.isNaN(dueDate.getTime()) ||
       dueDate.toISOString().slice(0, 10) !== rawDueDate ||
@@ -299,6 +312,7 @@ export async function POST(request: Request) {
         ]);
         if (!user) throw new SaleError("El usuario ya no está activo.", 401);
         if (!cashier) throw new SaleError("Abre una caja antes de iniciar una venta.", 409);
+        if (otherBranchCashier(request, cashier.sucursalId)) throw new SaleError(otherBranchMessage, 409);
         if (customerId !== null && !customer) {
           throw new SaleError("El cliente ya no está disponible.", 409);
         }
@@ -390,9 +404,10 @@ export async function POST(request: Request) {
         const invoice = await transaction.factura.create({
           data: {
             idCliente: customer?.id,
-            nitCi: customer?.nitCi ?? null,
+            nitCi: customer?.nitCi ?? typedDocument,
             nombreCliente: customer?.nombre ?? (typedName || "Consumidor final"),
-            tipoDocumento: customer?.tipoDocumento ?? "CI",
+            tipoDocumento: customer?.tipoDocumento ?? typedDocumentType,
+            ...(ocurrido ? { fecha: ocurrido, createdAt: ocurrido } : {}),
             total,
             descuento: discount,
             montoTotal: total,
@@ -477,6 +492,7 @@ export async function POST(request: Request) {
               saldo: total,
               fechaVencimiento: dueDate,
               estado: "PENDIENTE",
+              ...(ocurrido ? { createdAt: ocurrido } : {}),
             },
           });
         }
@@ -532,6 +548,7 @@ export async function POST(request: Request) {
           const { portions: lotPortions, remaining: lotRemaining } = takeFromLots(
             chosenLot ? trackedLots.filter((item) => item.lote.id === chosenLot) : trackedLots,
             lotDemand,
+            ocurrido ?? new Date(),
           );
           if (lotRemaining.gt(0)) {
             throw new SaleError(
@@ -588,6 +605,7 @@ export async function POST(request: Request) {
                 numeroLote: part.numeroLote,
                 fechaVencimientoLote: part.fechaVencimiento,
                 sucursalId: cashier.sucursalId,
+                ...(ocurrido ? { createdAt: ocurrido } : {}),
             });
             movementStock = next;
           }
@@ -689,3 +707,6 @@ export async function POST(request: Request) {
     throw error;
   }
 }
+
+// Si la pantalla repite un envío guardado sin internet, no se registra dos veces.
+export const POST = sinDuplicar(registrarVenta);

@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { inQueue } from "@/lib/sale-transaction";
 
 // Transacciones de compras, productos e inventario: si dos personas guardan a la vez,
 // la base cancela una. Como no llegó a guardar nada, se puede repetir sin riesgo.
@@ -17,7 +18,15 @@ export function isTransactionConflict(error: unknown): boolean {
   return /could not serialize access|deadlock detected|40001|40P01|El stock del lote cambió/i.test(message);
 }
 
-export async function runInventoryTransaction<T>(
+export function runInventoryTransaction<T>(
+  work: (transaction: Prisma.TransactionClient) => Promise<T>,
+  isolationLevel: Prisma.TransactionIsolationLevel = Prisma.TransactionIsolationLevel.Serializable,
+): Promise<T> {
+  // Hacer fila evita que muchas cajas guardando a la vez se cancelen entre sí.
+  return inQueue(() => retryInventory(work, isolationLevel));
+}
+
+async function retryInventory<T>(
   work: (transaction: Prisma.TransactionClient) => Promise<T>,
   isolationLevel: Prisma.TransactionIsolationLevel = Prisma.TransactionIsolationLevel.Serializable,
 ): Promise<T> {

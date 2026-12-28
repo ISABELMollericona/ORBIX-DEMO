@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { KeyRound, Pencil, Plus, Save, Search, ShieldCheck, ToggleLeft, ToggleRight, Users, X } from "lucide-react";
 import { PermissionsMatrix } from "./permissions-matrix";
 import { useTouchLayout } from "@/lib/use-touch-layout";
+import { BotonesExportar } from "@/components/exportar";
 
 type Role = {
   id: number;
@@ -181,6 +182,9 @@ export default function UsersPage() {
         user.ci ?? "",
         user.username,
         user.email,
+        user.telefono ?? "",
+        user.rol.nombre,
+        [user.nombre, user.apellidos].filter(Boolean).join(" "),
       ].some((value) => value.toLocaleLowerCase().includes(term));
       const roleMatch = !roleFilter || String(user.rol.id) === roleFilter;
       const stateMatch = !statusFilter ||
@@ -378,6 +382,17 @@ export default function UsersPage() {
         ))}
       </div>
 
+      {!loading && !loadFailed && (tab === "usuarios" || tab === "roles") && (
+        <BotonesExportar className="justify-end" informe={() => tab === "usuarios" ? {
+          title: "Usuarios",
+          tables: [{ headers: ["Usuario", "Nombre", "Apellidos", "CI", "Email", "Teléfono", "Rol", "Estado", "Creado"], rows: visibleUsers.map((user) => [user.username, user.nombre, user.apellidos ?? "", user.ci ?? "", user.email, user.telefono ?? "", user.rol.nombre, user.estado === "ACTIVO" ? "Activo" : "Inactivo", formatCreated(user.createdAt)]) }],
+          summary: [["Usuarios", String(visibleUsers.length)]],
+        } : {
+          title: "Roles",
+          tables: [{ headers: ["Nombre", "Descripción", "Usuarios", "Permisos", "Estado"], rows: visibleRoles.map((role) => [role.nombre, role.descripcion ?? "", role.usersCount, role.permissionCount, role.estado === 1 ? "Activo" : "Inactivo"]) }],
+          summary: [["Roles", String(visibleRoles.length)]],
+        }} />
+      )}
       {tab === "usuarios" && (
         <section id="panel-usuarios" role="tabpanel" aria-labelledby="tab-usuarios" className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
           <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 p-4">
@@ -403,21 +418,25 @@ export default function UsersPage() {
           ) : (
             <div>
               <>
-              <div className="users-table-scroll overflow-x-auto">
-                <table className="w-full min-w-[850px] table-fixed text-left text-sm">
+              <div className="users-table-scroll tabla-fija overflow-auto">
+                <table className="w-full min-w-[1150px] table-fixed text-left text-sm">
                 <colgroup>
-                  <col className="w-[19%]" />
                   <col className="w-[10%]" />
-                  <col className="w-[17%]" />
-                  <col className="w-[10%]" />
-                  <col className="w-[13%]" />
+                  <col className="w-[11%]" />
+                  <col className="w-[11%]" />
+                  <col className="w-[8%]" />
+                  <col className="w-[14%]" />
+                  <col className="w-[8%]" />
+                  <col className="w-[11%]" />
+                  <col className="w-[7%]" />
+                  <col className="w-[11%]" />
                   <col className="w-[9%]" />
-                  <col className="w-[12%]" />
-                  <col className="w-[10%]" />
                 </colgroup>
                 <thead className="text-xs uppercase tracking-wide">
                   <tr>
                     <th className="px-4 py-3">USUARIO</th>
+                    <th className="px-4 py-3">NOMBRE</th>
+                    <th className="px-4 py-3">APELLIDOS</th>
                     <th className="px-4 py-3">CI</th>
                     <th className="px-4 py-3">EMAIL</th>
                     <th className="px-4 py-3">TELÉFONO</th>
@@ -431,8 +450,10 @@ export default function UsersPage() {
                   {pagedUsers.map((user) => (
                     <tr key={user.id}>
                       <td className="px-4 py-3">
-                        <span className="block break-words font-medium text-slate-800">{fullName(user)}</span>
+                        <span className="block break-words font-medium text-slate-800">{user.username}</span>
                       </td>
+                      <td className="break-words px-4 py-3 text-slate-600">{user.nombre}</td>
+                      <td className="break-words px-4 py-3 text-slate-600">{user.apellidos || "—"}</td>
                       <td className="break-words px-4 py-3 text-slate-600">{user.ci || "—"}</td>
                       <td className="break-all px-4 py-3 text-slate-600">{user.email}</td>
                       <td className="break-words px-4 py-3 text-slate-600">{user.telefono || "—"}</td>
@@ -537,22 +558,20 @@ export default function UsersPage() {
           {loading ? <p className="px-5 py-10 text-sm text-slate-500">Cargando roles…</p> : loadFailed ? (
             <p className="px-5 py-10 text-center text-sm text-rose-700">No se pudieron cargar los roles. Revisa el error anterior e inténtalo de nuevo.</p>
           ) : (
-            <div className="gg-roles-table overflow-x-auto">
+            <div className="gg-roles-table tabla-fija overflow-auto">
               <table className="w-full min-w-[980px] table-fixed text-left text-sm">
                 <colgroup>
-                  <col className="w-[6%]" />
                   <col className="w-[20%]" />
-                  <col className="w-[25%]" />
+                  <col className="w-[31%]" />
                   <col className="w-[12%]" />
                   <col className="w-[12%]" />
                   <col className="w-[11%]" />
                   <col className="w-[14%]" />
                 </colgroup>
-                <thead className="text-xs uppercase tracking-wide"><tr><th className="px-4 py-3">ID</th><th className="px-4 py-3">NOMBRE</th><th className="px-4 py-3">DESCRIPCIÓN</th><th className="px-4 py-3">USUARIOS</th><th className="px-4 py-3">PERMISOS</th><th className="px-4 py-3">ESTADO</th><th className="px-4 py-3">ACCIONES</th></tr></thead>
+                <thead className="text-xs uppercase tracking-wide"><tr><th className="px-4 py-3">NOMBRE</th><th className="px-4 py-3">DESCRIPCIÓN</th><th className="px-4 py-3">USUARIOS</th><th className="px-4 py-3">PERMISOS</th><th className="px-4 py-3">ESTADO</th><th className="px-4 py-3">ACCIONES</th></tr></thead>
                 <tbody className="divide-y divide-slate-100">
                   {visibleRoles.map((role) => (
                     <tr key={role.id}>
-                      <td className="px-4 py-3 text-slate-600">{role.id}</td>
                       <td className="role-name-cell px-4 py-3 font-medium text-slate-800"><span className="role-name">{role.nombre}</span></td>
                       <td className="px-4 py-3 text-slate-600">{role.descripcion || "—"}</td>
                       <td className="px-4 py-3 text-slate-600">{role.usersCount} usuarios</td>
@@ -567,7 +586,7 @@ export default function UsersPage() {
                       </td>
                     </tr>
                   ))}
-                  {visibleRoles.length === 0 && <tr><td colSpan={7} className="px-4 py-10 text-center text-slate-500">No hay roles que coincidan.</td></tr>}
+                  {visibleRoles.length === 0 && <tr><td colSpan={6} className="px-4 py-10 text-center text-slate-500">No hay roles que coincidan.</td></tr>}
                 </tbody>
               </table>
             </div>

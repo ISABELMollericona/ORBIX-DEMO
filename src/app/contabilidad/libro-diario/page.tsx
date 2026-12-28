@@ -7,6 +7,7 @@ import {
   api, errorText, fieldClass, labelClass, primaryButton, secondaryButton, todayInBolivia,
 } from "@/app/finanzas/finance-ui";
 import { confirmDialog, toast } from "@/lib/notify";
+import { BotonesExportar, type Informe } from "@/components/exportar";
 
 type Line = { key: number; idCuenta: string; cuenta: string; glosa: string; debe: string; haber: string };
 type Entry = {
@@ -137,11 +138,16 @@ export default function JournalPage() {
     if (detalles.length < 2) { toast("El asiento debe tener al menos 2 líneas con montos", "warning"); return; }
     setSaving(true);
     try {
-      const result = await api<{ entry: Entry; message: string }>("/api/contabilidad/asientos", {
+      const result = await api<{ entry: Entry; message: string; offline?: boolean }>("/api/contabilidad/asientos", {
         id: draft.id, fecha: draft.fecha, glosa: draft.glosa, tipoAsiento: draft.tipoAsiento,
         referencia: draft.referencia, detalles,
       });
       toast(result.message, "success");
+      if (result.offline) {
+        // Todavía no tiene número: se cierra para no registrarlo dos veces.
+        setDraft(null);
+        return;
+      }
       open(result.entry);
       await load();
     } catch (error) {
@@ -178,6 +184,31 @@ export default function JournalPage() {
     }
   }
 
+  async function informe(): Promise<Informe> {
+    const all: Entry[] = [];
+    for (let page = 1; ; page += 1) {
+      const params = new URLSearchParams(Object.entries({ ...filtersRef.current, buscar: termRef.current.trim(), pagina: String(page) }).filter(([, value]) => value));
+      const result = await api<{ entries: Entry[]; total: number }>(`/api/contabilidad/asientos?${params}`);
+      all.push(...result.entries);
+      if (!result.entries.length || all.length >= result.total) break;
+    }
+    const applied = filtersRef.current;
+    const dia = (value: string) => value.split("-").reverse().join("/");
+    return {
+      title: "Libro Diario",
+      tables: [{
+        headers: ["Asiento", "Fecha", "Tipo", "Estado", "Referencia", "Glosa", "Cuenta", "Detalle", "Debe", "Haber"],
+        rows: all.flatMap((entry) => entry.detalles.map((line) => [entry.numero, dia(entry.fecha), entry.tipoAsiento, entry.estado, entry.referencia ?? "", entry.glosa, line.cuenta, line.glosa ?? "", line.debe.toFixed(2), line.haber.toFixed(2)])),
+      }],
+      summary: [
+        ["Período", applied.desde || applied.hasta ? `${applied.desde ? dia(applied.desde) : "inicio"} al ${applied.hasta ? dia(applied.hasta) : "hoy"}` : "Todo"],
+        ...(applied.tipo ? [["Tipo", applied.tipo] as [string, string]] : []),
+        ...(applied.estado ? [["Estado", applied.estado] as [string, string]] : []),
+        ...(termRef.current.trim() ? [["Búsqueda", termRef.current.trim()] as [string, string]] : []),
+        ["Asientos", String(all.length)],
+      ],
+    };
+  }
   return (
     <div className="space-y-3">
       <div className="gf-fill flex flex-wrap items-end gap-2 rounded-lg border border-slate-200 bg-white p-3">
@@ -198,6 +229,7 @@ export default function JournalPage() {
           </select>
         </label>
         <button type="button" onClick={() => void load()} className={secondaryButton}><Filter size={14} /> Filtrar</button>
+        <BotonesExportar informe={informe} />
       </div>
 
       <div className="grid items-start gap-3 lg:grid-cols-[320px_minmax(0,1fr)]">

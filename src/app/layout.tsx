@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { AppShell } from "@/components/app-shell";
 import { ReviewNotes } from "@/components/review-notes";
+import { FilaActiva } from "@/components/fila-activa";
+import { ListaConBuscador } from "@/components/lista-con-buscador";
 import "./globals.css";
 import "./responsive.css";
 import "./responsive-a.css";
@@ -29,6 +31,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           {children}
         </AppShell>
         <ReviewNotes />
+        <FilaActiva />
+        <ListaConBuscador />
       </body>
     </html>
   );

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { confirmDialog, toast } from "@/lib/notify";
+import { BotonesExportar } from "@/components/exportar";
 
 // Panel SIAT = «Contingencias SIAT — Envío por Paquete» de CHAVIX (/modulo/impuestos).
 type Pending = { id: number; cuf: string | null; numero: string | null; fecha: string | null; total: number; estado: string; estado_siat: string | null; listo: boolean };
@@ -185,7 +186,13 @@ export default function SiatPanelPage() {
 
       {data && tab === "pend" && (
         <div className={sectionCls}>
-          <h6 className="mb-2.5 text-[13px] font-bold text-slate-800">Facturas pendientes de envío al SIAT</h6>
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+            <h6 className="m-0 text-[13px] font-bold text-slate-800">Facturas pendientes de envío al SIAT</h6>
+            <BotonesExportar informe={() => ({
+              title: "Facturas pendientes SIAT",
+              tables: [{ headers: ["N° Factura", "Fecha Emisión", "Total", "Estado SIAT", "Origen", "CUF"], rows: data.pendientes.map((f) => [f.numero ?? f.id, f.fecha ?? "", f.total.toFixed(2), f.estado_siat ?? f.estado ?? "", f.listo ? "Listo" : "Offline", f.cuf ?? ""]) }],
+            })} />
+          </div>
           {!data.pendientes.length ? <div className="p-7 text-center text-slate-400">No hay facturas pendientes de envío</div> : (() => {
             const offline = data.pendientes.filter((f) => !f.listo).length;
             const listos = data.pendientes.length - offline;
@@ -218,7 +225,13 @@ export default function SiatPanelPage() {
 
       {data && tab === "packs" && (
         <div className={sectionCls}>
-          <h6 className="mb-2.5 text-[13px] font-bold text-slate-800">Historial de paquetes</h6>
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+            <h6 className="m-0 text-[13px] font-bold text-slate-800">Historial de paquetes</h6>
+            <BotonesExportar informe={() => ({
+              title: "Historial de paquetes SIAT",
+              tables: [{ headers: ["Paquete", "Facturas", "Generado", "Enviado", "Estado", "Cód. Recepción", "Error"], rows: data.paquetes.map((p) => [`#${p.id}`, p.cantidad_facturas, p.fecha_generacion ?? "", p.fecha_envio ?? "", p.estado_paquete, p.codigo_recepcion ?? "", p.mensaje_error ?? ""]) }],
+            })} />
+          </div>
           {!data.paquetes.length ? <div className="p-7 text-center text-slate-400">No hay paquetes registrados aún</div> : (
             <div className="overflow-x-auto"><table className="gg-stack w-full border-collapse text-xs"><thead><tr>
               <th className={thCls}>Paquete</th><th className={thCls}>Facturas</th><th className={thCls}>Generado</th><th className={thCls}>Enviado</th><th className={thCls}>Estado</th><th className={thCls}>Cód. Recepción</th><th className={thCls} />
@@ -247,6 +260,10 @@ export default function SiatPanelPage() {
         <div className={sectionCls}>
           <div className="mb-2 flex items-center justify-between">
             <h6 className="m-0 text-[13px] font-bold text-slate-800">Eventos significativos SIAT</h6>
+            <BotonesExportar className="ml-auto mr-2" informe={() => ({
+              title: "Eventos significativos SIAT",
+              tables: [{ headers: ["ID", "Tipo Evento", "Estado", "Cód. Recepción SIAT", "CUFD Evento", "Fecha Inicio"], rows: data.eventos.map((e) => [`#${e.id}`, e.nombre, e.estado_evento, e.codigo_recepcion ?? "Sin código", e.cufd_evento ?? "", e.fecha_inicio ?? ""]) }],
+            })} />
             <button type="button" onClick={() => openModal("evento")} className="rounded-lg bg-blue-700 px-3.5 py-1.5 text-xs font-bold text-white">Registrar Evento</button>
           </div>
           {!data.eventos.length ? <div className="p-7 text-center text-slate-400">No hay eventos registrados</div> : (
@@ -320,6 +337,12 @@ export default function SiatPanelPage() {
               {pct < 100 ? <Link href="/siat/homologacion" className="gg-link text-[11px] font-semibold text-blue-700">Ir a Homologación</Link> : <span className="text-[11px] font-semibold text-emerald-700">Todos los productos homologados</span>}
               <div className="mt-0.5 text-[10px] text-slate-400">Última sync: {est.ultima_sync ?? "Nunca"}</div></div></div>
           </div>
+          {est.catalogos_parametricos.length > 0 && (
+            <BotonesExportar className="mb-2 justify-end" informe={() => ({
+              title: "Catálogos SIAT",
+              tables: [{ headers: ["Catálogo", "Registros", "Última sync"], rows: est.catalogos_parametricos.map((c) => [c.catalogo, c.total, c.ultima_sync ?? ""]) }],
+            })} />
+          )}
           {est.catalogos_parametricos.length > 0 && (
             <div className="overflow-x-auto"><table className="gg-stack w-full border-collapse text-[11px]"><thead><tr><th className={thCls}>Catálogo (BD)</th><th className={`${thCls} text-center`}>Registros</th><th className={thCls}>Última sync</th></tr></thead><tbody>
               {est.catalogos_parametricos.map((c) => (

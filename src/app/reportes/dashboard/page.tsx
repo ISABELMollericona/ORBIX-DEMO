@@ -3,10 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import { BarChart3, Box, Download, Filter, Landmark, Search } from "lucide-react";
 import { BranchViewSelect } from "@/components/branch-view-select";
-import { PrintPreview, tableReportHtml } from "@/components/print-preview";
-import { exportXlsx } from "@/lib/export-xlsx";
 import { toast } from "@/lib/notify";
 import { stackLabels } from "@/app/reportes/stack-labels";
+import { BotonesExportar, useExportar, type Informe } from "@/components/exportar";
 
 type Tone = "success" | "warning" | "danger" | "info" | "primary";
 type Cell = string | number | { t: string | number; tone?: Tone; badge?: boolean; bold?: boolean };
@@ -39,12 +38,11 @@ export default function AdvancedReportsPage() {
   const [view, setView] = useState("");
   const [from, setFrom] = useState(() => `${today().slice(0, 8)}01`);
   const [to, setTo] = useState(today);
-  const [format, setFormat] = useState("csv");
+  const [format, setFormat] = useState("excel");
   const [type, setType] = useState("");
   const [report, setReport] = useState<Report | null>(null);
   const [status, setStatus] = useState<"idle" | "loading" | "error">("idle");
   const [confirming, setConfirming] = useState(false);
-  const [preview, setPreview] = useState<{ title: string; html: string } | null>(null);
   const latest = useRef(0);
 
   async function load(nextType: string, nextView = view) {
@@ -77,28 +75,29 @@ export default function AdvancedReportsPage() {
     return () => { active = false; };
   }, []);
 
-  // Como en CHAVIX, solo se exportan las tablas con encabezado que hay en pantalla.
-  async function runExport() {
+  function informe(): Informe {
+    if (!report) return { title: "Reporte", tables: [] };
+    const table = report.kind === "table"
+      ? { headers: report.headers, rows: report.rows.map((row) => row.map(text)) }
+      : {
+          headers: ["Concepto", "Importe"],
+          rows: report.kind === "pl"
+            ? [["Ingresos Totales", bs(report.ingresos)], ["(-) Costo de Bienes Vendidos", bs(report.cogs)], ["Ganancia Bruta", bs(report.bruta)], ["Margen Bruto %", `${report.margenBruto.toFixed(2)}%`], ["(-) Gastos Operacionales", bs(report.gastos)], ["Ganancia Operacional", bs(report.operacional)], ["Margen Operacional %", `${report.margenOperacional.toFixed(2)}%`], ["(-) Impuestos estimados (IT 3% + IUE 25%)", bs(report.impuestos)], ["GANANCIA NETA", bs(report.neta)]]
+            : [["Entradas de caja", bs(report.entradas)], ["Salidas de caja", bs(report.salidas)], ["Flujo neto", bs(report.neto)], ["Variación", `${report.variacion.toFixed(2)}%`]],
+        };
+    const branch = data?.branches.find((item) => String(item.id) === (view || data.view))?.nombre;
+    return {
+      title: report.title,
+      tables: [table],
+      summary: [["Período", `${from.split("-").reverse().join("/")} al ${to.split("-").reverse().join("/")}`], ...(branch ? [["Sucursal", branch] as [string, string]] : [])],
+    };
+  }
+
+  const output = useExportar();
+  function runExport() {
     setConfirming(false);
-    if (!report || report.kind !== "table" || report.rows.length === 0) {
-      toast("El reporte no tiene datos para exportar en el período seleccionado.", "warning");
-      return;
-    }
-    const rows = report.rows.map((row) => row.map(text));
-    const name = `reporte-${type}-${today()}`;
-    if (format === "pdf") {
-      setPreview({ title: report.title, html: tableReportHtml({ company: data?.company ?? "ORBIX", title: report.title, headers: report.headers, rows, summary: [["Período", `${from} al ${to}`]] }) });
-    } else if (format === "excel") {
-      await exportXlsx([report.headers, ...rows], name, "Reporte");
-    } else {
-      const csv = [report.headers, ...rows].map((row) => row.map((cell) => `"${cell.replace(/"/g, '""')}"`).join(",")).join("\r\n");
-      const url = URL.createObjectURL(new Blob([`﻿${csv}`], { type: "text/csv;charset=utf-8" }));
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `${name}.csv`;
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    }
+    if (format === "pdf") output.pdf(informe);
+    else output.excel(informe);
   }
 
   const control = "mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-sm font-normal normal-case";
@@ -140,7 +139,6 @@ export default function AdvancedReportsPage() {
           <label className={label}>Fecha Final<input type="date" value={to} onChange={(event) => setTo(event.target.value)} className={control} /></label>
           <label className={label}>Formato Exportación
             <select value={format} onChange={(event) => setFormat(event.target.value)} className={control}>
-              <option value="csv">CSV</option>
               <option value="excel">Excel</option>
               <option value="pdf">PDF</option>
             </select>
@@ -162,7 +160,7 @@ export default function AdvancedReportsPage() {
         <section className="overflow-hidden rounded-md border border-slate-200 bg-white shadow-sm">
           <div className="flex items-center justify-between border-b-2 border-blue-600 bg-slate-50 px-4 py-2">
             <h2 className="font-semibold">{report.title}</h2>
-            <button type="button" aria-label="Exportar reporte" onClick={() => setConfirming(true)} className="rounded border border-blue-600 p-1.5 text-blue-600"><Download size={14} /></button>
+            <BotonesExportar informe={informe} />
           </div>
           <ReportBody report={report} />
         </section>
@@ -176,12 +174,12 @@ export default function AdvancedReportsPage() {
             <p className="mt-1 text-xs text-slate-500">Se descargará en formato <strong>{format.toUpperCase()}</strong></p>
             <div className="orbix-modal-actions mt-4 flex justify-end gap-2">
               <button type="button" onClick={() => setConfirming(false)} className="h-9 rounded-lg bg-slate-500 px-4 text-sm font-semibold text-white">Cancelar</button>
-              <button type="button" onClick={() => void runExport()} className="h-9 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white">Exportar</button>
+              <button type="button" onClick={runExport} className="h-9 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white">Exportar</button>
             </div>
           </section>
         </div>
       )}
-      {preview && <PrintPreview title={preview.title} html={preview.html} onClose={() => setPreview(null)} />}
+      {output.preview}
     </div>
   );
 }

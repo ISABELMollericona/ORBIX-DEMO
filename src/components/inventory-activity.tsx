@@ -8,6 +8,7 @@ import { ProductDetailsDialog, type ProductDetailField } from "@/components/prod
 import { ProductEditDialogLauncher } from "@/components/product-edit-dialog-launcher";
 import { useRowContextMenu } from "@/components/row-context-menu";
 import { useTouchLayout } from "@/lib/use-touch-layout";
+import { BotonesExportar } from "@/components/exportar";
 
 type Branch = { id: number; nombre: string };
 type Product = {
@@ -240,8 +241,13 @@ export function InventoryActivity() {
 
           {alertTab === "stock" ? (
             <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-              <div className="border-b border-slate-100 px-5 py-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-5 py-4">
                 <h2 className="text-base font-semibold text-emerald-700">Reporte de Alertas de Stock Bajo</h2>
+                <BotonesExportar informe={() => ({
+                  title: "Alertas de Stock Bajo",
+                  tables: [{ headers: ["Producto", "Stock Actual", "Stock Mínimo", "Diferencia", "Estado", "Fecha Alerta"], rows: lowStock.map((product) => [product.nombre, product.disponible, product.minimo, product.disponible - product.minimo, "ACTIVA", alertDate(product.fecha)]) }],
+                  summary: [["Sucursal", branches.find((branch) => String(branch.id) === branchId)?.nombre ?? ""]],
+                })} />
               </div>
               {lowStock.length ? (
                 <>
@@ -336,6 +342,11 @@ export function InventoryActivity() {
                   >
                     Actualizar
                   </button>
+                  <BotonesExportar informe={() => ({
+                    title: "Lotes por Vencer",
+                    tables: [{ headers: ["Producto", "Lote #", "Fecha Vencimiento", "Días Restantes", "Proveedor", "Cantidad", "Estado"], rows: [...expiredLots, ...expiringLots].map((lot) => { const days = getDaysRemaining(lot.fechaVencimiento!, today); return [lot.producto.nombre, lot.numeroLote, formatExpiryDate(lot.fechaVencimiento!), Math.abs(days), lot.proveedor ?? "", lot.cantidadDisponible, expiredLots.includes(lot) ? "VENCIDO" : `Vence en ${days} días`]; }) }],
+                    summary: [["Sucursal", branches.find((branch) => String(branch.id) === branchId)?.nombre ?? ""], ["Alertar dentro de", expiryPeriods.find((period) => period.days === expiryPeriod)?.label ?? ""], ["Vencidos", String(expiredLots.length)], ["Próximos a vencer", String(expiringLots.length)]],
+                  })} />
                 </div>
 
                 {expiredLots.length + expiringLots.length > 0 ? (

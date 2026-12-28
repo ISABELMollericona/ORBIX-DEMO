@@ -5,6 +5,8 @@ import {
 } from "@/lib/finance";
 import { prisma } from "@/lib/prisma";
 import { recordAudit } from "@/lib/privileges";
+import { fechaDelEnvio, sinDuplicar } from "@/lib/offline/servidor";
+import { ventanaDeRepetido } from "@/app/api/_offline/fechas";
 
 type Movement = {
   id: number;
@@ -227,9 +229,9 @@ export async function GET(request: Request) {
 }
 
 // Ingreso o salida manual.
-export async function POST(request: Request) {
+async function registrar(request: Request) {
   const context = await financeContext("CREAR");
-  if ("response" in context) return context.response;
+  if ("response" in context) return context.response!;
   const body = await readBody(request);
   const tipo = body.tipo === "SALIDA" ? "SALIDA" : body.tipo === "INGRESO" ? "INGRESO" : null;
   const fecha = text(body.fecha, 10);
@@ -257,15 +259,16 @@ export async function POST(request: Request) {
       sucursalId: context.branchId,
       idUsuario: context.userId,
   };
+  const createdAt = fechaDelEnvio(request);
   // Un mismo envío repetido (doble clic o reintento) no se guarda dos veces.
   const movement = await prisma.$transaction(async (transaction) => {
     const key = JSON.stringify(data);
     await transaction.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
     const repeated = await transaction.flujoCajaMovimiento.findFirst({
-      where: { ...data, estado: "ACTIVO", createdAt: { gte: new Date(Date.now() - 60_000) } },
+      where: { ...data, estado: "ACTIVO", createdAt: ventanaDeRepetido(createdAt) },
       select: { id: true },
     });
-    return repeated ? null : transaction.flujoCajaMovimiento.create({ data });
+    return repeated ? null : transaction.flujoCajaMovimiento.create({ data: { ...data, createdAt } });
   }, { maxWait: 10_000, timeout: 30_000 });
   if (!movement) return fail("Este movimiento ya se registró hace un momento. Revisa la lista antes de repetirlo.", 409);
   await recordAudit(request, context.userId, "flujo_caja_movimientos", `${tipo}_MANUAL_CAJA`, movement.id, null, {
@@ -273,3 +276,5 @@ export async function POST(request: Request) {
   });
   return NextResponse.json({ id: movement.id }, { status: 201 });
 }
+
+export const POST = sinDuplicar(registrar);

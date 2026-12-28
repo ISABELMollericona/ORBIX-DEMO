@@ -6,6 +6,7 @@ import { ModalDialog } from "@/components/modal-dialog";
 import { useRowContextMenu } from "@/components/row-context-menu";
 import { useTouchLayout } from "@/lib/use-touch-layout";
 import { CustomerImportDialog } from "./import-dialog";
+import { BotonesExportar } from "@/components/exportar";
 
 const draftKey = "orbix_cliente_nuevo";
 
@@ -165,10 +166,11 @@ export default function CustomersPage() {
           estado: status,
         }),
       });
-      const result = (await response.json()) as { error?: string; message?: string };
+      const result = (await response.json()) as { error?: string; message?: string; offline?: boolean };
       if (!response.ok) throw new Error(result.error || "No se pudo guardar el cliente.");
       if (!editingId) localStorage.removeItem(draftKey);
-      await loadCustomers();
+      // Sin internet la lista no se puede volver a pedir.
+      if (!result.offline) await loadCustomers();
       clearForm();
       setNotice(result.message ?? "");
     } catch (saveError) {
@@ -286,6 +288,11 @@ export default function CustomersPage() {
               placeholder="Buscar"
               className="customers-search-input h-7 min-w-0 flex-1 border border-slate-300 px-2 text-[11px] outline-none focus:border-[var(--orbix-brand)]"
             />
+            <BotonesExportar className="[&>button]:h-7 [&>button]:px-2 [&>button]:text-[11px]" disabled={loading} informe={() => ({
+              title: "Clientes",
+              tables: [{ headers: visibleColumns.map((item) => item.title), rows: visibleCustomers.map((customer) => visibleColumns.map((item) => item.value(customer))) }],
+              summary: [["Clientes", String(visibleCustomers.length)], ...(search.trim() ? [["Búsqueda", search.trim()] as [string, string]] : [])],
+            })} />
             <div className="customers-columns-menu relative">
               <button
                 type="button"

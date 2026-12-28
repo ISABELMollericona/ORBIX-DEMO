@@ -1472,3 +1472,15 @@ model PresenciaSesion {
   @@index([vistoEn])
   @@map("presencia_sesion")
 }
+
+// Envíos hechos con marca (x-orbix-envio): si se repiten, no se guardan dos veces.
+model EnvioOffline {
+  id        String   @id
+  usuarioId Int      @map("usuario_id")
+  ruta      String
+  estado    Int? // null = en curso, 0 = no se guardó (se puede repetir), 2xx = guardado
+  respuesta String?
+  creadoEn  DateTime @default(now()) @map("creado_en")
+
+  @@map("envios_sin_conexion")
+}

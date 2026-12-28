@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { requirePermission } from "@/lib/require-permission";
 import { prisma } from "@/lib/prisma";
+import { sinDuplicar } from "@/lib/offline/servidor";
 
 export async function GET() {
   const access = await requirePermission("productos", "VER");
@@ -26,7 +27,7 @@ export async function GET() {
   return NextResponse.json({ subcategories });
 }
 
-export async function POST(request: Request) {
+async function registrar(request: Request) {
   const access = await requirePermission("productos", "CREAR");
   if ("error" in access) {
     return NextResponse.json({ error: access.error }, { status: access.status });
@@ -241,3 +242,5 @@ async function parseProduct(input: Record<string, unknown>, current: CurrentProd
     },
   };
 }
+
+export const POST = sinDuplicar(registrar);

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Check, CircleCheck, Clock, Inbox, Link as LinkIcon, RefreshCw, Search, Table as TableIcon, X } from "lucide-react";
 import { useTouchLayout } from "@/lib/use-touch-layout";
 import { toast } from "@/lib/notify";
+import { BotonesExportar } from "@/components/exportar";
 
 type HomologatedProduct = {
   id: number;
@@ -141,6 +142,11 @@ export default function SiatHomologationPage() {
         </label>
         <select value={filter} onChange={(event) => setFilter(event.target.value as typeof filter)} aria-label="Estado" className="h-9 max-w-[180px] rounded-lg border border-slate-200 bg-white px-3 text-sm"><option value="">Todos los productos</option><option value="con">Con código SIAT</option><option value="sin">Sin código SIAT</option></select>
         <span className="ml-auto text-[11px] text-slate-500">{filtered.length} producto(s)</span>
+        <BotonesExportar informe={() => ({
+          title: "Homologación de productos SIAT",
+          tables: [{ headers: ["Nombre Genérico", "Nombre Comercial", "Cód. Interno", "Código SIAT", "Descripción SIAT"], rows: filtered.map((product) => [product.nombreGenerico ?? "", product.nombre, product.codigo ?? "", product.effectiveCode ?? "Sin código", catalog.find((entry) => entry.codigoProducto === product.effectiveCode)?.descripcion ?? ""]) }],
+          summary: [["Ver", filter === "con" ? "Con código SIAT" : filter === "sin" ? "Sin código SIAT" : "Todos los productos"], ...(search.trim() ? [["Búsqueda", search.trim()] as [string, string]] : []), ["Productos", String(filtered.length)]],
+        })} />
       </section>
 
       <section className="overflow-hidden rounded-xl border border-slate-200 bg-white p-4 shadow-sm">

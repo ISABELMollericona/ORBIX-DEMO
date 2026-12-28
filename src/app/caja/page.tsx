@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import { useTouchLayout } from "@/lib/use-touch-layout";
+import { AvisoVentasPendientes } from "@/components/offline-estado";
 import {
   Banknote,
   ClipboardList,
@@ -14,6 +15,7 @@ import {
   Store,
   X,
 } from "lucide-react";
+import { BotonesExportar } from "@/components/exportar";
 
 type Branch = { id: number; nombre: string };
 type CashSession = {
@@ -249,8 +251,16 @@ export default function CajaPage() {
           monto: Number(movementAmount),
         }),
       });
-      const result = (await response.json()) as { error?: string };
+      const result = (await response.json()) as { error?: string; message?: string; offline?: boolean };
       if (!response.ok) throw new Error(result.error || "No se pudo guardar el movimiento.");
+      // Sin internet no se suma a los totales: entra cuando el servidor lo acepte.
+      if (result.offline) {
+        setSuccess(result.message ?? "");
+        setMovementConcept("");
+        setMovementAmount("");
+        setMovementModalOpen(false);
+        return;
+      }
       const amountCents = Math.round(Number(movementAmount) * 100);
       const sign = movementType === "INGRESO" ? 1 : -1;
       setSummary((current) => ({
@@ -453,7 +463,14 @@ export default function CajaPage() {
 
               {activeTab === "sales" ? (
                 <>
-                <p className="px-3 py-1.5 text-[11px] text-slate-500">Ventas registradas en esta sesión</p>
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5">
+                  <p className="text-[11px] text-slate-500">Ventas registradas en esta sesión</p>
+                  <BotonesExportar informe={() => ({
+                    title: "Ventas de la caja",
+                    tables: [{ headers: ["#", "Factura", "Fecha y hora", "Cliente", "Total", "Estado"], rows: sales.map((sale, index) => [index + 1, sale.numeroFactura ?? `Venta #${sale.id}`, dateTime.format(new Date(sale.fecha)), sale.nombreCliente ?? "Consumidor final", sale.montoTotal.toFixed(2), sale.estado]) }],
+                    summary: [["Total sin anuladas (Bs)", sales.filter((sale) => !sale.estado.startsWith("ANULADA")).reduce((total, sale) => total + sale.montoTotal, 0).toFixed(2)]],
+                  })} />
+                </div>
                 {mobileCards && (
                   <div className="ga-cards">
                     {sales.map((sale) => (
@@ -528,6 +545,11 @@ export default function CajaPage() {
                     <input aria-label="Desde" type="date" value={historyFrom} onChange={(event) => setHistoryFrom(event.target.value)} className={`${inputClass} !w-40`} />
                     <input aria-label="Hasta" type="date" value={historyTo} onChange={(event) => setHistoryTo(event.target.value)} className={`${inputClass} !w-40`} />
                     <button className="h-9 rounded-md border border-[var(--orbix-brand)] px-3 text-xs font-semibold text-[var(--orbix-brand)] hover:bg-[var(--orbix-brand-soft)]">Filtrar</button>
+                    <BotonesExportar informe={() => ({
+                      title: "Historial de arqueos",
+                      tables: [{ headers: ["ID", "Usuario", "Sucursal", "Fecha", "Hora", "Apertura", "Ventas", "Efectivo cierre", "QR cierre", "Estado"], rows: history.map((item) => [item.id, item.usuario, item.sucursal ?? "", dayOnly.format(new Date(item.fechaApertura)), timeOnly.format(new Date(item.fechaApertura)), item.montoApertura.toFixed(2), item.totalVentas.toFixed(2), item.estado === "CERRADA" ? item.efectivoCierre.toFixed(2) : "", item.estado === "CERRADA" ? item.bancoQrCierre.toFixed(2) : "", item.estado]) }],
+                      summary: [["Estado", historyStatus === "TODOS" ? "Todos" : historyStatus], ...(historyFrom ? [["Desde", historyFrom.split("-").reverse().join("/")] as [string, string]] : []), ...(historyTo ? [["Hasta", historyTo.split("-").reverse().join("/")] as [string, string]] : [])],
+                    })} />
                   </form>
                   {mobileCards && (
                     <div className="ga-cards">
@@ -742,7 +764,14 @@ export default function CajaPage() {
                 </tbody>
               </table></div>
             )}
-            <div className="flex justify-end">
+            <div className="flex flex-wrap justify-end gap-2">
+              <BotonesExportar informe={() => ({
+                title: `Detalle de caja ${detail.id ?? ""}`.trim(),
+                tables: [
+                  { titulo: "Información de la sesión", headers: ["Dato", "Valor"], rows: [["Fecha apertura", dateTime.format(new Date(detail.fechaApertura))], ["Fecha cierre", detail.fechaCierre ? dateTime.format(new Date(detail.fechaCierre)) : "Caja abierta"], ["Usuario", detail.usuario], ["Apertura total", money.format(detail.montoApertura)], ["Apertura efectivo", money.format(detail.efectivoApertura)], ["Apertura QR/Banco", money.format(detail.bancoQrApertura)], ["Total Ventas", money.format(detail.totalVentas)], ["Ventas efectivo", money.format(detail.ventasEfectivo)], ["Ventas QR/Banco", money.format(detail.ventasQr)], ["Cierre total", money.format(detail.montoCierre)], ["Cierre efectivo", money.format(detail.efectivoCierre)], ["Cierre QR/Banco", money.format(detail.bancoQrCierre)], ["Diferencia", money.format(detail.diferencia)], ["Estado", detail.estado], ["Observación", detail.observacion || "—"]] },
+                  { titulo: "Ventas registradas", headers: ["Factura", "Fecha", "Total", "Estado"], rows: detail.ventas.map((sale) => [sale.numeroFactura ?? "", dateTime.format(new Date(sale.fecha)), sale.montoTotal.toFixed(2), sale.estado]) },
+                ],
+              })} />
               <button type="button" onClick={() => setDetail(null)} className="h-9 rounded-md border border-slate-300 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50">Cerrar</button>
             </div>
           </div>
@@ -791,6 +820,7 @@ export default function CajaPage() {
               <button type="button" onClick={() => setCloseModalOpen(false)} aria-label="Cerrar" className="grid size-8 place-items-center rounded-md text-slate-500 hover:bg-slate-100"><X size={16} /></button>
             </div>
             {error && <p role="alert" className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">{error}</p>}
+            <AvisoVentasPendientes />
             <div className="grid gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:grid-cols-3">
               <p className="text-[10px] text-slate-500">Apertura<span className="mt-1 block text-sm font-semibold text-slate-800">{money.format(session.montoApertura)}</span></p>
               <p className="text-[10px] text-slate-500">Ventas<span className="mt-1 block text-sm font-semibold text-slate-800">{money.format(summary.totalSales)}</span></p>

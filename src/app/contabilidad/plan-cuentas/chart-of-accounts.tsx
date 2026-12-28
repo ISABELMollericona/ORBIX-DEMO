@@ -8,6 +8,7 @@ import {
 } from "@/app/finanzas/finance-ui";
 import { AccountMappingPanel } from "@/app/finanzas/contabilidad/account-mapping-panel";
 import { toast } from "@/lib/notify";
+import { BotonesExportar } from "@/components/exportar";
 
 type Account = {
   id: number; codigo: string; nombre: string; tipo: string; naturaleza: string;
@@ -82,6 +83,11 @@ export function ChartOfAccounts({ canMap }: { canMap: boolean }) {
         </div>
         {canMap && <button type="button" onClick={() => setMappingOpen(true)} className={`gf-op ${secondaryButton}`}>Mapeo contable</button>}
         <button type="button" onClick={() => setDraft(emptyDraft)} className={`gf-op ${primaryButton}`}><Plus size={15} /> Nueva Cuenta</button>
+        <BotonesExportar disabled={loading} informe={() => ({
+          title: "Plan de Cuentas",
+          tables: [{ headers: ["Código", "Nombre de cuenta", "Tipo", "Naturaleza", "Nivel", "Detalle", "Estado"], rows: rows.map((account) => [account.codigo, account.nombre, account.tipo, account.naturaleza, account.nivel, account.esDetalle ? "Sí" : "No", account.estado]) }],
+          summary: [["Tipo", types.find(([value]) => value === type)?.[1] ?? "Todos"], ...(needle ? [["Búsqueda", term.trim()] as [string, string]] : [])],
+        })} />
         <button type="button" aria-label="Recargar" onClick={() => void load()} className={`gf-reload ${secondaryButton}`}><RefreshCw size={15} /></button>
       </div>
 

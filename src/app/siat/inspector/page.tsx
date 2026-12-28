@@ -1,9 +1,10 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Activity, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleCheck, CircleX, Clipboard, Clock, Code, Download, FileCode, History, Info, Pause, Play, Radio, RefreshCw, ReplyAll, Search, Send, TriangleAlert, X } from "lucide-react";
+import { Activity, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleCheck, CircleX, Clipboard, Clock, Code, FileCode, History, Info, Pause, Play, Radio, RefreshCw, ReplyAll, Search, Send, TriangleAlert, X } from "lucide-react";
 import { toast } from "@/lib/notify";
 import { useTouchLayout } from "@/lib/use-touch-layout";
+import { BotonesExportar } from "@/components/exportar";
 
 type Branch = { id: number; nombre: string };
 type InspectorRecord = {
@@ -71,7 +72,6 @@ type Detail = {
 };
 
 const emptyFilters: Filters = { buscar: "", estado: "", desde: "", hasta: "", sucursalId: "" };
-const csvCell = (value: string | number) => `"${String(value).replace(/"/g, '""')}"`;
 const emissionLabels: Record<number, string> = { 1: "En línea", 2: "Fuera de línea", 3: "Masiva" };
 
 function escHtml(value: unknown) {
@@ -414,33 +414,39 @@ export default function SiatInspectorPage() {
     }
   }
 
-  function exportCsv() {
-    if (!data?.records.length) return;
-    const rows = [
-      ["Factura", "Fecha", "Sucursal", "Cliente", "NIT/CI", "Monto", "Estado factura", "Estado SIAT", "CUF", "Código recepción", "Tipo emisión", "Última actualización", "Respuesta"],
-      ...data.records.map((record) => [
-        record.invoiceNumber ?? `#${record.invoiceId}`,
-        record.invoiceDate,
-        record.branch,
-        record.customer ?? "",
-        record.nitCi ?? "",
-        record.amount.toFixed(2),
-        record.invoiceState,
-        record.state,
-        record.cuf ?? "",
-        record.receptionCode ?? "",
-        record.emissionCode ? emissionLabels[record.emissionCode] ?? String(record.emissionCode) : "",
-        record.updatedAt,
-        record.responseSummary ?? "",
-      ]),
-    ];
-    const blob = new Blob(["﻿", rows.map((row) => row.map(csvCell).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `monitor-siat-pagina-${page}.csv`;
-    anchor.click();
-    URL.revokeObjectURL(url);
+  // Exporta todas las páginas con los filtros aplicados, no solo la que se ve.
+  async function informe() {
+    const params = new URLSearchParams(query);
+    const records: InspectorData["records"] = [];
+    for (let current = 1, pages = 1; current <= pages && current <= 200; current += 1) {
+      params.set("pagina", String(current));
+      const response = await fetch(`/api/siat/inspector?${params}`, { cache: "no-store" });
+      const result = await response.json() as InspectorData & { error?: string };
+      if (!response.ok) throw new Error(result.error || "No se pudo preparar el informe.");
+      records.push(...result.records);
+      pages = result.pages;
+    }
+    return {
+      title: "Monitor SIAT",
+      tables: [{
+        headers: ["Factura", "Fecha", "Sucursal", "Cliente", "NIT/CI", "Monto", "Estado factura", "Estado SIAT", "CUF", "Código recepción", "Tipo emisión", "Última actualización", "Respuesta"],
+        rows: records.map((record) => [
+          record.invoiceNumber ?? `#${record.invoiceId}`,
+          record.invoiceDate,
+          record.branch,
+          record.customer ?? "",
+          record.nitCi ?? "",
+          record.amount.toFixed(2),
+          record.invoiceState,
+          record.state,
+          record.cuf ?? "",
+          record.receptionCode ?? "",
+          record.emissionCode ? emissionLabels[record.emissionCode] ?? String(record.emissionCode) : "",
+          record.updatedAt,
+          record.responseSummary ?? "",
+        ]),
+      }],
+    };
   }
 
   const summary = data?.summary;
@@ -589,7 +595,7 @@ export default function SiatInspectorPage() {
         <input type="date" aria-label="Hasta" value={filters.hasta} min={filters.desde || undefined} onChange={(event) => updateFilter("hasta", event.target.value)} />
         <span style={{ fontSize: 11, color: "#64748b", whiteSpace: "nowrap" }}>{data ? `Mostrando ${data.records.length} registros${data.total > data.records.length ? ` de ${data.total.toLocaleString("es-BO")}` : ""}` : ""}</span>
         <button type="button" className="btn-ref" onClick={() => clearFilters()}>Limpiar</button>
-        <button type="button" className="btn-ref" onClick={exportCsv} disabled={!data?.records.length}><Download size={13} /> Exportar página</button>
+        <BotonesExportar informe={informe} disabled={!data?.records.length} />
       </div>
 
       {/* TABLA */}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   Barcode,
   Banknote,
@@ -16,46 +16,22 @@ import { ProductEditDialogLauncher } from "@/components/product-edit-dialog-laun
 import { useRowContextMenu } from "@/components/row-context-menu";
 import { SalesTable, type SalesTableColumn } from "./sales-table";
 import { PaymentDialog, type PaymentResult } from "./payment-dialog";
-import { TicketDialog, type Company, type Ticket } from "./ticket-dialog";
+import { TicketDialog, type Ticket } from "./ticket-dialog";
 import { TouchPos } from "./touch-pos";
 import { useTouchLayout } from "@/lib/use-touch-layout";
+import {
+  buscarProductos, descontarStock, leerCatalogo, pedir, sinRed,
+  type Lot, type Product, type SalesConfiguration,
+} from "@/lib/offline/ventas-catalogo";
+import { useCopiaVentas } from "@/lib/offline/ventas-conexion";
+import { ticketProvisionalHtml } from "@/lib/offline/ventas-ticket-provisional";
 
-type Product = {
-  id: number;
-  codigo: string | null;
-  codigoBarras: string | null;
-  nombre: string;
-  nombreGenerico: string | null;
-  presentacion: string | null;
-  ubicacion: string | null;
-  peso: number | null;
-  volumen: number | null;
-  precioVenta: number;
-  precioCompra: number;
-  granel: boolean;
-  controlInventario: boolean;
-  disponible: number;
-  perecedero: boolean;
-  marca: string | null;
-  categoria: string | null;
-  subcategoria: string | null;
-  vencimiento: string | null;
-  lote: string;
-  lotes: Lot[];
-};
-type Lot = { id: number; numero: string; vence: string | null; cantidad: number };
 type CartLine = {
   lotId?: number;
   product: Product;
   quantity: number;
   discountMode: "PORCENTAJE" | "MONTO";
   discountValue: number;
-};
-type SalesConfiguration = {
-  productDiscountEnabled: boolean;
-  purchasePriceEnabled: boolean;
-  exchangeRate: number;
-  company: Company;
 };
 type ProductAvailability = {
   producto: { id: number; nombre: string; codigo: string | null; codigoBarras: string | null; precioVenta: number };
@@ -69,6 +45,7 @@ type ProductAvailability = {
   stockTotal: number;
 };
 const money = new Intl.NumberFormat("es-BO", { style: "currency", currency: "BOB" });
+const noCopyMessage = "Sin internet y este equipo todavía no guardó los productos. Se guardarán solos al volver la conexión.";
 const defaultSalesConfiguration: SalesConfiguration = {
   productDiscountEnabled: false,
   purchasePriceEnabled: false,
@@ -119,6 +96,7 @@ const daysUntil = (date: string) => Math.ceil((new Date(`${date}T12:00:00`).getT
 
 export default function PointOfSalePage() {
   const touchLayout = useTouchLayout();
+  const { conectado, hora } = useCopiaVentas();
   const [query, setQuery] = useState("");
   const [searchColumn, setSearchColumn] = useState("");
   const [resultFilter, setResultFilter] = useState("");
@@ -210,7 +188,11 @@ export default function PointOfSalePage() {
   }, [cart.length, cartRestored, discountMode, discountValue]);
 
   async function fetchByIds(ids: number[]) {
-    const response = await fetch(`/api/ventas/productos?ids=${ids.join(",")}`, { cache: "no-store" });
+    const response = await pedir(`/api/ventas/productos?ids=${ids.join(",")}`);
+    if (!response) {
+      const copy = await leerCatalogo();
+      return copy ? copy.products.filter((product) => ids.includes(product.id)) : null;
+    }
     if (!response.ok) return null;
     return ((await response.json()) as { products: Product[] }).products;
   }
@@ -218,7 +200,8 @@ export default function PointOfSalePage() {
   async function restoreCart() {
     try {
       const quoteId = window.sessionStorage.getItem(quoteKey);
-      if (quoteId) {
+      // Sin internet la cotización queda esperando y se conserva el carrito.
+      if (quoteId && !sinRed()) {
         // "Pasar a venta" desde Cotización.
         const response = await fetch(`/api/cotizaciones/${quoteId}`, { cache: "no-store" });
         const result = (await response.json()) as {
@@ -315,7 +298,7 @@ export default function PointOfSalePage() {
 
   const detailColumns: SalesTableColumn<CartLine>[] = [
     { id: "codigo", title: "CÓDIGO", width: 75, render: ({ product }) => product.codigo || "-" },
-    { id: "nombre", title: "NOMBRE COMERCIAL", width: 145, render: ({ product }) => product.nombre, className: "font-semibold" },
+    { id: "nombre", title: "NOMBRE COMERCIAL", width: 145, render: (line) => <>{line.product.nombre}{lotShortage(line) && <span className="aviso-lote block whitespace-normal text-xs font-bold text-rose-600">⚠ {lotShortage(line)}</span>}</>, className: "font-semibold" },
     { id: "marca", title: "MARCA", width: 90, render: ({ product }) => product.marca || "-" },
     {
       id: "cantidad",
@@ -420,7 +403,16 @@ export default function PointOfSalePage() {
     setLoading(true);
     setError("");
     try {
-      const response = await fetch(`/api/ventas/productos?q=${encodeURIComponent(search)}&column=${touchLayout === "mobile" ? "" : searchColumn}`, { cache: "no-store" });
+      const column = touchLayout === "mobile" ? "" : searchColumn;
+      const response = await pedir(`/api/ventas/productos?q=${encodeURIComponent(search)}&column=${column}`);
+      if (!response) {
+        const copy = await leerCatalogo();
+        if (!copy) throw new Error(noCopyMessage);
+        setCashClosed(copy.cajaCerrada);
+        setProducts(copy.cajaCerrada ? [] : buscarProductos(copy.products, search, column));
+        setSalesConfiguration(copy.salesConfig);
+        return;
+      }
       const result = (await response.json()) as {
         error?: string;
         products?: Product[];
@@ -457,9 +449,16 @@ export default function PointOfSalePage() {
     setLoading(true);
     setError("");
     try {
-      const response = await fetch(`/api/ventas/productos?barcode=${encodeURIComponent(barcode)}`, { cache: "no-store" });
-      const result = (await response.json()) as { error?: string; products?: Product[] };
-      if (!response.ok) throw new Error(result.error || "No se pudo buscar el código de barras.");
+      const response = await pedir(`/api/ventas/productos?barcode=${encodeURIComponent(barcode)}`);
+      let result: { error?: string; products?: Product[] };
+      if (response) {
+        result = (await response.json()) as typeof result;
+        if (!response.ok) throw new Error(result.error || "No se pudo buscar el código de barras.");
+      } else {
+        const copy = await leerCatalogo();
+        if (!copy) throw new Error(noCopyMessage);
+        result = { products: copy.products.filter((item) => item.codigoBarras === barcode) };
+      }
       const product = result.products?.find((item) => item.codigoBarras === barcode);
       if (!product) {
         setError(`No se encontró un producto con el código de barras ${barcode}.`);
@@ -510,6 +509,45 @@ export default function PointOfSalePage() {
       : [...current, { product, quantity, lotId: lot?.id, discountMode: "MONTO", discountValue: 0 }]);
   }
 
+  /** Aviso de la línea cuando su lote (o el producto) ya no tiene las unidades pedidas. */
+  function lotShortage({ product, lotId, quantity }: CartLine) {
+    if (!product.controlInventario) return "";
+    const lot = product.lotes.find((item) => item.id === lotId);
+    const available = lotId ? lot?.cantidad ?? 0 : product.disponible;
+    if (quantity <= available) return "";
+    return `Stock ${lotId ? `del lote ${lot?.numero ?? product.lote ?? ""}`.trim() : "del producto"} insuficiente: quedan ${available}`;
+  }
+
+  // Otra caja puede vender mientras el carrito está abierto: se vuelve a consultar el stock cada pocos segundos.
+  const cartIds = cart.map((line) => line.product.id).join(",");
+  const refreshCartStock = useCallback(async () => {
+    if (!cartIds) return;
+    const fresh = await fetchByIds(cartIds.split(",").map(Number)).catch(() => null);
+    if (!fresh) return;
+    setCart((current) => current.map((line) => {
+      const product = fresh.find((item) => item.id === line.product.id);
+      return product ? { ...line, product } : line;
+    }));
+    setProducts((current) => current.map((item) => fresh.find((product) => product.id === item.id) ?? item));
+  // fetchByIds solo consulta; no depende del estado.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cartIds]);
+  useEffect(() => {
+    const timer = window.setInterval(() => { if (!document.hidden) void refreshCartStock(); }, 10000);
+    return () => window.clearInterval(timer);
+  }, [refreshCartStock]);
+
+  function openPayment() {
+    if (!cart.length) return;
+    setError("");
+    const short = cart.map((line) => [line.product.nombre, lotShortage(line)]).find(([, text]) => text);
+    if (short) {
+      setStockAlert(`${short[0]}: ${short[1]}.`);
+      return;
+    }
+    setPaymentOpen(true);
+  }
+
   function changeQuantity(productId: number, quantity: number) {
     quantity = Math.round(quantity * 1000) / 1000;
     const line = cart.find((item) => item.product.id === productId);
@@ -520,7 +558,10 @@ export default function PointOfSalePage() {
       }
       const available = line.product.lotes.find((lot) => lot.id === line.lotId)?.cantidad ?? line.product.disponible;
       if (line.product.controlInventario && quantity > available) {
-        setStockAlert(`No puedes agregar más de la existencia disponible (${available}).`);
+        const lot = line.product.lotes.find((item) => item.id === line.lotId);
+        setStockAlert(lot
+          ? `El stock del lote ${lot.numero} no es suficiente: solo hay ${available}.`
+          : `No puedes agregar más de la existencia disponible (${available}).`);
         return;
       }
     }
@@ -540,7 +581,8 @@ export default function PointOfSalePage() {
     setAvailabilityError("");
     setAvailabilityLoading(true);
     try {
-      const response = await fetch(`/api/ventas/productos/${product.id}/disponibilidad`, { cache: "no-store" });
+      const response = await pedir(`/api/ventas/productos/${product.id}/disponibilidad`);
+      if (!response) throw new Error("Sin internet: no se pueden consultar las sucursales.");
       const result = await response.json() as ProductAvailability & { error?: string };
       if (!response.ok) throw new Error(result.error || "No se pudo consultar la disponibilidad.");
       if (requestId === availabilityRequestId.current) setAvailability(result);
@@ -595,26 +637,32 @@ export default function PointOfSalePage() {
         discountMode,
         Number(discountValue) || 0,
       ]));
+      if (sinRed() && (await leerCatalogo())?.cajaCerrada) throw new Error("No hay caja abierta.");
+      const method =
+        payment.cash > 0 && payment.qr > 0
+          ? "MIXTO"
+          : payment.qr > 0
+            ? "TRANSFERENCIA"
+            : "EFECTIVO";
+      const items = cart.map(({ product, quantity, lotId, discountMode, discountValue }) => ({
+        productId: product.id,
+        quantity,
+        ...(lotId ? { lotId } : {}),
+        discountMode: salesConfiguration.productDiscountEnabled ? discountMode : "MONTO",
+        discountValue: salesConfiguration.productDiscountEnabled ? discountValue : 0,
+      }));
       const response = await fetch("/api/ventas", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           requestId,
-          items: cart.map(({ product, quantity, lotId, discountMode, discountValue }) => ({
-            productId: product.id,
-            quantity,
-            ...(lotId ? { lotId } : {}),
-            discountMode: salesConfiguration.productDiscountEnabled ? discountMode : "MONTO",
-            discountValue: salesConfiguration.productDiscountEnabled ? discountValue : 0,
-          })),
+          items,
+          total,
+          customerDocument: payment.customerDocument,
+          documentType: payment.documentType,
           customerId: payment.customerId,
           customerName: payment.customerName,
-          method:
-            payment.cash > 0 && payment.qr > 0
-              ? "MIXTO"
-              : payment.qr > 0
-                ? "TRANSFERENCIA"
-                : "EFECTIVO",
+          method,
           paid: Math.round((payment.cash + payment.qr) * 100) / 100,
           cashAmount: payment.cash,
           qrAmount: payment.qr,
@@ -627,11 +675,40 @@ export default function PointOfSalePage() {
       });
       const result = (await response.json()) as {
         error?: string;
+        offline?: boolean;
         sale?: { id: number; fecha: string; total: number; cambio: number };
       };
-      if (!response.ok || !result.sale) throw new Error(result.error || "No se pudo registrar la venta.");
+      if (!response.ok || (!result.sale && !result.offline)) throw new Error(result.error || "No se pudo registrar la venta.");
       window.localStorage.removeItem(chargeKey);
-      setTicket({ id: result.sale.id, change: result.sale.cambio });
+      // Que no se pueda vender dos veces lo mismo mientras no hay internet.
+      await descontarStock(items);
+      if (result.sale) {
+        setTicket({ id: result.sale.id, change: result.sale.cambio });
+      } else {
+        const html = await ticketProvisionalHtml({
+          nombreCliente: payment.customerName || "Consumidor final",
+          nitCi: payment.customerDocument || null,
+          metodoPago: method,
+          montoTotal: total,
+          detalles: cart.map((line) => {
+            const gross = Math.round(line.product.precioVenta * 100 * line.quantity) / 100;
+            const discount = !salesConfiguration.productDiscountEnabled
+              ? 0
+              : line.discountMode === "PORCENTAJE"
+                ? gross * Math.min(line.discountValue, 100) / 100
+                : Math.min(line.discountValue, gross);
+            return {
+              cantidad: line.quantity,
+              precioUnitario: line.product.precioVenta,
+              subtotal: Math.round((gross - discount) * 100) / 100,
+              esBonificacion: false,
+              producto: { nombre: line.product.nombre, codigo: line.product.codigo },
+              lote: null,
+            };
+          }),
+        }, salesConfiguration.company);
+        setTicket({ id: 0, change: Math.max(0, Math.round((payment.cash + payment.qr - total) * 100) / 100), html });
+      }
       setPaymentOpen(false);
       setQuoteCustomer(null);
       setCart([]);
@@ -648,6 +725,11 @@ export default function PointOfSalePage() {
 
   return (
     <div className="pos-screen flex h-[calc(100vh-148px)] min-h-[620px] flex-col overflow-hidden max-lg:h-auto max-lg:min-h-[760px] rounded-lg border border-slate-200 bg-white shadow-sm">
+      {!conectado && (
+        <p role="status" className="border-b border-amber-200 bg-amber-50 px-3 py-1 text-[11px] text-amber-800">
+          {hora ? `Sin internet: datos de las ${hora}` : "Sin internet"}
+        </p>
+      )}
       {touchLayout !== "desktop" ? (
         <TouchPos
           products={filteredProducts}
@@ -681,10 +763,8 @@ export default function PointOfSalePage() {
           subtotal={subtotal}
           total={total}
           onNewSale={newSale}
-          onCheckout={() => {
-            setError("");
-            setPaymentOpen(true);
-          }}
+          onCheckout={openPayment}
+          lineWarning={lotShortage}
         />
       ) : (
       <>
@@ -821,11 +901,7 @@ export default function PointOfSalePage() {
           <button type="button" className="h-10 rounded-md border border-slate-200 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50">Guardar</button>
         </div>
         <button
-          onClick={() => {
-            if (cart.length === 0) return;
-            setError("");
-            setPaymentOpen(true);
-          }}
+          onClick={openPayment}
           disabled={cart.length === 0}
           className="flex h-11 items-center gap-2 rounded-md bg-[var(--orbix-brand)] px-8 text-sm font-bold text-white disabled:opacity-50"
         >
@@ -871,7 +947,7 @@ export default function PointOfSalePage() {
                     key={lot.id}
                     aria-disabled={expired}
                     onClick={() => {
-                      if (expired) return;
+                      if (expired) { setStockAlert("Ese lote está vencido y no se puede vender."); return; }
                       setLotProduct(null);
                       addToCart(lotProduct, defaultQuantity, lot);
                     }}

@@ -94,7 +94,7 @@ async function startServer(env) {
   throw new Error(`El servidor de ORBIX no arrancó. Revisa:\n${path.join(logDirectory, 'server.log')}`);
 }
 
-function createWindow(url) {
+function createWindow(url, remote) {
   const origin = new URL(url).origin;
   mainWindow = new BrowserWindow({
     width: 1280,
@@ -138,8 +138,39 @@ function createWindow(url) {
     event.preventDefault();
   });
 
+  // Servidor publicado (ORBIX_URL) que no responde y sin copia guardada: se espera y se reintenta solo.
+  if (remote) {
+    const wait = () => { void mainWindow?.loadURL(waitingPage(url)).catch(() => {}); };
+    mainWindow.webContents.on('did-fail-load', (event, code, description, target, isMainFrame) => {
+      if (isMainFrame && code !== -3 && isOwn(target)) wait(); // -3: navegación cancelada
+    });
+    mainWindow.webContents.on('did-navigate', (event, target, status) => {
+      // La página «Sin conexión» guardada ya reintenta sola: solo se reemplazan errores del servidor.
+      if (isOwn(target) && (status === 502 || status === 504)) wait();
+    });
+  }
+
   configurarImpresion(url, mainWindow);
-  void mainWindow.loadURL(url);
+  mainWindow.loadURL(url).catch((error) => console.error('No se pudo cargar ORBIX.', error.message));
+}
+
+// Pantalla de espera: comprueba el servidor cada 5 segundos y entra cuando responde.
+function waitingPage(url) {
+  const page = `<!DOCTYPE html><html lang="es"><meta charset="utf-8"><title>ORBIX — Sin conexión</title>
+<body style="margin:0;font-family:Segoe UI,sans-serif;background:#eef2f5;color:#1f2d3a;text-align:center">
+<div style="-webkit-app-region:drag;height:36px;background:#1a2836;text-align:right">
+<button onclick="electronAPI.minimize()" title="Minimizar" style="-webkit-app-region:no-drag;background:none;border:0;color:#c9d6e2;width:42px;height:36px">&#8211;</button>
+<button onclick="electronAPI.close()" title="Cerrar" style="-webkit-app-region:no-drag;background:none;border:0;color:#c9d6e2;width:42px;height:36px">&#10005;</button></div>
+<h2 style="margin-top:120px">No se puede llegar a ORBIX</h2>
+<p>Revisa la conexión a internet. Se vuelve a intentar solo cada pocos segundos.</p>
+<button id="b" style="padding:10px 22px;border:0;border-radius:8px;background:#dc2626;color:#fff;font-weight:600">Reintentar ahora</button>
+<script>
+const url = ${JSON.stringify(url)};
+const go = () => location.replace(url);
+document.getElementById('b').onclick = go;
+setInterval(() => fetch(new URL('/api/salud', url), { mode: 'no-cors', cache: 'no-store' }).then(go).catch(() => {}), 5000);
+</script>`;
+  return `data:text/html;charset=utf-8,${encodeURIComponent(page)}`;
 }
 
 ipcMain.on('go-back', () => mainWindow?.webContents.navigationHistory.goBack());
@@ -250,7 +281,7 @@ if (!app.requestSingleInstanceLock()) {
     if (!(await checkRequestedLicense(env))) return app.exit(1);
     validatingLicense = false;
     try {
-      createWindow(await startServer(env));
+      createWindow(await startServer(env), Boolean(env.ORBIX_URL));
     } catch (error) {
       dialog.showErrorBox('ORBIX no pudo iniciar', error.message);
       app.exit(1);

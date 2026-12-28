@@ -8,7 +8,8 @@ const nextConfig: NextConfig = {
         output: "standalone" as const,
         outputFileTracingExcludes: { "/*": ["desktop/**/*", "tools/**/*", "scripts/**/*", ".env*"] },
       }
-    : {}),
+    // En la web, el botón de migraciones necesita los archivos SQL dentro del servidor publicado.
+    : { outputFileTracingIncludes: { "/api/programador/migraciones": ["./prisma/migrations/**/*"] } }),
   turbopack: {
     root: process.cwd(),
     rules: {

@@ -8,6 +8,7 @@ import {
   labelClass, primaryButton, secondaryButton, shortDate,
 } from "../finance-ui";
 import { Receivables } from "./receivables";
+import { BotonesExportar } from "@/components/exportar";
 
 type Collection = {
   id: number; numeroFactura: string; cliente: string; monto: number; medioPago: string;
@@ -53,6 +54,12 @@ export default function CollectionsPage() {
       <FinanceHeader title="Cobros e Ingresos" subtitle="Registro de pagos recibidos de clientes">
         <button type="button" className={primaryButton} onClick={() => setForm(emptyForm)}><CirclePlus size={16} /> Registrar Cobro</button>
       </FinanceHeader>
+
+      <div className="flex justify-end"><BotonesExportar disabled={!data} informe={() => ({
+        title: "Cobros registrados",
+        tables: [{ headers: ["#", "Factura", "Cliente", "Monto", "Medio de Pago", "Referencia", "Fecha", "Observaciones"], rows: (data?.cobros ?? []).map((row, index) => [index + 1, row.numeroFactura, row.cliente, row.monto.toFixed(2), row.medioPago, row.referencia ?? "", shortDate(row.createdAt), row.observaciones ?? ""]) }],
+        summary: [["Total", `Bs ${decimal(data?.total ?? 0)}`]],
+      })} /></div>
 
       <TableCard
         title="Cobros Registrados"

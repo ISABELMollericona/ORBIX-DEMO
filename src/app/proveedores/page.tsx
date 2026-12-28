@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { exportXlsx } from "@/lib/export-xlsx";
-import { Download, Menu, Pencil, Plus, RefreshCw, X } from "lucide-react";
+import { Download, FileText, Menu, Pencil, Plus, RefreshCw, X } from "lucide-react";
 import { MoreVertical } from "lucide-react";
 import { useTouchLayout } from "@/lib/use-touch-layout";
+import { useExportar, type Informe } from "@/components/exportar";
 
 type Supplier = {
   id: number;
@@ -138,10 +138,11 @@ export default function SuppliersPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...(editingId ? { id: editingId } : {}), ...form }),
       });
-      const result = (await response.json()) as { error?: string };
+      const result = (await response.json()) as { error?: string; message?: string; offline?: boolean };
       if (!response.ok) throw new Error(result.error || "Error al guardar");
       setForm(null);
-      await reload();
+      if (result.offline) window.alert(result.message);
+      else await reload();
     } catch (error) {
       window.alert(error instanceof Error ? error.message : "Error al guardar");
     } finally {
@@ -173,14 +174,12 @@ export default function SuppliersPage() {
     }
   }
 
-  async function exportExcel() {
-    setMenuOpen(false);
-    await exportXlsx(
-      [columns.map((item) => item.label.toUpperCase()), ...visibleSuppliers.map((supplier) => columns.map((item) => supplier[item.key] ?? ""))],
-      "proveedores",
-      "Proveedores",
-    );
-  }
+  const output = useExportar();
+  const informe = (): Informe => ({
+    title: "Proveedores",
+    tables: [{ headers: columns.map((item) => item.label), rows: visibleSuppliers.map((supplier) => columns.map((item) => supplier[item.key] ?? "")) }],
+    summary: [["Proveedores", String(visibleSuppliers.length)], ...(term ? [["Búsqueda", search.trim()] as [string, string]] : [])],
+  });
 
   const update = (key: keyof SupplierForm) => (value: string) => setForm((current) => current && { ...current, [key]: value });
 
@@ -201,8 +200,11 @@ export default function SuppliersPage() {
             </button>
             {menuOpen && (
               <div className="absolute right-0 top-full z-20 mt-1 min-w-48 rounded-md border border-slate-200 bg-white py-1 text-sm shadow-lg">
-                <button type="button" onClick={() => void exportExcel()} className="flex w-full items-center gap-2 px-4 py-2 text-left text-emerald-700 hover:bg-slate-50">
+                <button type="button" onClick={() => { setMenuOpen(false); output.excel(informe); }} className="flex w-full items-center gap-2 px-4 py-2 text-left text-emerald-700 hover:bg-slate-50">
                   <Download size={15} /> Exportar Excel
+                </button>
+                <button type="button" onClick={() => { setMenuOpen(false); output.pdf(informe); }} className="flex w-full items-center gap-2 px-4 py-2 text-left text-emerald-700 hover:bg-slate-50">
+                  <FileText size={15} /> Exportar PDF
                 </button>
                 <button type="button" onClick={() => { setMenuOpen(false); void reload(); }} className="flex w-full items-center gap-2 px-4 py-2 text-left text-emerald-700 hover:bg-slate-50">
                   <RefreshCw size={15} /> Actualizar
@@ -282,6 +284,7 @@ export default function SuppliersPage() {
         </button>
       </div>
 
+      {output.preview}
       {form && (
         <div className="orbix-modal-overlay fixed inset-0 z-[70] grid place-items-center bg-slate-950/55 p-4">
           <section role="dialog" aria-modal="true" aria-labelledby="supplier-title" className="orbix-modal flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl">

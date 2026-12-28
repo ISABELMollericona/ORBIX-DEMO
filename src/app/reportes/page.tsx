@@ -6,6 +6,7 @@ import { datosHtml, f2, informeCartaHtml, notaHtml, totalesHtml, fechaBo } from 
 import { useEffect, useState, type ReactNode } from "react";
 import { useTouchLayout } from "@/lib/use-touch-layout";
 import { stackLabels } from "@/app/reportes/stack-labels";
+import { BotonesExportar, leerTablas, type Informe } from "@/components/exportar";
 import { Banknote, ChevronDown, FileText, LineChart, List, ReceiptText, Trophy, X } from "lucide-react";
 
 const reports = [
@@ -170,18 +171,24 @@ export default function SalesReportsPage() {
 
   const ready = data !== null && data.informe === active;
 
-  function exportCsv() {
-    const table = document.querySelectorAll<HTMLTableElement>("#sales-report table");
-    if (!table.length || !active) return;
-    const csv = [...table]
-      .map((item) => [...item.rows].map((row) => [...row.cells].map((cell) => `"${cell.innerText.replace(/\s+/g, " ").replace(/"/g, '""')}"`).join(",")).join("\r\n"))
-      .join("\r\n\r\n");
-    const url = URL.createObjectURL(new Blob(["﻿", csv], { type: "text/csv;charset=utf-8" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `orbix-${active}.csv`;
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  // Lo que se exporta es el informe en pantalla: las mismas filas, filtros y totales.
+  function informe(): Informe {
+    const container = document.getElementById("sales-report");
+    const totals = [...(container?.querySelectorAll("[data-total]") ?? [])].map((item): [string, string] => {
+      const [label, ...value] = (item.textContent ?? "").split(":");
+      return [label, value.join(":").trim()];
+    });
+    return {
+      title: reports.find((report) => report.id === active)!.label.toUpperCase(),
+      tables: leerTablas(container),
+      summary: [
+        ["Período", `${filters.from.split("-").reverse().join("/")} al ${filters.to.split("-").reverse().join("/")}`],
+        ["Sucursal", data?.branches.find((branch) => String(branch.id) === filters.branch)?.nombre ?? "Todas"],
+        ...(filters.search ? [["Búsqueda", filters.search] as [string, string]] : []),
+        ...(filters.estado && active === "arqueo-cierre" ? [["Estado", filters.estado] as [string, string]] : []),
+        ...totals.filter(([, value]) => value),
+      ],
+    };
   }
 
   const input = "h-8 rounded border border-slate-300 bg-white px-2 text-sm";
@@ -277,7 +284,7 @@ export default function SalesReportsPage() {
                   {data?.branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.nombre}</option>)}
                 </select>
               </label>
-              <button type="button" onClick={exportCsv} disabled={!ready} className="ml-auto h-8 rounded border border-slate-300 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Exportar CSV</button>
+              <BotonesExportar informe={informe} disabled={!ready} className="ml-auto" />
             </div>
             <div id="sales-report" className="min-h-0 flex-1 overflow-auto bg-slate-50 p-3 ga-scroll">
               {error && <p role="alert" className="mb-3 rounded border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</p>}
@@ -309,7 +316,7 @@ function Table({ headers, children }: { headers: string[]; children: ReactNode }
 }
 
 function Totals({ items }: { items: string[] }) {
-  return <div className="mt-2 flex flex-wrap justify-end gap-x-6 gap-y-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800">{items.map((item) => <span key={item}>{item}</span>)}</div>;
+  return <div className="mt-2 flex flex-wrap justify-end gap-x-6 gap-y-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800">{items.map((item) => <span key={item} data-total>{item}</span>)}</div>;
 }
 
 const Empty = ({ text }: { text: string }) => <p className="p-8 text-center text-sm text-slate-500">{text}</p>;

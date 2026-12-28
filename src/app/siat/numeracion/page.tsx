@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { AlertTriangle, Eye, Hash, Search } from "lucide-react";
 import { useShowMore } from "@/components/show-more";
 import { useTouchLayout } from "@/lib/use-touch-layout";
+import { BotonesExportar } from "@/components/exportar";
 
 type Branch = { id: number; nombre: string };
 type Invoice = {
@@ -252,6 +253,10 @@ export default function SiatNumberingPage() {
           </form>
           <label className="gg-check mt-3 flex items-center gap-2 text-xs font-medium text-slate-600"><input type="checkbox" checked={onlyEditable} onChange={(event) => setOnlyEditable(event.target.checked)} className="size-4 accent-emerald-700" /> Mostrar solo renumerables</label>
 
+          <BotonesExportar className="mt-3 justify-end" informe={() => ({
+            title: "Facturas para numeración",
+            tables: [{ headers: ["Número", "Cliente", "Fecha", "Sucursal", "Estado SIAT", "Renumerable", "Monto"], rows: (data?.invoices ?? []).map((invoice) => [invoice.number ?? `Factura #${invoice.id}`, invoice.customer ?? "Consumidor final", dateTime.format(new Date(invoice.date)), invoice.branch, invoice.siatState ?? "SIN REGISTRO", invoice.editable ? "Sí" : "No", invoice.amount.toFixed(2)]) }],
+          })} />
           <div className="gg-table-wrap mt-4 overflow-x-auto">
             {loading ? <p className="py-10 text-center text-sm text-slate-500">Cargando facturas…</p> : (data?.invoices.length ?? 0) === 0 ? <p className="py-10 text-center text-sm text-slate-500">No hay facturas para numerar.</p> : (
               <table className="w-full min-w-[760px] text-left text-sm">

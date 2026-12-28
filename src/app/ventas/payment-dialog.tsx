@@ -3,16 +3,17 @@
 import { useEffect, useRef, useState } from "react";
 import { Banknote, QrCode, X } from "lucide-react";
 import { currentTouchLayout } from "@/lib/use-touch-layout";
+import { leerCatalogo, pedir, type Customer } from "@/lib/offline/ventas-catalogo";
 
 // Réplica del modal "Método de pago" de CHAVIX.
 const documentTypes = ["CI", "CEX", "PAS", "OD", "NIT"] as const;
 
-type Customer = { id: number; nombre: string; tipoDocumento: string; nitCi: string | null; complemento?: string | null; correo?: string | null };
 export type PaymentResult = {
   customerId: number | null;
   /** Nombre escrito sin CI: se guarda en la venta aunque no se registre al cliente. */
   customerName: string;
   customerDocument: string;
+  documentType: string;
   cash: number;
   qr: number;
   /** Importes escritos en dólares (ya sumados en Bs dentro de cash y qr). */
@@ -102,9 +103,14 @@ export function PaymentDialog({
   async function findCustomer() {
     const number = documentNumber.trim();
     if (!number) return null;
-    const response = await fetch(`/api/clientes?column=nitCi&q=${encodeURIComponent(number)}`, { cache: "no-store" });
-    const result = (await response.json()) as { error?: string; customers?: Customer[] };
-    if (!response.ok) throw new Error(result.error || "No se pudieron buscar clientes.");
+    const response = await pedir(`/api/clientes?column=nitCi&q=${encodeURIComponent(number)}`);
+    let result: { error?: string; customers?: Customer[] };
+    if (response) {
+      result = (await response.json()) as typeof result;
+      if (!response.ok) throw new Error(result.error || "No se pudieron buscar clientes.");
+    } else {
+      result = { customers: (await leerCatalogo())?.customers ?? [] };
+    }
     return result.customers?.find((item) => item.nitCi?.toLowerCase() === number.toLowerCase()) ?? null;
   }
 
@@ -157,6 +163,7 @@ export function PaymentDialog({
             setIsNew(true);
             throw new Error("Debe completar el nombre para poder guardar la factura.");
           }
+          // Sin internet el cliente nuevo no frena el cobro: su nombre y CI quedan en la venta.
           const response = await fetch("/api/clientes", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -167,10 +174,14 @@ export function PaymentDialog({
               complemento: complement.trim() || null,
               correo: email.trim() || null,
             }),
-          });
-          const result = (await response.json()) as { error?: string; customer?: Customer };
-          if (!response.ok || !result.customer) throw new Error(result.error || "No se pudo registrar el cliente");
-          selected = result.customer;
+          }).catch(() => null);
+          if (response && response.status < 500) {
+            const result = (await response.json()) as { error?: string; offline?: boolean; customer?: Customer };
+            if (!result.offline) {
+              if (!response.ok || !result.customer) throw new Error(result.error || "No se pudo registrar el cliente");
+              selected = result.customer;
+            }
+          }
         }
         setCustomer(selected);
       } catch (customerError) {
@@ -183,7 +194,8 @@ export function PaymentDialog({
     onConfirm({
       customerId: selected?.id ?? null,
       customerName: selected?.nombre ?? name.trim().toUpperCase(),
-      customerDocument: selected?.nitCi ?? "",
+      customerDocument: selected?.nitCi ?? number.toUpperCase(),
+      documentType,
       cash,
       qr,
       cashUsd: round(amount(cashUsd)),

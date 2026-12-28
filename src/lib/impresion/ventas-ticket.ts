@@ -7,7 +7,7 @@ import { numeroEnLetras } from "./letras";
 import { descuentosComprobante, LEY, LEY_OFF, LEY_ON, type ComprobanteCarta } from "./ventas-carta";
 
 /** dd/mm/aaaa hh:mm AM/PM en hora de Bolivia. */
-function fechaTicket(value: string) {
+export function fechaTicket(value: string) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "No registrada";
   const local = new Date(date.getTime() - 4 * 3600_000);
@@ -16,7 +16,7 @@ function fechaTicket(value: string) {
   return `${two(local.getUTCDate())}/${two(local.getUTCMonth() + 1)}/${local.getUTCFullYear()} ${two(hour % 12 || 12)}:${two(local.getUTCMinutes())} ${hour < 12 ? "AM" : "PM"}`;
 }
 
-const css = (width: number) => `*{margin:0;padding:0;box-sizing:border-box;color:#000}
+export const ticketCss = (width: number) => `*{margin:0;padding:0;box-sizing:border-box;color:#000}
 html{background:#fff}body{font-family:'Courier New',Courier,monospace;font-size:12px;font-weight:bold;width:${width}mm;margin:0 auto;padding:10px 5mm;background:#fff}
 .ticket-header{text-align:center;margin-bottom:4px}.ticket-header h2{font-family:Arial,Helvetica,sans-serif;font-weight:900;font-size:16px;margin-bottom:1px}.ticket-header p{font-size:10px;line-height:1.2}.ticket-header img{max-width:100px;max-height:100px;margin-bottom:4px}
 .ticket-header .business-name{font-family:Arial,Helvetica,sans-serif;font-size:11px;margin-bottom:2px}.ticket-header .branch{font-size:11px}
@@ -55,7 +55,7 @@ export function comprobanteTicketHtml(doc: ComprobanteCarta, emp: EmpresaCarta, 
 <div>Unidad de Medida: ${esc(d.producto.unidadMedida?.nombre ?? "Unidad")}</div>${d.esBonificacion ? "<div>BONIFICACIÓN</div>" : ""}
 <table><tr><td class="quantity">${f2(d.cantidad, 2)} X ${f2(d.precioUnitario, dec)} - ${f2(lineas[index], dec)}</td><td class="subtotal">${f2(d.subtotal, dec)}</td></tr></table></div>`).join("");
 
-  return `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>${esc(`${esNota ? "Nota de venta" : "Factura"} ${numero}`)}</title><style>${css(widthMm)}</style></head><body><div class="ticket">
+  return `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>${esc(`${esNota ? "Nota de venta" : "Factura"} ${numero}`)}</title><style>${ticketCss(widthMm)}</style></head><body><div class="ticket">
 <div class="ticket-header">
 ${logo ? `<div><img src="${esc(logo)}" alt="Logo" onerror="this.parentNode.remove()"></div>` : ""}
 <h2>${titulo}</h2>

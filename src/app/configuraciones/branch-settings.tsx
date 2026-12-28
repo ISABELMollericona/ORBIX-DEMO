@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Building2, Pencil, Plus, Search, Users, Warehouse, X } from "lucide-react";
 import { useTouchLayout } from "@/lib/use-touch-layout";
+import { BotonesExportar } from "@/components/exportar";
 
 type Branch = {
   id: number;
@@ -285,6 +286,10 @@ export function BranchSettingsSection() {
               className="h-10 w-full rounded-lg border border-slate-200 pl-9 pr-3 text-sm"
             />
           </label>
+          <BotonesExportar informe={() => ({
+            title: "Sucursales y almacenes",
+            tables: [{ headers: ["ID", "Nombre", "Tipo", "Código SIN", "Dirección", "Teléfono", "Municipio", "Usuarios", "Estado"], rows: visibleBranches.map((branch) => [branch.id, branch.nombre, branch.tipo === "ALMACEN" ? "Almacén" : "Sucursal", branch.tipo === "ALMACEN" ? "" : branch.codigoSin ?? "", branch.direccion ?? "", branch.telefono ?? "", branch.municipio ?? "", branch.usersCount, branch.estado === 1 ? "Activa" : "Inactiva"]) }],
+          })} />
         </div>
         {loading ? (
           <p className="px-5 py-10 text-sm text-slate-500">Cargando ubicaciones…</p>

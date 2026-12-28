@@ -7,6 +7,8 @@ import { useCallback, useEffect, useState } from "react";
 import { useTouchLayout } from "@/lib/use-touch-layout";
 import { stackLabels } from "@/app/reportes/stack-labels";
 import { ClipboardList, Lightbulb, Menu, Printer, Scissors } from "lucide-react";
+import { BotonesExportar } from "@/components/exportar";
+import { exportXlsxTables } from "@/lib/export-xlsx";
 
 type Item = {
   productId: number;
@@ -253,24 +255,12 @@ export default function CreditDebitNotesPage() {
 
   function exportExcel() {
     setMenuOpen(false);
-    const rows = [
-      ["NIT/CI/CEX", header.nit],
-      ["Nombre/Razón Social", header.nombre],
-      ["Factura No", header.facturaNo],
-      ["Nota No", header.notaNo],
-      [],
-      ["Nombre Comercial", "Cantidad", "Precio Unit.", "Sub Total"],
-      ...returns.map((line) => [line.nombre, line.devolver, line.precio.toFixed(2), returnSubtotal(line).toFixed(2)]),
-      [],
-      ["Total Bs", returnTotal.toFixed(2)],
-    ];
-    const csv = rows.map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(",")).join("\r\n");
-    const url = URL.createObjectURL(new Blob(["﻿", csv], { type: "text/csv;charset=utf-8" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `nota-credito-${header.notaNo || "borrador"}.csv`;
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    void exportXlsxTables(
+      [{ headers: ["Nombre Comercial", "Cantidad", "Precio Unit.", "Sub Total"], rows: returns.map((line) => [line.nombre, line.devolver, line.precio.toFixed(2), returnSubtotal(line).toFixed(2)]) }],
+      `nota-credito-${header.notaNo || "borrador"}`,
+      "Nota",
+      [["NIT/CI/CEX", header.nit], ["Nombre/Razón Social", header.nombre], ["Factura No", header.facturaNo], ["Nota No", header.notaNo], ["Total Bs", returnTotal.toFixed(2)]],
+    );
   }
 
   function printNote() {
@@ -479,6 +469,17 @@ export default function CreditDebitNotesPage() {
               </select>}
               <input aria-label="Buscar" placeholder={phone ? "Buscar nota, factura, NIT o nombre" : "Buscar"} value={filters.buscar} onChange={(event) => setFilters((current) => ({ ...current, buscar: event.target.value }))} className={input} />
             </div>
+            <BotonesExportar className="justify-end" informe={() => {
+              const nota = panelTab === "nota";
+              return {
+                title: nota ? "Notas de crédito/débito" : "Facturas para nota de crédito",
+                tables: [{
+                  headers: nota ? ["Nro. Nota", "Fecha Emisión", "Nro. Factura", "Fecha Factura", "NIT", "Nombre Fiscal"] : ["Nro. Factura", "Fecha Factura", "NIT", "Nombre Fiscal", "Total"],
+                  rows: panelRows.map((row) => nota ? [row.nroNota ?? "", day(row.fechaEmision), row.facturaNo ?? "", day(row.fechaFactura), row.nit ?? "", row.nombre ?? ""] : [row.facturaNo ?? "", day(row.fechaFactura), row.nit ?? "", row.nombre ?? "", row.total?.toFixed(2) ?? ""]),
+                }],
+                summary: [["Desde", filters.desde || "-"], ["Hasta", filters.hasta || "-"], ...(filters.buscar.trim() ? [["Búsqueda", filters.buscar.trim()] as [string, string]] : [])],
+              };
+            }} />
             <div className="max-h-[55vh] overflow-auto rounded border border-slate-200 ga-scroll">
               <table className="w-full text-left text-[10px] ga-stack" style={stackLabels([...(panelTab === "nota" ? ["Nro. Nota", "Fecha Emisión", "Nro. Factura", "Fecha Factura", "NIT", "Nombre Fiscal"] : ["Nro. Factura", "Fecha Factura", "NIT", "Nombre Fiscal", "Total"]), "Acción"])}>
                 <thead className="sticky top-0 bg-[var(--orbix-brand)] text-white">
