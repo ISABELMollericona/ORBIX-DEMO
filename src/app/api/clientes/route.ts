@@ -72,7 +72,8 @@ export async function GET(request: Request) {
       ...(searchFilter ?? {}),
     },
     orderBy: { id: "desc" },
-    take: 500,
+    // El archivo lleva todos; la pantalla, los últimos 500.
+    take: new URL(request.url).searchParams.get("exportar") === "1" ? undefined : 500,
     select: {
       id: true,
       nombre: true,

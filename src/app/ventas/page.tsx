@@ -418,8 +418,10 @@ export default function PointOfSalePage() {
         products?: Product[];
         salesConfig?: SalesConfiguration;
       };
-      setCashClosed(response.status === 409);
-      if (response.status === 409) return;
+      // El 409 es «sin caja», salvo cuando la caja está abierta en otra sucursal: ese aviso se muestra tal cual.
+      const sinCaja = response.status === 409 && !result.error?.includes("otra sucursal");
+      setCashClosed(sinCaja);
+      if (sinCaja) return;
       if (!response.ok) throw new Error(result.error || "No se pudieron cargar los productos.");
       setProducts(result.products ?? []);
       if (result.salesConfig) setSalesConfiguration(result.salesConfig);

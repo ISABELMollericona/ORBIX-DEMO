@@ -89,6 +89,8 @@ export async function GET(request: Request) {
   if (report !== "general" && report !== "es") return fail("Informe inválido.", 400);
 
   const category = id(params.get("categoria"));
+  // El archivo lleva todos los productos; la pantalla, los primeros 5.000.
+  const todos = params.get("exportar") === "1";
   const [products, brands, stock] = await Promise.all([prisma.producto.findMany({
     where: {
       controlInventario: true,
@@ -98,7 +100,7 @@ export async function GET(request: Request) {
       ...(category ? { OR: [{ subcategoria: { idCategoria: category } }, { idSubcategoria: null, idCategoria: category }] } : {}),
     },
     orderBy: { nombre: "asc" },
-    take: 5_000,
+    take: todos ? undefined : 5_000,
     select: {
       id: true,
       codigo: true,
@@ -143,7 +145,7 @@ export async function GET(request: Request) {
     prisma.movimientoInventario.findMany({
       where: {
         sucursalId: branchId,
-        idProducto: { in: ids },
+        idProducto: todos ? undefined : { in: ids },
         // Sin fecha final: lo posterior al rango sirve para calcular la cantidad anterior.
         ...movementDateWhere(from),
       },
@@ -151,7 +153,7 @@ export async function GET(request: Request) {
     }),
     prisma.lote.groupBy({
       by: ["idProducto"],
-      where: { sucursalId: branchId, idProducto: { in: ids }, fechaVencimiento: { gte: new Date(`${day}T00:00:00.000Z`) } },
+      where: { sucursalId: branchId, idProducto: todos ? undefined : { in: ids }, fechaVencimiento: { gte: new Date(`${day}T00:00:00.000Z`) } },
       _min: { fechaVencimiento: true },
     }),
   ]);

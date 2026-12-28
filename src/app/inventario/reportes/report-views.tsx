@@ -6,7 +6,7 @@ import { Pencil, Plus, Search } from "lucide-react";
 import { ProductEditDialogLauncher } from "@/components/product-edit-dialog-launcher";
 import { toast } from "@/lib/notify";
 import { useTouchLayout } from "@/lib/use-touch-layout";
-import { BotonesExportar, type Informe } from "@/components/exportar";
+import { BotonesExportar, type FuenteInforme, type Informe } from "@/components/exportar";
 
 export type ReportOptions = {
   company: string;
@@ -34,6 +34,15 @@ function periodStart(period: string) {
 
 const text = (row: Row, column: Column) => (column.money ? Number(row[column.key]).toFixed(2) : String(row[column.key] ?? ""));
 
+async function fetchReport(search: string) {
+  const response = await fetch(`/api/inventario/reportes?${search}`, { cache: "no-store" });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || "No se pudo consultar el informe.");
+  // CHAVIX muestra el vencimiento como dd/mm/aaaa.
+  const rows: Row[] = (result.rows ?? []).map((row: Row) => (typeof row.vencimiento === "string" && /^\d{4}-\d{2}-\d{2}$/.test(row.vencimiento) ? { ...row, vencimiento: row.vencimiento.split("-").reverse().join("/") } : row));
+  return { rows, expired: (result.expired ?? 0) as number };
+}
+
 function useReport(query: URLSearchParams | null, version: number) {
   const [rows, setRows] = useState<Row[]>([]);
   const [expired, setExpired] = useState(0);
@@ -45,14 +54,11 @@ function useReport(query: URLSearchParams | null, version: number) {
     let active = true;
     const timer = window.setTimeout(() => {
       setLoading(true);
-      void fetch(`/api/inventario/reportes?${search}`, { cache: "no-store" })
-        .then(async (response) => {
-          const result = await response.json();
-          if (!response.ok) throw new Error(result.error || "No se pudo consultar el informe.");
+      void fetchReport(search)
+        .then((result) => {
           if (!active) return;
-          // CHAVIX muestra el vencimiento como dd/mm/aaaa.
-          setRows((result.rows ?? []).map((row: Row) => (typeof row.vencimiento === "string" && /^\d{4}-\d{2}-\d{2}$/.test(row.vencimiento) ? { ...row, vencimiento: row.vencimiento.split("-").reverse().join("/") } : row)));
-          setExpired(result.expired ?? 0);
+          setRows(result.rows);
+          setExpired(result.expired);
         })
         .catch((error: unknown) => toast(error instanceof Error ? error.message : "No se pudo consultar el informe.", "error"))
         .finally(() => { if (active) setLoading(false); });
@@ -113,7 +119,7 @@ function ReportTable({ columns, rows, loading, selected, onSelect }: {
   );
 }
 
-function Actions({ informe, children }: { informe: () => Informe; children?: ReactNode }) {
+function Actions({ informe, children }: { informe: FuenteInforme; children?: ReactNode }) {
   return (
     <div className="flex flex-wrap gap-2">
       {children}
@@ -175,14 +181,18 @@ export function StockReport({ kind, branch, options }: { kind: "general" | "es";
   // En el celular no hay selector de columna: se busca por código, nombre, marca y código de barras.
   const mobile = useTouchLayout() === "mobile";
   const searchColumns = mobile ? ["codigo", "nombre", "marca", "codigoBarras"] : [column];
-  const shown = rows.filter((row) => [search, other].every((term) => {
+  const matchesSearch = (row: Row) => [search, other].every((term) => {
     const needle = term.trim().toLowerCase();
     return !needle || searchColumns.some((key) => String(row[key] ?? "").toLowerCase().includes(needle));
-  }));
-  const sum = (key: string) => shown.reduce((total, row) => total + Number(row[key] ?? 0), 0);
-  const summary: [string, string][] = movements
-    ? [["Productos", String(shown.length)], ["Cantidad", sum("actual").toFixed(2)], ["Costo", sum("totalCosto").toFixed(2)]]
-    : [["Productos", String(shown.length)], ["TOTAL Precio Compra", sum("totalCompra").toFixed(2)]];
+  });
+  const shown = rows.filter(matchesSearch);
+  const summaryOf = (list: Row[]): [string, string][] => {
+    const sum = (key: string) => list.reduce((total, row) => total + Number(row[key] ?? 0), 0);
+    return movements
+      ? [["Productos", String(list.length)], ["Cantidad", sum("actual").toFixed(2)], ["Costo", sum("totalCosto").toFixed(2)]]
+      : [["Productos", String(list.length)], ["TOTAL Precio Compra", sum("totalCompra").toFixed(2)]];
+  };
+  const summary = summaryOf(shown);
   // En el archivo van los filtros con los que se consultó y los textos buscados.
   const filtersText: [string, string][] = [
     ...(applied.marca ? [["Marca", options.brands.find((item) => String(item.id) === applied.marca)?.nombre ?? ""] as [string, string]] : []),
@@ -191,7 +201,10 @@ export function StockReport({ kind, branch, options }: { kind: "general" | "es";
     ...(movements ? [["Período", `${applied.inicio.split("-").reverse().join("/")} al ${applied.fin.split("-").reverse().join("/")}`] as [string, string]] : [["Fecha", applied.inicio.split("-").reverse().join("/")] as [string, string]]),
     ...([search, other].filter(Boolean).length ? [["Búsqueda", [search, other].filter(Boolean).join(" · ")] as [string, string]] : []),
   ];
-  const informe = () => report(movements ? "Ingresos y Salidas" : "Inventario General", columns, shown, [...filtersText, ...summary]);
+  const informe = async () => {
+    const all = (await fetchReport(`${query}&exportar=1`)).rows.filter(matchesSearch);
+    return report(movements ? "Ingresos y Salidas" : "Inventario General", columns, all, [...filtersText, ...summaryOf(all)]);
+  };
   const select = (key: "marca" | "categoria" | "subcategoria", title: string, items: { id: number; nombre: string }[]) => (
     <label className={`${label} min-w-36 flex-1`}>
       {title}:

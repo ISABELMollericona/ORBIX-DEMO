@@ -65,7 +65,7 @@ export default function CustomersPage() {
   const [hiddenColumns, setHiddenColumns] = useState<string[]>([]);
   const [columnsMenuOpen, setColumnsMenuOpen] = useState(false);
 
-  const visibleCustomers = customers.filter((customer) => {
+  const matchesSearch = (customer: Customer) => {
     const term = search.trim().toLocaleLowerCase();
     if (!term) return true;
     const searchableColumns = column && touchLayout !== "mobile"
@@ -73,8 +73,21 @@ export default function CustomersPage() {
       : customerColumns;
     const values = searchableColumns.map((item) => item.value(customer));
     return values.some((value) => value.toLocaleLowerCase().includes(term));
-  });
+  };
+  const visibleCustomers = customers.filter(matchesSearch);
   const visibleColumns = customerColumns.filter((item) => !hiddenColumns.includes(item.id));
+
+  async function exportReport() {
+    const response = await fetch("/api/clientes?includeInactive=1&exportar=1", { cache: "no-store" });
+    const result = (await response.json()) as { error?: string; customers?: Customer[] };
+    if (!response.ok) throw new Error(result.error || "No se pudieron cargar clientes.");
+    const rows = (result.customers ?? []).filter(matchesSearch);
+    return {
+      title: "Clientes",
+      tables: [{ headers: visibleColumns.map((item) => item.title), rows: rows.map((customer) => visibleColumns.map((item) => item.value(customer))) }],
+      summary: [["Clientes", String(rows.length)], ...(search.trim() ? [["Búsqueda", search.trim()] as [string, string]] : [])] as [string, string][],
+    };
+  }
 
   async function loadCustomers() {
     const response = await fetch("/api/clientes?includeInactive=1", { cache: "no-store" });
@@ -288,11 +301,7 @@ export default function CustomersPage() {
               placeholder="Buscar"
               className="customers-search-input h-7 min-w-0 flex-1 border border-slate-300 px-2 text-[11px] outline-none focus:border-[var(--orbix-brand)]"
             />
-            <BotonesExportar className="[&>button]:h-7 [&>button]:px-2 [&>button]:text-[11px]" disabled={loading} informe={() => ({
-              title: "Clientes",
-              tables: [{ headers: visibleColumns.map((item) => item.title), rows: visibleCustomers.map((customer) => visibleColumns.map((item) => item.value(customer))) }],
-              summary: [["Clientes", String(visibleCustomers.length)], ...(search.trim() ? [["Búsqueda", search.trim()] as [string, string]] : [])],
-            })} />
+            <BotonesExportar className="[&>button]:h-7 [&>button]:px-2 [&>button]:text-[11px]" disabled={loading} informe={exportReport} />
             <div className="customers-columns-menu relative">
               <button
                 type="button"
