@@ -1,7 +1,7 @@
 'use strict';
 
 // Licencia por solicitud (diseño simple, igual que el .apk):
-//   el equipo manda sus datos a POST {URL}/solicitar-licencia y el servidor solo responde {aceptado}.
+//   el equipo manda sus datos a POST {URL}/solicitar-licencia; el dueño lo aprueba en el panel.
 //   Sin planes, vencimientos ni firmas. El pedido aceptado se recuerda en licencia-solicitud.json.
 //
 // ┌──────────────────────────────────────────────────────────────────────────┐
@@ -28,7 +28,9 @@ function serverUrl(env = {}, bakedFile = path.join(__dirname, 'licencia-servidor
   return String(baked.url || env.LICENCIA_URL || process.env.LICENCIA_URL || '').replace(/\/+$/, '');
 }
 
-async function requestLicense({ url, fingerprint, version = '', fetchImpl = fetch }) {
+const GRACIA = 5 * 86_400_000; // sin internet, un equipo ya aprobado sigue entrando
+
+async function requestLicense({ url, fingerprint, version = '', nombre = '', fetchImpl = fetch, espera = 60000 }) {
   const response = await fetchImpl(`${url}/solicitar-licencia`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -37,8 +39,9 @@ async function requestLicense({ url, fingerprint, version = '', fetchImpl = fetc
       identificador: fingerprint,
       modelo: `${os.hostname()} · ${os.platform()} ${os.release()}`,
       version,
+      nombre,
     }),
-    signal: AbortSignal.timeout(60000), // el plan gratuito de Render tarda ~1 min en despertar
+    signal: AbortSignal.timeout(espera),
   });
   if (!response.ok) throw new Error(`El servidor respondió HTTP ${response.status}.`);
   const data = await response.json();
@@ -52,19 +55,35 @@ async function requestLicense({ url, fingerprint, version = '', fetchImpl = fetc
 async function checkLicense({ directory, env, fingerprint, ask, version, fetchImpl }) {
   if (!isActive(env)) return { ok: true, skipped: true };
   const file = path.join(directory, 'licencia-solicitud.json');
+  const url = serverUrl(env);
+  const guardar = () => fs.writeFileSync(file, JSON.stringify({ identificador: fingerprint, fecha: new Date().toISOString() }, null, 2));
+  let previo = null;
   try {
-    if (JSON.parse(fs.readFileSync(file, 'utf8')).identificador === fingerprint) return { ok: true };
+    const dato = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (dato.identificador === fingerprint) previo = dato;
   } catch { /* aún no solicitada */ }
 
-  const url = serverUrl(env);
   let message = 'Este equipo todavía no tiene licencia.';
+  if (previo) {
+    // Ya aprobado antes: se vuelve a consultar para respetar una suspensión.
+    try {
+      const actual = await requestLicense({ url, fingerprint, version, fetchImpl, espera: 8000 });
+      if (actual.aceptado) { guardar(); return { ok: true }; }
+      fs.rmSync(file, { force: true });
+      message = actual.mensaje || message;
+    } catch {
+      if (Date.now() - Date.parse(previo.fecha) < GRACIA) return { ok: true };
+      message = 'No se pudo comprobar la licencia. Conéctese a internet y vuelva a intentarlo.';
+    }
+  }
   for (;;) {
-    if (!(await ask(message))) return { ok: false, message: 'Solicitud de licencia cancelada.' };
+    const nombre = await ask(message);
+    if (nombre === false) return { ok: false, message: 'Solicitud de licencia cancelada.' };
     if (!url) { message = 'Falta la dirección del servidor de licencias (LICENCIA_URL).'; continue; }
     try {
-      const result = await requestLicense({ url, fingerprint, version, fetchImpl });
+      const result = await requestLicense({ url, fingerprint, version, nombre: typeof nombre === 'string' ? nombre : '', fetchImpl });
       if (result.aceptado) {
-        fs.writeFileSync(file, JSON.stringify({ identificador: fingerprint, fecha: new Date().toISOString() }, null, 2));
+        guardar();
         return { ok: true, message: result.mensaje };
       }
       message = result.mensaje || 'El servidor no aceptó la solicitud.';

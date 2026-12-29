@@ -226,14 +226,15 @@ function askLicenseKey(message) {
     const escape = (text) => String(text).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
     const page = `<meta charset="utf-8"><title>Licencia de ORBIX</title><body style="font:14px Segoe UI,sans-serif;margin:24px;color:#222">
 <h3 style="margin:0 0 8px">Licencia de ORBIX</h3><p id="m" style="margin:0 0 18px">${escape(message)}</p>
-<button id="b" onclick="this.disabled=true;this.textContent='Enviando…';document.title='solicitar'" style="padding:10px 20px">Solicitar licencia</button>
+<input id="n" maxlength="120" placeholder="Nombre de este equipo (ej. Caja 1)" aria-label="Nombre de este equipo" style="display:block;width:100%;box-sizing:border-box;padding:9px;margin:0 0 12px">
+<button id="b" onclick="this.disabled=true;this.textContent='Enviando…';document.title='solicitar:'+encodeURIComponent(document.getElementById('n').value)" style="padding:10px 20px">Solicitar licencia</button>
 <button onclick="document.title='salir'" style="padding:10px 20px">Salir</button>`;
-    const win = new BrowserWindow({ width: 460, height: 260, resizable: false, minimizable: false, autoHideMenuBar: true, title: 'Licencia de ORBIX' });
+    const win = new BrowserWindow({ width: 460, height: 320, resizable: false, minimizable: false, autoHideMenuBar: true, title: 'Licencia de ORBIX' });
     let answered = false;
     const finish = (value) => { if (answered) return; answered = true; resolve(value); if (!win.isDestroyed()) win.destroy(); };
     // La página responde cambiando su título (los data: URL no admiten #fragmentos).
     win.webContents.on('page-title-updated', (event, title) => {
-      if (title === 'solicitar') finish(true);
+      if (title.startsWith('solicitar:')) finish(decodeURIComponent(title.slice(10)).trim());
       else if (title === 'salir') finish(false);
     });
     win.on('closed', () => finish(false));
