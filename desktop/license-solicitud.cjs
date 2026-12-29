@@ -9,7 +9,7 @@
 // │  (ni huella local ni pantalla de solicitud). Para encenderla: ponerlo en   │
 // │  true aquí, o ORBIX_LICENCIA_ACTIVA=1 en orbix.env / entorno.              │
 // └──────────────────────────────────────────────────────────────────────────┘
-const LICENCIA_ACTIVA = false;
+const LICENCIA_ACTIVA = true;
 
 const fs = require('fs');
 const os = require('os');
