@@ -6,7 +6,7 @@ import { useEffect } from "react";
 // superior): se mide cuánto sobra y se achican las tablas, que son las únicas que se desplazan.
 // Si la pantalla no tiene tabla, o ni así entra, se desplaza como siempre.
 
-const MINIMO = 170;
+const MINIMO = 150;
 const MARCA = "data-alto-ajustado";
 const FIJO = "data-alto-fijo";
 // Paneles de alto fijo de las pantallas de trabajo: h-[calc(100vh-210px)] y parecidos.
