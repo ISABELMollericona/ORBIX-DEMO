@@ -8,7 +8,7 @@ export async function leerConfiguracionVenta() {
     where: {
       clave: {
         in: [
-          "factura_descuento_por_producto", "factura_mostrar_precio_compra", "siat_tipo_cambio",
+          "factura_descuento_por_producto", "factura_mostrar_precio_compra", "siat_tipo_cambio", "vender_vencidos",
           "nombre_comercial", "razon_social", "nit", "direccion", "telefono",
           "empresa_nombre_negocio", "empresa_nombre", "empresa_nit", "empresa_direccion", "empresa_telefono",
         ],
@@ -22,6 +22,7 @@ export async function leerConfiguracionVenta() {
   return {
     productDiscountEnabled: configuration.get("factura_descuento_por_producto") === "1",
     purchasePriceEnabled: configuration.get("factura_mostrar_precio_compra") === "1",
+    sellExpired: configuration.get("vender_vencidos") === "1",
     exchangeRate: Number(configuration.get("siat_tipo_cambio")) > 0 ? Number(configuration.get("siat_tipo_cambio")) : 1,
     company: {
       nombre: setting("nombre_comercial", "empresa_nombre_negocio") || setting("razon_social", "empresa_nombre"),
@@ -37,6 +38,7 @@ export async function leerProductosVenta(
   where: Prisma.ProductoWhereInput,
   take?: number,
 ) {
+  const sellExpired = (await prisma.configuracion.findUnique({ where: { clave: "vender_vencidos" } }))?.valor === "1";
   const products = await prisma.producto.findMany({
     where: { estado: "ACTIVO", soloCompra: false, ...where },
     orderBy: { nombre: "asc" },
@@ -68,7 +70,7 @@ export async function leerProductosVenta(
         select: { cantidadDisponible: true },
       },
       lotes: {
-        where: { sucursalId, estado: "ACTIVO" },
+        where: { sucursalId, estado: { in: sellExpired ? ["ACTIVO", "VENCIDO"] : ["ACTIVO"] } },
         orderBy: { fechaVencimiento: "asc" },
         select: {
           id: true,

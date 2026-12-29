@@ -31,6 +31,7 @@ export type Product = {
 export type SalesConfiguration = {
   productDiscountEnabled: boolean;
   purchasePriceEnabled: boolean;
+  sellExpired?: boolean;
   exchangeRate: number;
   company: { nombre: string; nit: string; direccion: string; telefono: string };
 };
@@ -111,8 +112,10 @@ export async function leerCatalogo(): Promise<Catalogo | null> {
 const round = (value: number) => Math.round(value * 1000) / 1000;
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/La_Paz" }).format(new Date());
 
-/** Descuenta como el servidor: primero lo que no tiene lote y luego lo que vence antes. */
-export function sell(products: Product[], items: SoldItem[]) {
+export const loteVencido = (lot: Lot) => lot.vence !== null && lot.vence <= today();
+
+/** Descuenta como el servidor: primero lo que no tiene lote y luego lo que vence antes (los vencidos, al final). */
+export function sell(products: Product[], items: SoldItem[], sellExpired = false) {
   const byId = new Map(products.map((product) => [product.id, product]));
   for (const item of items) {
     const product = byId.get(item.productId);
@@ -120,9 +123,9 @@ export function sell(products: Product[], items: SoldItem[]) {
     const lots = product.lotes.map((lot) => ({ ...lot }));
     let pending = item.quantity;
     if (!item.lotId) pending -= Math.min(pending, Math.max(0, product.disponible - lots.reduce((sum, lot) => sum + lot.cantidad, 0)));
-    for (const lot of lots) {
+    for (const lot of [...lots].sort((left, right) => Number(loteVencido(left)) - Number(loteVencido(right)))) {
       if (pending <= 0) break;
-      if (item.lotId ? lot.id !== item.lotId : lot.vence !== null && lot.vence <= today()) continue;
+      if (item.lotId ? lot.id !== item.lotId : !sellExpired && loteVencido(lot)) continue;
       const used = Math.min(lot.cantidad, pending);
       lot.cantidad = round(lot.cantidad - used);
       pending = round(pending - used);
@@ -141,7 +144,7 @@ export function sell(products: Product[], items: SoldItem[]) {
 
 export async function descontarStock(items: SoldItem[]) {
   try {
-    await transact("readwrite", (saved) => saved && { ...saved, products: sell(saved.products, items) });
+    await transact("readwrite", (saved) => saved && { ...saved, products: sell(saved.products, items, saved.salesConfig.sellExpired) });
   } catch {
     // La venta ya está guardada; la copia se corrige en la próxima descarga.
   }
@@ -169,7 +172,7 @@ async function download() {
     await transact("readwrite", (saved) => saved && { ...saved, cajaCerrada: true });
   } else {
     const empresa = await fetchEmpresaImpresion();
-    const products = sell(result.products, await unsentItems(result.userId));
+    const products = sell(result.products, await unsentItems(result.userId), result.salesConfig.sellExpired);
     await transact("readwrite", (saved) => ({
       usuarioId: result.userId!,
       actualizado: new Date().toISOString(),

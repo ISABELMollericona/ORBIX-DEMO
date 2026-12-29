@@ -62,7 +62,7 @@ async function canViewPage(userId: number, modules: string[]) {
   return identity.esAdmin || modules.some((slug) => identity.permissions.has(`${slug}:VER`));
 }
 
-function htmlError(code: 403 | 503, message: string) {
+function htmlError(code: 503, message: string) {
   return new NextResponse(errorPage(code, message), {
     status: code,
     headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
@@ -142,10 +142,10 @@ export async function proxy(request: NextRequest) {
       return htmlError(503, "El sistema no está disponible en este momento. Inténtalo en unos minutos.");
     }
     if (!allowed) {
-      const message = modules.includes("usuariosyroles") && pathname === "/usuarios"
-        ? "No tienes permiso para acceder a Usuarios y Roles."
-        : "No tienes permiso para acceder a este módulo.";
-      return htmlError(403, message);
+      // El aviso se muestra dentro del sistema, con su menú.
+      const denied = new URL("/sin-permiso", request.url);
+      if (pathname === "/usuarios") denied.searchParams.set("de", "usuarios");
+      return NextResponse.redirect(denied);
     }
     return NextResponse.next();
   }

@@ -103,13 +103,28 @@ async function navegacionInterna(request) {
   return (await fallida(response)) ? Response.error() : response;
 }
 
-function paginaSinConexion() {
+// Menú lateral del sistema en versión corta; en el inicio de sesión no va.
+const MENU_SIN_CONEXION = `<aside><a class="marca" href="/"><img src="/orbix-logo.png" alt="ORBIX"></a>
+<a href="/">Inicio</a><a href="/ventas">Facturación</a><a href="/caja">Caja y Arqueo</a></aside>`;
+
+function paginaSinConexion(_respuesta, conMenu = true) {
   const html = `<!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ORBIX — Sin conexión</title>
 <style>
 *{margin:0;padding:0;box-sizing:border-box}html,body{height:100%}
 body{font-family:system-ui,'Segoe UI',sans-serif;background:#eef2f5;color:#1f2d3a;display:flex;flex-direction:column}
+.cuerpo{flex:1;display:flex;min-height:0}
+aside{width:250px;flex:none;background:#0b0f24;color:#dbe1ee;padding:12px}
+aside a{display:block;margin:0 0 4px;padding:11px 14px;border-radius:8px;background:transparent;color:inherit;font-weight:600;font-size:14px;text-decoration:none}
+aside a:hover{background:#1b2140}
+aside .marca,aside .marca:hover{background:#a81f38;text-align:center;margin-bottom:16px;padding:8px}
+aside .marca img{height:26px;width:auto;vertical-align:middle}
+@media(max-width:1023px){
+  .cuerpo{flex-direction:column}
+  aside{width:auto;display:flex;flex-wrap:wrap;gap:4px;align-items:center;padding:8px}
+  aside a,aside .marca{margin:0;padding:9px 12px}
+}
 .bar{display:none;-webkit-app-region:drag;justify-content:flex-end;height:36px;background:#1a2836}
 .bar button{-webkit-app-region:no-drag;background:none;border:0;color:#c9d6e2;width:42px;cursor:pointer}
 main{flex:1;display:flex;align-items:center;justify-content:center;padding:24px 16px}
@@ -119,12 +134,12 @@ a,.card button{display:inline-block;margin:4px;padding:11px 20px;border-radius:8
 .card button{background:#dc2626;color:#fff}
 </style></head><body>
 <div class="bar" id="bar"><button onclick="electronAPI.minimize()" title="Minimizar">&#8211;</button><button onclick="electronAPI.maximize()" title="Maximizar">&#9633;</button><button onclick="electronAPI.close()" title="Cerrar">&#10005;</button></div>
-<main><div class="card">
+<div class="cuerpo">${conMenu ? MENU_SIN_CONEXION : ""}<main><div class="card">
 <h1>Sin conexión</h1>
 <p>Esta pantalla todavía no está guardada en este equipo, por eso no se puede abrir sin internet.<br>Lo que ya registraste sin conexión no se pierde: se enviará solo cuando vuelva.</p>
 <button type="button" onclick="location.reload()">Reintentar</button><a href="/">Ir al inicio</a>
 <p style="margin:16px 0 0;font-size:12px">Se volverá a intentar solo.</p>
-</div></main>
+</div></main></div>
 <script>
 if(window.electronAPI)document.getElementById('bar').style.display='flex';
 setInterval(function(){fetch('/api/salud',{cache:'no-store'}).then(function(r){if(r.ok)location.reload()}).catch(function(){})},10000);
@@ -167,7 +182,7 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(navegacionInterna(request));
   } else if (request.mode === "navigate") {
     if (path.startsWith("/api/")) return;
-    if (path === "/login" || path === "/setup") event.respondWith(fetch(request).catch(paginaSinConexion));
+    if (path === "/login" || path === "/setup") event.respondWith(fetch(request).catch(() => paginaSinConexion(null, false)));
     else event.respondWith(redPrimero(request, DATOS, MAX_DATOS, paginaSinConexion));
   } else if (path.startsWith("/api/")) {
     event.respondWith(redPrimero(request, DATOS, MAX_DATOS, sinDatos));

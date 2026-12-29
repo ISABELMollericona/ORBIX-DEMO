@@ -88,7 +88,7 @@ export async function generateMetadata({
 }: { params: Promise<{ section: string }> }): Promise<Metadata> {
   const { section } = await params;
   const content = sections[section];
-  return { title: content?.title ?? "Sección" };
+  return { title: content?.title ?? "Página no encontrada" };
 }
 
 export default async function SectionPage({

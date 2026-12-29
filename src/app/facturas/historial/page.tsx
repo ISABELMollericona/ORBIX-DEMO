@@ -137,6 +137,7 @@ export default function InvoiceHistoryPage() {
   const [detailModalOpen, setDetailModalOpen] = useState(false);
   const [printHtml, setPrintHtml] = useState<string | null>(null);
   const [chooseFormat, setChooseFormat] = useState(false);
+  const [reverting, setReverting] = useState(false);
   const [cancelTarget, setCancelTarget] = useState<Invoice | null>(null);
   const [cancelReason, setCancelReason] = useState("");
   const [cancelError, setCancelError] = useState("");
@@ -210,6 +211,12 @@ export default function InvoiceHistoryPage() {
               disabled: invoice.estado.startsWith("ANULADA"),
               onSelect: () => { setCancelTarget(invoice); setCancelReason(""); setCancelError(""); setNotice(""); },
             },
+            {
+              label: "Reversión SIAT",
+              icon: <Undo2 size={14} />,
+              disabled: !canRevert(invoice),
+              onSelect: () => { void revertCancel(invoice); },
+            },
           ]
         : []),
       ...(retryAnulation || retryEmission
@@ -274,10 +281,39 @@ export default function InvoiceHistoryPage() {
       ? detail
       : await loadInvoiceDetail(selectedInvoiceId);
     if (!invoice) return;
+    // Con factura de Impuestos se imprime la factura fiscal, no el comprobante.
+    if (invoice.siatFactura?.cuf) {
+      const response = await fetch(`/api/siat/imprimir/${invoice.id}?formato=${format === "letter" ? "carta" : "ticket"}`, { cache: "no-store" });
+      if (response.ok) setPrintHtml(await response.text());
+      else setError("No se pudo preparar la factura para imprimir.");
+      return;
+    }
     const emp = (await fetchEmpresaImpresion()) ?? empresaActual();
     setPrintHtml(format === "letter"
       ? comprobanteCartaHtml(invoice, emp)
       : comprobanteTicketHtml(invoice, emp, { widthMm: savedTicketPrinter()?.widthMm }));
+  }
+
+  // Reversión: la factura anulada en Impuestos vuelve a estar vigente (una sola vez).
+  const canRevert = (invoice: Invoice | null) => invoice !== null && invoice.estado.startsWith("ANULADA") && ["ANULADA", "REVERTIDA"].includes(invoice.estadoSiat ?? "");
+
+  async function revertCancel(invoice: Invoice) {
+    if (!canRevert(invoice) || reverting) return;
+    if (!window.confirm(`¿Revertir la anulación de ${invoice.numeroFactura ?? `#${invoice.id}`}? Solo se puede una vez. El stock no vuelve a descontarse.`)) return;
+    setReverting(true);
+    setNotice("");
+    setError("");
+    try {
+      const response = await fetch(`/api/facturas/${invoice.id}/revertir`, { method: "POST" });
+      const result = (await response.json()) as { message?: string; error?: string };
+      if (!response.ok) throw new Error(result.error || "No se pudo revertir la anulación.");
+      setNotice(result.message ?? "Anulación revertida.");
+      setReloadKey((key) => key + 1);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "No se pudo revertir la anulación.");
+    } finally {
+      setReverting(false);
+    }
   }
 
   function openCancel() {
@@ -657,9 +693,10 @@ export default function InvoiceHistoryPage() {
               </button>
               <button
                 type="button"
-                disabled
-                title="La reversión SIAT requiere un evento autorizado que no está disponible en este módulo."
-                className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 text-[10px] font-semibold text-slate-400 disabled:cursor-not-allowed"
+                disabled={!canRevert(selectedInvoice) || reverting}
+                onClick={() => { if (selectedInvoice) void revertCancel(selectedInvoice); }}
+                title="Vuelve vigente una factura anulada en Impuestos (una sola vez)."
+                className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 text-[10px] font-semibold text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Undo2 size={12} /> Reversión SIAT
               </button>

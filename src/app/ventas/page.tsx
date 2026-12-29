@@ -22,6 +22,7 @@ import { useTouchLayout } from "@/lib/use-touch-layout";
 import {
   buscarProductos, descontarStock, leerCatalogo, pedir, sinRed,
   type Lot, type Product, type SalesConfiguration,
+  loteVencido,
 } from "@/lib/offline/ventas-catalogo";
 import { useCopiaVentas } from "@/lib/offline/ventas-conexion";
 import { ticketProvisionalHtml } from "@/lib/offline/ventas-ticket-provisional";
@@ -298,7 +299,7 @@ export default function PointOfSalePage() {
 
   const detailColumns: SalesTableColumn<CartLine>[] = [
     { id: "codigo", title: "CÓDIGO", width: 75, render: ({ product }) => product.codigo || "-" },
-    { id: "nombre", title: "NOMBRE COMERCIAL", width: 145, render: (line) => <>{line.product.nombre}{lotShortage(line) && <span className="aviso-lote block whitespace-normal text-xs font-bold text-rose-600">⚠ {lotShortage(line)}</span>}</>, className: "font-semibold" },
+    { id: "nombre", title: "NOMBRE COMERCIAL", width: 145, render: (line) => <>{line.product.nombre}{lineNotice(line) && <span className="aviso-lote block whitespace-normal text-xs font-bold text-rose-600">⚠ {lineNotice(line)}</span>}</>, className: "font-semibold" },
     { id: "marca", title: "MARCA", width: 90, render: ({ product }) => product.marca || "-" },
     {
       id: "cantidad",
@@ -539,6 +540,17 @@ export default function PointOfSalePage() {
     return () => window.clearInterval(timer);
   }, [refreshCartStock]);
 
+  /** Aviso cuando lo que se va a cobrar sale de un lote vencido. */
+  function expiredNotice({ product, lotId, quantity }: CartLine) {
+    if (!product.controlInventario) return "";
+    const lot = product.lotes.find((item) => item.id === lotId);
+    if (lot) return loteVencido(lot) ? `LOTE ${lot.numero} VENCIDO` : "";
+    // Sin lote elegido salen primero las unidades vigentes.
+    const expired = product.lotes.filter(loteVencido).reduce((sum, item) => sum + item.cantidad, 0);
+    return expired && quantity > product.disponible - expired ? "Incluye un lote VENCIDO" : "";
+  }
+  const lineNotice = (line: CartLine) => [expiredNotice(line), lotShortage(line)].filter(Boolean).join(" · ");
+
   function openPayment() {
     if (!cart.length) return;
     setError("");
@@ -766,7 +778,7 @@ export default function PointOfSalePage() {
           total={total}
           onNewSale={newSale}
           onCheckout={openPayment}
-          lineWarning={lotShortage}
+          lineWarning={lineNotice}
         />
       ) : (
       <>
@@ -943,17 +955,18 @@ export default function PointOfSalePage() {
             <tbody>
               {lotProduct.lotes.map((lot) => {
                 const days = lot.vence ? daysUntil(lot.vence) : null;
-                const expired = days !== null && days <= 0;
+                const expired = loteVencido(lot);
+                const blocked = expired && !salesConfiguration.sellExpired;
                 return (
                   <tr
                     key={lot.id}
-                    aria-disabled={expired}
+                    aria-disabled={blocked}
                     onClick={() => {
-                      if (expired) { setStockAlert("Ese lote está vencido y no se puede vender."); return; }
+                      if (blocked) { setStockAlert("Ese lote está vencido y no se puede vender."); return; }
                       setLotProduct(null);
                       addToCart(lotProduct, defaultQuantity, lot);
                     }}
-                    className={`border-b border-slate-100 ${expired ? "cursor-not-allowed bg-rose-50" : "cursor-pointer hover:bg-[var(--orbix-brand-soft)]"}`}
+                    className={`border-b border-slate-100 ${blocked ? "cursor-not-allowed bg-rose-50" : `cursor-pointer hover:bg-[var(--orbix-brand-soft)] ${expired ? "bg-rose-50" : ""}`}`}
                   >
                     <td className="p-2">{lot.numero}</td>
                     <td className="p-2">{lot.vence ?? "-"}</td>

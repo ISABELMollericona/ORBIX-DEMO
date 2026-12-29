@@ -721,6 +721,7 @@ model NotaCreditoDebito {
   factura  Factura?                   @relation(fields: [idFactura], references: [id])
   detalles DetalleNotaCreditoDebito[]
 
+  codigoRecepcion     String?   @map("codigo_recepcion")
   @@map("notas_credito_debito")
 }
 
@@ -1233,6 +1234,16 @@ model SiatFactura {
 
   factura Factura @relation(fields: [idFactura], references: [id])
 
+  paqueteId       Int?      @map("paquete_id")
+  puntoVenta      Int       @default(0) @map("punto_venta")
+  tipoFactura     Int?      @map("tipo_factura")
+  ambiente        Int?
+  cuis            String?
+  numeroSiat      Int?      @map("numero_siat")
+  numeroAnterior  String?   @map("numero_anterior")
+  mensajeError    String?   @map("mensaje_error") @db.Text
+  fechaEmision    DateTime? @map("fecha_emision")
+  fechaEnvio      DateTime? @map("fecha_envio")
   @@map("siat_facturas")
 }
 
@@ -1260,6 +1271,13 @@ model SiatPaquete {
   createdAt                 DateTime  @default(now()) @map("created_at")
   updatedAt                 DateTime  @updatedAt @map("updated_at")
 
+  notas                 String?
+  cufd                  String?
+  cuis                  String?
+  puntoVenta            Int       @default(0) @map("punto_venta")
+  codigoRecepcionEvento String?   @map("codigo_recepcion_evento")
+  mensajeError          String?   @map("mensaje_error") @db.Text
+  fechaEnvio            DateTime? @map("fecha_envio")
   @@map("siat_paquetes")
 }
 
@@ -1285,6 +1303,7 @@ model SiatEvento {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
+  codigoPuntoVenta  Int?      @map("codigo_punto_venta")
   @@map("siat_eventos")
 }
 
@@ -1298,6 +1317,8 @@ model SiatAnulacion {
   createdAt     DateTime @default(now()) @map("created_at")
   updatedAt     DateTime @updatedAt @map("updated_at")
 
+  mensajeError  String?  @map("mensaje_error") @db.Text
+  idUsuario     Int?     @map("id_usuario")
   @@map("siat_anulaciones")
 }
 
@@ -1368,6 +1389,7 @@ model SinCatalogo {
   codigo      Int
   descripcion String
 
+  activo      Boolean @default(true)
   @@map("sin_catalogos")
 }
 

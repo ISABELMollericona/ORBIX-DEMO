@@ -106,7 +106,7 @@ export function SiatSettingsSection() {
   ];
   const fields: Array<[keyof Config, string]> = [
     ["nit", "NIT"], ["razonSocial", "Razón social"], ["nombreEmpresa", "Nombre comercial"], ["municipio", "Municipio"],
-    ["direccion", "Dirección"], ["telefono", "Teléfono"], ["actividadEconomica", "Actividad económica"],
+    ["direccion", "Dirección"], ["telefono", "Teléfono"],
   ];
 
   return (

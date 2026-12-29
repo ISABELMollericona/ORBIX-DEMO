@@ -37,14 +37,17 @@ function getBoliviaDateValue(date: Date) {
   return `${part("year")}-${part("month")}-${part("day")}`;
 }
 
-// Como decrementBranchLotStocks (primero lo que vence antes, sin vencidos), pero solo calcula:
+// Como decrementBranchLotStocks (primero lo que vence antes), pero solo calcula. Los vencidos solo
+// entran con «Vender productos vencidos», y siempre después de los vigentes.
 // los descuentos se guardan todos juntos, para que una venta grande no tarde.
-function takeFromLots(lots: BranchLotStock[], amount: Prisma.Decimal, date: Date) {
+function takeFromLots(lots: BranchLotStock[], amount: Prisma.Decimal, date: Date, sellExpired: boolean) {
   const today = getBoliviaDateStartUtc(date);
   const expiry = (item: BranchLotStock) => item.lote.fechaVencimiento?.getTime() ?? Number.MAX_SAFE_INTEGER;
   const usable = lots
-    .filter((item) => item.lote.estado === "ACTIVO" && expiry(item) > today.getTime())
-    .sort((left, right) => expiry(left) - expiry(right) || left.lote.id - right.lote.id);
+    .filter((item) => sellExpired
+      ? item.lote.estado === "ACTIVO" || item.lote.estado === "VENCIDO"
+      : item.lote.estado === "ACTIVO" && expiry(item) > today.getTime())
+    .sort((left, right) => Number(expiry(left) <= today.getTime()) - Number(expiry(right) <= today.getTime()) || expiry(left) - expiry(right) || left.lote.id - right.lote.id);
   const portions: { stockLotId: number; idLote: number; numeroLote: string; fechaVencimiento: Date | null; cantidad: Prisma.Decimal }[] = [];
   let remaining = amount;
   for (const item of usable) {
@@ -508,6 +511,7 @@ async function registrarVenta(request: Request) {
               select: { id: true, idProducto: true, cantidadDisponible: true, stockTotal: true },
             })
           : [];
+        const sellExpired = (await transaction.configuracion.findUnique({ where: { clave: "vender_vencidos" } }))?.valor === "1";
         const lotsByProduct = stockedIds.length
           ? await findBranchLotStocksByProduct(transaction, stockedIds, cashier.sucursalId)
           : new Map<number, never[]>();
@@ -549,10 +553,11 @@ async function registrarVenta(request: Request) {
             chosenLot ? trackedLots.filter((item) => item.lote.id === chosenLot) : trackedLots,
             lotDemand,
             ocurrido ?? new Date(),
+            sellExpired,
           );
           if (lotRemaining.gt(0)) {
             throw new SaleError(
-              `El stock disponible en lotes vigentes es insuficiente para ${line.product.nombre}.`,
+              `El stock disponible en lotes${sellExpired ? "" : " vigentes"} es insuficiente para ${line.product.nombre}.`,
               409,
             );
           }

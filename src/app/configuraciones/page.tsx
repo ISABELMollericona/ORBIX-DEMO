@@ -16,6 +16,8 @@ import {
   Settings2,
   Star,
   Send,
+  ShoppingCart,
+  Briefcase,
   Store,
   Upload,
 } from "lucide-react";
@@ -138,7 +140,7 @@ function ConfigToggle({
   return (
     <ConfigFieldRow label={label} hint={hint}>
       <label className="orbix-config-toggle">
-        <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} />
+        <input type="checkbox" role="switch" aria-label={label} checked={checked} onChange={(event) => onChange(event.target.checked)} />
         <span className="orbix-config-toggle-track" />
         <span className="orbix-config-toggle-label">{checked ? "Sí" : "No"}</span>
       </label>
@@ -454,6 +456,16 @@ export default function ConfigurationsPage() {
               {invoiceToggles.map(([key, label, hint]) => (
                 <ConfigToggle key={key} checked={values[key] === "1"} label={label} hint={hint} onChange={(checked) => updateValue(key, checked ? "1" : "0")} />
               ))}
+            </AccordionCard>
+
+            <AccordionCard title="Ventas" subtitle="Qué se puede vender" icon={ShoppingCart} iconColor="var(--orbix-brand)" iconBackground="var(--orbix-brand-soft)">
+              <ConfigToggle checked={values.vender_vencidos === "1"} label="Vender productos vencidos" hint="Apagado: no se puede cobrar un lote vencido. Encendido: se puede, y el carrito avisa que está vencido" onChange={(checked) => updateValue("vender_vencidos", checked ? "1" : "0")} />
+            </AccordionCard>
+
+            <AccordionCard title="Actividad económica" subtitle="La que Impuestos le asignó a su negocio" icon={Briefcase} iconColor="var(--orbix-brand)" iconBackground="var(--orbix-brand-soft)">
+              <ConfigFieldRow label="Código de actividad económica" hint="Aparece en los productos que no tienen uno propio">
+                <input inputMode="numeric" maxLength={20} aria-label="Código de actividad económica" value={values.actividad_economica ?? ""} onChange={(event) => updateValue("actividad_economica", event.target.value)} className="orbix-config-input" />
+              </ConfigFieldRow>
             </AccordionCard>
 
             <AccordionCard title="Moneda e Impuestos" subtitle="Símbolo de moneda, IVA e IT" icon={CircleDollarSign} iconColor="var(--orbix-brand)" iconBackground="var(--orbix-brand-soft)">

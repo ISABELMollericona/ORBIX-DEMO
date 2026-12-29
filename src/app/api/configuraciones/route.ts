@@ -35,6 +35,8 @@ const settings = {
   reportes_utilidad_porcentaje: { group: "impuestos", type: "number", defaultValue: "15" },
   stock_minimo_alerta: { group: "inventario", type: "number", defaultValue: "5" },
   ui_guardar_resize_columnas: { group: "interfaz", type: "boolean", defaultValue: "1" },
+  vender_vencidos: { group: "ventas", type: "boolean", defaultValue: "0" },
+  actividad_economica: { group: "impuestos", type: "text", defaultValue: "" },
 } as const;
 
 type SettingKey = keyof typeof settings;
@@ -54,6 +56,7 @@ const requiredLabels: Partial<Record<SettingKey, string>> = {
   correo_facturacion: "Correo electrónico",
   correo_pruebas_destino: "Correo de pruebas",
   nit: "NIT",
+  actividad_economica: "Código de actividad económica (solo números)",
 };
 
 const legacyAliases: Partial<Record<SettingKey, readonly string[]>> = {
@@ -86,6 +89,7 @@ function isValidValue(key: SettingKey, value: unknown): value is string {
     return false;
   }
   if (key === "nit" && value.trim() !== "" && !/^\d+$/.test(value.trim())) return false;
+  if (key === "actividad_economica" && !/^\d{0,20}$/.test(value.trim())) return false;
   const setting = settings[key];
   if (setting.type === "boolean") return value === "0" || value === "1";
   if (setting.type !== "number") {
@@ -133,6 +137,7 @@ export async function GET() {
           telefono: true,
           codigoSucursal: true,
           codigoPuntoVenta: true,
+          actividadEconomica: true,
         },
       }),
       prisma.configuracion.findMany({
@@ -152,6 +157,7 @@ export async function GET() {
     municipio: siatConfig?.municipio,
     codigo_sucursal: siatConfig?.codigoSucursal,
     codigo_punto_venta: siatConfig?.codigoPuntoVenta,
+    actividad_economica: siatConfig?.actividadEconomica,
   };
   for (const key of Object.keys(settings)) {
     if (!isSettingKey(key)) continue;
@@ -191,7 +197,7 @@ export async function POST() {
   try {
     await prisma.$transaction(
       // Las claves con alias antiguo (o dato tomado de SIAT) no se crean vacías: taparían ese valor.
-      Object.entries(settings).filter(([key]) => !(key in legacyAliases)).map(([key, setting]) =>
+      Object.entries(settings).filter(([key]) => !(key in legacyAliases) && key !== "actividad_economica").map(([key, setting]) =>
         prisma.configuracion.createMany({
           data: [{
             clave: key,
@@ -282,6 +288,7 @@ export async function PUT(request: Request) {
     if (changed.has("municipio")) siatCompanyData.municipio = changed.get("municipio");
     if (changed.has("direccion")) siatCompanyData.direccion = changed.get("direccion");
     if (changed.has("telefono")) siatCompanyData.telefono = changed.get("telefono");
+    if (changed.has("actividad_economica")) siatCompanyData.actividadEconomica = changed.get("actividad_economica");
     if (Object.keys(siatCompanyData).length > 0) {
       writes.push(prisma.siatConfig.updateMany({ data: siatCompanyData }));
     }

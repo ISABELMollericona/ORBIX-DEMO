@@ -198,7 +198,12 @@ function stockBranchIds(access: Access, branchFilter: string | undefined) {
   return access.selectedBranchId === null ? [] : [access.selectedBranchId];
 }
 
-function loadProducts() {
+async function loadProducts() {
+  const [rows, actividad] = await Promise.all([findProducts(), prisma.configuracion.findUnique({ where: { clave: "actividad_economica" } })]);
+  return rows.map((row) => ({ ...row, codigoActividadSin: row.codigoActividadSin || actividad?.valor || null }));
+}
+
+function findProducts() {
   return prisma.producto.findMany({
     orderBy: { nombre: "asc" },
     select: {

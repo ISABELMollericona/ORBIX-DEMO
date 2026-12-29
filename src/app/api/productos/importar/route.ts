@@ -54,6 +54,7 @@ export async function POST(request: Request) {
   const seenCodes = new Set<string>();
   const candidates: Array<{ row: number; code: string; data: Prisma.ProductoCreateManyInput }> = [];
 
+  const actividadGeneral = (await prisma.configuracion.findUnique({ where: { clave: "actividad_economica" } }))?.valor || "";
   body.rows.forEach((value, index) => {
     const providedRowNumber = isRecord(value) ? getOptionalInteger(value.__rowNumber, true) : null;
     const rowNumber = typeof providedRowNumber === "number" ? providedRowNumber : index + 2;
@@ -187,7 +188,7 @@ export async function POST(request: Request) {
       codigoBarras: barcode,
       ubicacion: location,
       codigoProductoSin: typeof sinProductCode === "number" ? sinProductCode : null,
-      codigoActividadSin: activityCode,
+      codigoActividadSin: activityCode === actividadGeneral ? null : activityCode,
       cantMinInventario: typeof minStock === "number" ? minStock : null,
       cantMaxInventario: typeof maxStock === "number" ? maxStock : null,
       cantMinPedido: typeof minOrder === "number" ? minOrder : null,

@@ -83,7 +83,7 @@ export async function PUT(request: Request) {
     ? await prisma.siatConfig.update({ where: { id: existing.id }, data: {
         nit: stringField("nit"), razonSocial: stringField("razonSocial"), nombreEmpresa: stringField("nombreEmpresa"),
         municipio: stringField("municipio"), direccion: stringField("direccion"), telefono: stringField("telefono"),
-        actividadEconomica: stringField("actividadEconomica"), codigoAmbiente: numberField("codigoAmbiente"),
+        codigoAmbiente: numberField("codigoAmbiente"),
         codigoModalidad: numberField("codigoModalidad"), codigoSucursal: stringField("codigoSucursal"),
         codigoPuntoVenta: stringField("codigoPuntoVenta"),
         ...secretUpdates,
@@ -91,7 +91,8 @@ export async function PUT(request: Request) {
     : await prisma.siatConfig.create({ data: {
         nit: stringField("nit"), razonSocial: stringField("razonSocial"), nombreEmpresa: stringField("nombreEmpresa"),
         municipio: stringField("municipio"), direccion: stringField("direccion"), telefono: stringField("telefono"),
-        actividadEconomica: stringField("actividadEconomica"), codigoAmbiente: numberField("codigoAmbiente") ?? 2,
+        actividadEconomica: (await prisma.configuracion.findUnique({ where: { clave: "actividad_economica" } }))?.valor || null,
+        codigoAmbiente: numberField("codigoAmbiente") ?? 2,
         codigoModalidad: numberField("codigoModalidad") ?? 2, codigoSucursal: stringField("codigoSucursal") ?? "0",
         codigoPuntoVenta: stringField("codigoPuntoVenta") ?? "0",
         ...secretUpdates,

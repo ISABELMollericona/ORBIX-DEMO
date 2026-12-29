@@ -42,7 +42,7 @@ export function ColumnResizeSetting({ checked, onChange }: { checked: boolean; o
       <div className="orbix-config-field-control">
         <div className="flex flex-wrap items-center gap-3">
           <label className="orbix-config-toggle">
-            <input type="checkbox" aria-label="Guardar tamaño de columnas" checked={checked} onChange={(event) => onChange(event.target.checked)} />
+            <input type="checkbox" role="switch" aria-label="Guardar tamaño de columnas" checked={checked} onChange={(event) => onChange(event.target.checked)} />
             <span className="orbix-config-toggle-track" />
             <span className="orbix-config-toggle-label">{checked ? "Sí" : "No"}</span>
           </label>
