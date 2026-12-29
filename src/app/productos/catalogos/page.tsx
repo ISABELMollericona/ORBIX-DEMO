@@ -81,11 +81,13 @@ export default async function CatalogsPage({
 
   if (initialEntity === "unidad") {
     return (
-      <UnitsView
-        units={units
-          .map((unit) => ({ ...unit, estado: normalizeCatalogStatus(unit.estado) }))
-          .sort((left, right) => (left.codigoSiat ?? 0) - (right.codigoSiat ?? 0))}
-      />
+      <div className="products-screen flex min-h-0 flex-1 flex-col overflow-hidden">
+        <UnitsView
+          units={units
+            .map((unit) => ({ ...unit, estado: normalizeCatalogStatus(unit.estado) }))
+            .sort((left, right) => (left.codigoSiat ?? 0) - (right.codigoSiat ?? 0))}
+        />
+      </div>
     );
   }
 

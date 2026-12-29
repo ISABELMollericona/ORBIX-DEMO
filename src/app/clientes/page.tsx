@@ -62,6 +62,7 @@ export default function CustomersPage() {
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
   const [column, setColumn] = useState("");
+  const [loadedUrl, setLoadedUrl] = useState("");
   const [hiddenColumns, setHiddenColumns] = useState<string[]>([]);
   const [columnsMenuOpen, setColumnsMenuOpen] = useState(false);
 
@@ -76,6 +77,11 @@ export default function CustomersPage() {
   };
   const visibleCustomers = customers.filter(matchesSearch);
   const visibleColumns = customerColumns.filter((item) => !hiddenColumns.includes(item.id));
+  // El buscador consulta en la base, para encontrar también a los clientes antiguos.
+  const term = search.trim();
+  const searchColumn = touchLayout === "mobile" ? "" : column;
+  const listUrl = `/api/clientes?${new URLSearchParams({ includeInactive: "1", ...(term ? { q: term, column: searchColumn } : {}) })}`;
+  const searching = loadedUrl !== listUrl;
 
   async function exportReport() {
     const response = await fetch("/api/clientes?includeInactive=1&exportar=1", { cache: "no-store" });
@@ -90,7 +96,7 @@ export default function CustomersPage() {
   }
 
   async function loadCustomers() {
-    const response = await fetch("/api/clientes?includeInactive=1", { cache: "no-store" });
+    const response = await fetch(listUrl, { cache: "no-store" });
     const result = (await response.json()) as { error?: string; customers?: Customer[] };
     if (!response.ok) throw new Error(result.error || "No se pudieron cargar clientes.");
     setCustomers(result.customers ?? []);
@@ -98,23 +104,33 @@ export default function CustomersPage() {
 
   useEffect(() => {
     let active = true;
-    void fetch("/api/clientes?includeInactive=1", { cache: "no-store" })
-      .then(async (response) => {
-        const result = (await response.json()) as { error?: string; customers?: Customer[] };
-        if (!response.ok) throw new Error(result.error || "No se pudieron cargar clientes.");
-        if (active) setCustomers(result.customers ?? []);
-      })
-      .catch((loadError: unknown) => {
-        if (active) setError(loadError instanceof Error ? loadError.message : "No se pudieron cargar clientes.");
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+    // Se espera un momento a que se termine de escribir.
+    const timer = window.setTimeout(() => {
+      void fetch(listUrl, { cache: "no-store" })
+        .then(async (response) => {
+          const result = (await response.json()) as { error?: string; customers?: Customer[] };
+          if (!response.ok) throw new Error(result.error || "No se pudieron cargar clientes.");
+          if (active) {
+            setCustomers(result.customers ?? []);
+            setError("");
+          }
+        })
+        .catch((loadError: unknown) => {
+          // La lista anterior queda en pantalla y el buscador la sigue filtrando.
+          if (active) setError(loadError instanceof Error ? loadError.message : "No se pudieron cargar clientes.");
+        })
+        .finally(() => {
+          if (!active) return;
+          setLoadedUrl(listUrl);
+          setLoading(false);
+        });
+    }, 300);
 
     return () => {
       active = false;
+      window.clearTimeout(timer);
     };
-  }, []);
+  }, [listUrl]);
 
   useEffect(() => {
     if (!modalOpen || editingId !== null) return;
@@ -355,11 +371,17 @@ export default function CustomersPage() {
           </div>
         </div>
 
+        {!loading && customers.length === 500 && (
+          <p role="status" className="shrink-0 px-3 py-1 text-[11px] text-amber-700">
+            {term ? "Hay 500 o más coincidencias; escribe algo más para afinar." : "Se muestran los últimos 500 clientes. El buscador busca en todos."}
+          </p>
+        )}
+
         {loading ? (
           <p className="px-3 py-6 text-xs text-slate-500">Cargando clientes…</p>
         ) : visibleCustomers.length === 0 ? (
           <p className="min-h-0 flex-1 px-3 py-6 text-center text-xs text-slate-500" onContextMenu={(event) => { event.preventDefault(); openNew(); }}>
-            {customers.length ? "No hay clientes que coincidan con la búsqueda." : "Todavía no hay clientes registrados."}
+            {searching ? "Buscando…" : term || customers.length ? "No hay clientes que coincidan con la búsqueda." : "Todavía no hay clientes registrados."}
           </p>
         ) : touchLayout === "mobile" ? (
           <ul className="customer-cards" aria-label="Directorio de clientes">

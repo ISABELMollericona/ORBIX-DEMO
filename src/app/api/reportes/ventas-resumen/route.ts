@@ -68,13 +68,15 @@ export async function GET(request: Request) {
   const productNames = new Map(products.map(({ id, nombre }) => [id, nombre]));
 
   let total = 0;
+  let count = 0;
   const days = new Map<string, { fecha: string; cantidad: number; total: number }>();
   const customers = new Map<number, { nombre: string; cantidad: number; total: number }>();
   for (const invoice of invoices) {
-    const amount = Number(invoice.montoTotal);
-    // CHAVIX incluye las anuladas en el total y en la cantidad de las tarjetas.
-    total += amount;
+    // Las anuladas salen en el listado, pero no suman en las tarjetas ni en las tablas.
     if (invoice.estado !== "EMITIDA") continue;
+    const amount = Number(invoice.montoTotal);
+    total += amount;
+    count += 1;
     const fecha = boliviaDay.format(invoice.fecha);
     const day = days.get(fecha) ?? { fecha, cantidad: 0, total: 0 };
     days.set(fecha, { fecha, cantidad: day.cantidad + 1, total: day.total + amount });
@@ -86,8 +88,8 @@ export async function GET(request: Request) {
 
   return NextResponse.json({
     total,
-    count: invoices.length,
-    average: invoices.length > 0 ? total / invoices.length : 0,
+    count,
+    average: count > 0 ? total / count : 0,
     today: days.get(boliviaDay.format(new Date()))?.total ?? 0,
     days: [...days.values()].sort((a, b) => a.fecha.localeCompare(b.fecha)),
     products: lines.map((line) => ({

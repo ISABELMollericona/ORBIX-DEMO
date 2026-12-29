@@ -43,6 +43,7 @@ export async function GET(request: Request) {
     complemento: { complemento: { contains: search, mode: "insensitive" } },
     nombre: { nombre: { contains: search, mode: "insensitive" } },
     telefono: { telefono: { contains: search, mode: "insensitive" } },
+    correo: { correo: { contains: search, mode: "insensitive" } },
     estado: { estado: { contains: search, mode: "insensitive" } },
   };
   if (column && !Object.prototype.hasOwnProperty.call(searchableColumns, column)) {
@@ -61,6 +62,8 @@ export async function GET(request: Request) {
             { complemento: { contains: search, mode: "insensitive" } },
             { nombre: { contains: search, mode: "insensitive" } },
             { telefono: { contains: search, mode: "insensitive" } },
+            { correo: { contains: search, mode: "insensitive" } },
+            { estado: { contains: search, mode: "insensitive" } },
           ],
         }
     : undefined;
@@ -72,7 +75,7 @@ export async function GET(request: Request) {
       ...(searchFilter ?? {}),
     },
     orderBy: { id: "desc" },
-    // El archivo lleva todos; la pantalla, los últimos 500.
+    // El archivo lleva todos; la pantalla, hasta 500 (el buscador consulta a todos los clientes).
     take: new URL(request.url).searchParams.get("exportar") === "1" ? undefined : 500,
     select: {
       id: true,

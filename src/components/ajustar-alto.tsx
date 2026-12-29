@@ -8,6 +8,7 @@ import { useEffect } from "react";
 
 const MINIMO = 150;
 const MARCA = "data-alto-ajustado";
+const TITULO = "data-titulo-fijo";
 const FIJO = "data-alto-fijo";
 // Paneles de alto fijo de las pantallas de trabajo: h-[calc(100vh-210px)] y parecidos.
 const ALTO_FIJO = /(?:^|\s)(?:[a-z0-9]+:)?h-\[calc\(100d?vh-(\d+)px\)\]/;
@@ -18,6 +19,7 @@ const ESTILOS = `@media screen {
   [${MARCA}][${MARCA}] { max-height: var(--alto-ajustado) !important; min-height: var(--alto-ajustado) !important; overflow-y: auto !important; }
   [${MARCA}] > table > thead { position: sticky; top: -1px; z-index: 5; }
   [${FIJO}][${FIJO}] { height: var(--alto-ajustado) !important; min-height: 0 !important; }
+  [${TITULO}][${TITULO}] { position: sticky; top: var(--titulo-arriba); z-index: 15; background: var(--titulo-fondo); box-shadow: 0 0 0 8px var(--titulo-fondo); }
   main table > thead.sticky { top: -1px; }
 }`;
 
@@ -34,6 +36,9 @@ export function AjustarAlto() {
       for (const el of ajustadas) {
         el.removeAttribute(MARCA);
         el.removeAttribute(FIJO);
+        el.removeAttribute(TITULO);
+        el.style.removeProperty("--titulo-arriba");
+        el.style.removeProperty("--titulo-fondo");
         el.style.removeProperty("--alto-ajustado");
       }
       ajustadas.clear();
@@ -53,6 +58,34 @@ export function AjustarAlto() {
         if (caja && !flotante && caja.offsetHeight > 0) lista.add(caja);
       }
       return [...lista];
+    };
+
+    // Donde no todo puede entrar (formulario bajo la tabla, paneles), el título se queda quieto y
+    // solo se mueve lo de abajo: así no se mete bajo la barra superior.
+    const fijarTitulo = (main: HTMLElement, contenedor: HTMLElement) => {
+      const enMain = contenedor === main;
+      // En tablet los buscadores ya se quedan arriba solos: no se le pone el título encima.
+      if (enMain && main.querySelector(".orbix-sticky-search")) return;
+      let raiz: Element = main;
+      while (raiz.children.length === 1) raiz = raiz.children[0];
+      const titulo = [...raiz.children]
+        .filter((el): el is HTMLElement => el instanceof HTMLElement && el.tagName !== "STYLE")
+        .slice(0, 2)
+        .find((el) => el.offsetHeight > 10 && el.offsetHeight <= 180 && (el.matches("h1") || el.querySelector("h1, h2")));
+      if (!titulo) return;
+      let fondo = "#fff";
+      for (let el: HTMLElement | null = titulo.parentElement; el; el = el.parentElement) {
+        const color = getComputedStyle(el).backgroundColor;
+        if (color !== "transparent" && color !== "rgba(0, 0, 0, 0)") {
+          fondo = color;
+          break;
+        }
+      }
+      const barra = enMain ? 0 : (document.querySelector<HTMLElement>(".orbix-app-header")?.offsetHeight ?? 0);
+      titulo.style.setProperty("--titulo-arriba", `${barra + 8}px`);
+      titulo.style.setProperty("--titulo-fondo", fondo);
+      titulo.setAttribute(TITULO, "");
+      ajustadas.add(titulo);
     };
 
     const ajustar = () => {
@@ -112,6 +145,8 @@ export function AjustarAlto() {
           limitar(Math.max(MINIMO, Math.round(contenedor.clientHeight * 0.6)));
         }
       }
+
+      if (sobra() > 1) fijarTitulo(main, contenedor);
 
       for (const [el, arriba, izquierda] of posiciones) {
         el.scrollTop = arriba;

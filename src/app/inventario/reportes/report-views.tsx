@@ -83,11 +83,18 @@ function ReportTable({ columns, rows, loading, selected, onSelect }: {
   const touch = layout !== "desktop";
   const mobile = layout === "mobile";
   const heading = columns.find((column) => column.key === "nombre") ?? columns[0];
+  // Dibujar miles de filas traba la pantalla; los totales y el archivo usan todas.
+  const drawn = rows.slice(0, 5_000);
   return (
     <>
+    {rows.length > drawn.length && (
+      <p role="status" className="px-3 py-1 text-xs text-amber-700">
+        Se muestran {drawn.length} de {rows.length} filas. Los totales y el archivo cuentan todas; usa el buscador para ver las demás.
+      </p>
+    )}
     {mobile && (
       <div className="ge-cards">
-        {rows.map((row) => (
+        {drawn.map((row) => (
           <article key={row.id} className="ge-card" onClick={() => onSelect?.(row.id)} data-selected={selected === row.id ? "true" : undefined}>
             <header><strong>{text(row, heading)}</strong></header>
             <div className="ge-card-grid">
@@ -106,7 +113,7 @@ function ReportTable({ columns, rows, loading, selected, onSelect }: {
           <tr>{columns.map((column) => <th key={column.key} className="whitespace-nowrap px-3 py-2">{column.title}</th>)}</tr>
         </thead>
         <tbody className="divide-y divide-slate-100">
-          {rows.map((row) => (
+          {drawn.map((row) => (
             <tr key={row.id} onClick={() => onSelect?.(row.id)} aria-selected={selected === row.id} className={selected === row.id ? "bg-emerald-100" : "odd:bg-white even:bg-slate-50 hover:bg-emerald-50"}>
               {columns.map((column) => <td key={column.key} className={`px-3 py-1.5 ${column.money ? "text-right tabular-nums" : ""}`}>{text(row, column)}</td>)}
             </tr>

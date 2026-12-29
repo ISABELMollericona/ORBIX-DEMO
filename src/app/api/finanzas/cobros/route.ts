@@ -157,6 +157,7 @@ async function registrar(request: Request) {
           date: movement.createdAt,
           description: `Cobro a cliente #${account.id}`,
           reference: `CXC#${account.id}`,
+          branchId: invoice.sucursalId,
           lines: [
             {
               accountKey: method === "EFECTIVO" ? "ventas_efectivo" : "ventas_banco",

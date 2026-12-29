@@ -302,6 +302,7 @@ async function registrar(request: Request) {
           date: movement.createdAt,
           description: `Pago a proveedor #${account.id}`,
           reference: `CXP#${account.id}`,
+          branchId: purchase.sucursalId,
           lines: [
             { accountKey: "cuentas_por_pagar", debit: amount, credit: new Prisma.Decimal(0) },
             {

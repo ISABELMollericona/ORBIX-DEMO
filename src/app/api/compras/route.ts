@@ -619,6 +619,7 @@ async function registrar(request: Request) {
           date: created.createdAt,
           description: `Compra #${created.id} - ${supplier.name}`,
           reference: `COMP-${created.id}`,
+          branchId,
           lines: [
             { accountKey: "inventario", debit: splitVat(total).base, gloss: "Ingreso inventario" },
             { accountKey: "credito_fiscal", debit: splitVat(total).vat, gloss: "IVA Crédito Fiscal" },

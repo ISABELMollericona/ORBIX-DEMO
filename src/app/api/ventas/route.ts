@@ -469,6 +469,7 @@ async function registrarVenta(request: Request) {
           date: invoice.fecha,
           description: `Venta Factura #${invoice.id} - ${customer?.nombre ?? (typedName || "Consumidor Final")}`,
           reference: `FACT-${invoice.id}`,
+          branchId: cashier.sucursalId,
           lines: [
             ...(method === "CREDITO"
               ? [{ accountKey: "cuentas_por_cobrar" as const, debit: total }]
@@ -662,6 +663,7 @@ async function registrarVenta(request: Request) {
             date: invoice.fecha,
             description: `Costo de venta #${invoice.id}`,
             reference: `NOTA_VENTA_COSTO#${invoice.id}`,
+            branchId: cashier.sucursalId,
             lines: [
               { accountKey: "costo_ventas", debit: cost, credit: new Prisma.Decimal(0) },
               { accountKey: "inventario", debit: new Prisma.Decimal(0), credit: cost },

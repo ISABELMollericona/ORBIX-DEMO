@@ -1,6 +1,4 @@
 import { Prisma } from "@prisma/client";
-import { cookies } from "next/headers";
-import { branchSelectionCookieName } from "@/lib/branch-access";
 
 type TransactionClient = Omit<
   Prisma.TransactionClient,
@@ -47,7 +45,7 @@ export function splitVat(total: Prisma.Decimal) {
   return { base, vat: total.minus(base) };
 }
 
-/** Cuentas, mapeo y sucursal de trabajo. Se puede leer una vez y usar en varios asientos. */
+/** Cuentas y mapeo. Se puede leer una vez y usar en varios asientos. */
 export async function loadJournalContext(client: TransactionClient, keys: AccountKey[] = Object.keys(accountCodes) as AccountKey[]) {
   const mappings = await client.configuracion.findMany({
     where: { clave: { in: keys } },
@@ -64,12 +62,7 @@ export async function loadJournalContext(client: TransactionClient, keys: Accoun
     },
     select: { id: true, codigo: true, tipo: true, esDetalle: true },
   });
-  // El asiento queda en la sucursal en la que se está trabajando, como en CHAVIX.
-  const selectedBranch = Number((await cookies()).get(branchSelectionCookieName)?.value);
-  const branch = selectedBranch > 0
-    ? await client.sucursal.findFirst({ where: { id: selectedBranch, estado: 1 }, select: { id: true } })
-    : null;
-  return { mappedIds, accounts, branchId: branch?.id ?? 1 };
+  return { mappedIds, accounts };
 }
 
 // Como en CHAVIX, la contabilidad automática no es crítica: si falta una cuenta,
@@ -80,6 +73,8 @@ export async function createAutomaticJournalEntry(
     date?: Date;
     description: string;
     reference: string;
+    /** Sucursal del documento (venta, compra…), no la elegida arriba en la pantalla. */
+    branchId: number | null;
     lines: AccountingLine[];
   },
   context?: Awaited<ReturnType<typeof loadJournalContext>>,
@@ -94,7 +89,7 @@ export async function createAutomaticJournalEntry(
   }
 
   const keys = Array.from(new Set(lines.map((line) => line.accountKey)));
-  const { mappedIds, accounts, branchId } = context ?? await loadJournalContext(transaction, keys);
+  const { mappedIds, accounts } = context ?? await loadJournalContext(transaction, keys);
   const accountFor = (key: AccountKey) =>
     accounts.find((account) => account.id === mappedIds.get(key) && account.esDetalle
       // CHAVIX tiene cuentas de tipo COSTO además de GASTO.
@@ -127,7 +122,7 @@ export async function createAutomaticJournalEntry(
       glosa: input.description,
       tipoAsiento: "DIARIO",
       estado: "APROBADO",
-      sucursalId: branchId,
+      sucursalId: input.branchId ?? 1,
       referencia: input.reference,
     },
     select: { id: true, numero: true },

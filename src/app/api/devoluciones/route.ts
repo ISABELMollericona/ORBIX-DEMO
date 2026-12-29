@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
+import { createAutomaticJournalEntry, splitVat } from "@/lib/accounting";
 import { getBranchAccess } from "@/lib/branch-access";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/require-permission";
@@ -291,7 +292,7 @@ export async function PATCH(request: Request) {
                 detalles: { select: { idProducto: true, cantidad: true, subtotal: true } },
               },
             },
-            producto: { select: { id: true, nombre: true, controlInventario: true, granel: true } },
+            producto: { select: { id: true, nombre: true, controlInventario: true, granel: true, precioCompra: true } },
             detalleFactura: {
               select: {
                 id: true,
@@ -537,6 +538,43 @@ export async function PATCH(request: Request) {
           },
         });
         if (updated.count !== 1) throw new ReturnError("La solicitud ya fue procesada.", 409);
+
+        // Como la nota de crédito: Devoluciones y Débito Fiscal IVA contra Caja (o la deuda si fue a crédito).
+        const vat = splitVat(refund);
+        const paymentMethod = requestReturn.factura.metodoPago;
+        await createAutomaticJournalEntry(transaction, {
+          description: `Devolución #${requestReturn.id} - Venta #${requestReturn.idFactura}`,
+          reference: `DEV-${requestReturn.id}`,
+          branchId,
+          lines: [
+            { accountKey: "devoluciones_ventas", debit: vat.base, gloss: `Devolución de venta #${requestReturn.idFactura}` },
+            { accountKey: "debito_fiscal", debit: vat.vat, gloss: "IVA devolución" },
+            {
+              accountKey: paymentMethod === "CREDITO" ? "cuentas_por_cobrar" : paymentMethod === "EFECTIVO" ? "ventas_efectivo" : "ventas_banco",
+              credit: refund,
+              gloss: `Reembolso devolución #${requestReturn.id}`,
+            },
+          ],
+        });
+        // La mercadería vuelve: se revierte también su parte del costo de venta, si la venta lo registró.
+        const cost = new Prisma.Decimal(requestReturn.producto.precioCompra).mul(returnQuantity).toDecimalPlaces(2);
+        const saleCost = cost.gt(0)
+          ? await transaction.libroDiario.findFirst({
+              where: { referencia: `NOTA_VENTA_COSTO#${requestReturn.idFactura}` },
+              select: { id: true },
+            })
+          : null;
+        if (saleCost) {
+          await createAutomaticJournalEntry(transaction, {
+            description: `Costo devuelto #${requestReturn.id} - Venta #${requestReturn.idFactura}`,
+            reference: `DEV_COSTO-${requestReturn.id}`,
+            branchId,
+            lines: [
+              { accountKey: "inventario", debit: cost },
+              { accountKey: "costo_ventas", credit: cost },
+            ],
+          });
+        }
         return { state: "COMPLETADA", refund: Number(refund) };
       },
     );

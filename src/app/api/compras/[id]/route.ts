@@ -440,6 +440,7 @@ export async function PUT(
         date: new Date(),
         description: `Compra #${id} - ${supplier.name}`,
         reference: `COMP-${id}`,
+        branchId: purchase.sucursalId,
         lines: [
           { accountKey: "inventario", debit: splitVat(total).base, gloss: "Ingreso inventario" },
           { accountKey: "credito_fiscal", debit: splitVat(total).vat, gloss: "IVA Crédito Fiscal" },

@@ -331,6 +331,7 @@ export async function POST(request: Request) {
             date: new Date(),
             description: `Nota Crédito #${number} - ${name}`,
             reference: `NC-${note.id}`,
+            branchId: invoice.sucursalId,
             lines: [
               { accountKey: "devoluciones_ventas", debit: vat.base, gloss: `Devolución de venta NC #${number}` },
               { accountKey: "debito_fiscal", debit: vat.vat, gloss: "IVA nota crédito" },
